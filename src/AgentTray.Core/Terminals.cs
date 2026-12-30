@@ -152,7 +152,8 @@ public sealed class Terminals(Store store)
     /// <summary>Window of a terminal opened here, or 0.</summary>
     public nint Find(string id)
     {
-        if (_windows.TryGetValue(id, out var h) && Desktop.Current.IsWindow(h)) return h;
+        // On macOS the first one seen may be an empty window that Terminal brought back; there, the list itself is kept for a moment.
+        if (!OperatingSystem.IsMacOS() && _windows.TryGetValue(id, out var h) && Desktop.Current.IsWindow(h)) return h;
         _windows.Remove(id);
         var w = Desktop.Current.FindTerminal(Mark(id));
         return w == 0 ? 0 : _windows[id] = w;

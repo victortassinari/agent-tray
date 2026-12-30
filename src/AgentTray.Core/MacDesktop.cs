@@ -204,10 +204,23 @@ public sealed partial class MacDesktop : Desktop
         var all = Windows(true);
         var titles = all.FirstOrDefault(w => w.Id == h)?.Titles.Where(t => t.EndsWith(']')).ToHashSet() ?? [];
         var mine = all.Where(w => w.Id == h || w.Titles.Any(titles.Contains)).ToList();
-        foreach (var tty in mine.SelectMany(w => w.Ttys))
-            Process.Start("/usr/bin/pkill", ["-HUP", "-t", tty.Replace("/dev/", "")])?.WaitForExit(5000);
-        Thread.Sleep(500);
+        var ttys = mine.SelectMany(w => w.Ttys).Select(t => t.Replace("/dev/", "")).ToHashSet();
+        foreach (var signal in new[] { "HUP", "TERM", "KILL" })
+        {
+            var inside = Inside(ttys);
+            if (inside.Count == 0) break;
+            using (var kill = Process.Start(new ProcessStartInfo("/bin/kill", ["-" + signal, .. inside]) { UseShellExecute = false, RedirectStandardError = true })) kill?.WaitForExit(5000);
+            for (var n = 0; n < 15 && Inside(ttys).Count > 0; n++) Thread.Sleep(100);
+        }
         foreach (var w in mine) OnWindow(w.Id, "close @ saving no");
+    }
+
+    /// <summary>What runs in these terminals, except for login, which belongs to the system and ends by itself.</summary>
+    private static List<string> Inside(HashSet<string> ttys)
+    {
+        using var p = Process.Start(new ProcessStartInfo("/bin/ps", ["-axo", "pid=,tty=,comm="]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        return [.. p.StandardOutput.ReadToEnd().Split('\n').Select(l => l.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Where(f => f.Length == 3 && ttys.Contains(f[1]) && !f[2].EndsWith("login")).Select(f => f[0])];
     }
 
     public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
