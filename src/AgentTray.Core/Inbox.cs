@@ -235,18 +235,20 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
     /// The route of a message, or null. The one for whoever is in no other takes strangers and registered people without an agent, but never what the
     /// owner wrote or what already goes to another program.
     /// </summary>
-    internal static RouteConfig? Choose(string account, IEnumerable<RouteConfig> routes, Incoming m, Func<string, string?> nameOf)
+    internal static RouteConfig? Choose(string account, IEnumerable<RouteConfig> routes, Incoming m, Func<string, string?> nameOf, Func<string, string?>? projectOf = null)
     {
         if (m.Authority is null) return null;
         var mine = routes.Where(r => r.Account == account && r.Agent.Length > 0).ToList();
-        if (m.Authority != "guest" && mine.FirstOrDefault(r => r.Conversation.Length > 0 && r.Conversation == m.Conversation) is { } own) return m.IsFor(nameOf(own.Agent)) ? own : null;
+        if (m.Authority != "guest" && mine.FirstOrDefault(r => r.Conversation.Length > 0 && r.Conversation == m.Conversation) is { } own) return m.IsFor(nameOf(own.Agent))
+            // The session in that terminal also writes by itself, with the name of its CLI and the folder as the project. Who quotes that is talking to it.
+            || m.Project is { Length: > 0 } p && p.Equals(projectOf?.Invoke(own.Agent), StringComparison.OrdinalIgnoreCase) ? own : null;
         return m.Authority == "guest" || m.Authority != "owner" && m.For is null ? mine.FirstOrDefault(r => r.Conversation.Length == 0) : null;
     }
 
     internal override Task Receive(string line)
     {
         if (Incoming.Read(line) is { } x && Approval?.Invoke(x) == true) return Task.CompletedTask;
-        if (Incoming.Read(line) is not { } m || Choose(account, routes(), m, id => find(id)?.Config.Name ?? terminal(id)?.Name) is not { } route) return Task.CompletedTask;
+        if (Incoming.Read(line) is not { } m || Choose(account, routes(), m, id => find(id)?.Config.Name ?? terminal(id)?.Name, id => terminal(id) is { } t ? Path.GetFileName(t.Folder.TrimEnd('/', '\\')) : null) is not { } route) return Task.CompletedTask;
         m.Message.From = $"{account}/{m.Conversation}";
         if (terminal(route.Agent) is { } t)
         {

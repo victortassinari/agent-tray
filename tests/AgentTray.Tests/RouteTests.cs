@@ -191,6 +191,17 @@ public sealed class RouteTests : IDisposable
     }
 
     [Fact]
+    public void Who_quotes_what_the_session_of_a_terminal_wrote_is_talking_to_that_terminal()
+    {
+        List<RouteConfig> routes = [new() { Account = "phone", Conversation = "team", Agent = "terminal:a1b2c3" }];
+        Incoming Quoting(string agent, string project) => Incoming.Read(JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = "1", ["account"] = "phone", ["conversation"] = "team", ["authority"] = "owner", ["text"] = "x", ["for"] = new Dictionary<string, string> { ["agent"] = agent, ["project"] = project } }))!.Value;
+        RouteConfig? To(Incoming m) => Router.Choose("phone", routes, m, _ => "My shop", _ => "shop");
+        Assert.NotNull(To(Quoting("Claude Code", "shop")));
+        Assert.NotNull(To(Quoting("My shop", "terminal")));
+        Assert.Null(To(Quoting("Claude Code", "other"))); // another program, which has its own way to hear it
+    }
+
+    [Fact]
     public async Task What_waited_together_is_typed_together_and_who_wrote_hears_once_that_it_arrived()
     {
         LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
