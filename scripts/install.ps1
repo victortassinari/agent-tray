@@ -1,0 +1,53 @@
+<#
+Installs or updates Agent Tray for this user, without administrator rights.
+  -NoStartup   does not start it with Windows
+  -Uninstall   removes the program and keeps your agents, sessions and settings
+Run from a release folder it copies the programs; run from the source code it builds them first.
+#>
+param([switch]$NoStartup, [switch]$Uninstall)
+$ErrorActionPreference = 'Stop'
+$target = Join-Path $env:LOCALAPPDATA 'Programs\AgentTray'
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Agent Tray.lnk'
+
+function Stop-Tray {
+    $atray = Join-Path $target 'atray.exe'
+    if (Test-Path $atray) { & $atray quit 2>$null | Out-Null }
+    $mine = { Get-Process AgentTray, AgentTray.Window, atray -ErrorAction Ignore | Where-Object { $_.Path -and $_.Path.StartsWith("$target\") } }
+    for ($i = 0; $i -lt 20 -and (& $mine); $i++) { Start-Sleep -Milliseconds 250 }
+    & $mine | Stop-Process -Force
+}
+
+if ($Uninstall) {
+    Stop-Tray
+    Remove-ItemProperty $run AgentTray -ErrorAction Ignore
+    Remove-Item $link -ErrorAction Ignore
+    if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+    [Environment]::SetEnvironmentVariable('Path', (($path -split ';' | Where-Object { $_ -and $_ -ne $target }) -join ';'), 'User')
+    "Removed. Your data is still in $env:LOCALAPPDATA\AgentTray and in your agents folder."
+    return
+}
+
+if (-not (dotnet --list-runtimes 2>$null | Select-String 'Microsoft.WindowsDesktop.App 10\.')) {
+    throw 'Install the .NET 10 Desktop Runtime first: https://dotnet.microsoft.com/download/dotnet/10.0'
+}
+$from = Split-Path $PSScriptRoot
+if (-not (Test-Path (Join-Path $from 'AgentTray.exe'))) {
+    $from = Join-Path $from 'dist\AgentTray'
+    & (Join-Path $PSScriptRoot 'publish.ps1') -Output $from
+}
+Stop-Tray
+New-Item -ItemType Directory -Force $target | Out-Null
+Copy-Item "$from\*" $target -Recurse -Force
+
+$exe = Join-Path $target 'AgentTray.exe'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$s.TargetPath = $exe
+$s.WorkingDirectory = $target
+$s.Save()
+if (-not $NoStartup) { if (-not (Test-Path $run)) { New-Item $run | Out-Null }; Set-ItemProperty $run AgentTray "`"$exe`" --quiet" }
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (($path -split ';') -notcontains $target) { [Environment]::SetEnvironmentVariable('Path', "$($path.TrimEnd(';'));$target", 'User') }
+Start-Process $exe -ArgumentList '--quiet' -WorkingDirectory $target
+"Agent Tray is running: look for the purple icon next to the clock. In a new terminal, 'atray help' shows the commands."

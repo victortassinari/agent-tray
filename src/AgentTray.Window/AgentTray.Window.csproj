@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>..\..\assets\agent-tray.ico</ApplicationIcon>
+    <ApplicationManifest>..\AgentTray\app.manifest</ApplicationManifest>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\..\assets\agent-tray.png" Link="agent-tray.png" />
+    <PackageReference Include="MaterialDesignThemes" Version="5.4.0" />
+    <ProjectReference Include="..\AgentTray.Core\AgentTray.Core.csproj" />
+  </ItemGroup>
+</Project>

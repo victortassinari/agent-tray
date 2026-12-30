@@ -1,0 +1,276 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace AgentTray.Core;
+
+/// <summary>
+/// An agent: a folder with rules, skills and an agent.json. It has no process while it waits: each request runs the CLI once, resuming the same
+/// conversation, and the program ends with the answer.
+/// </summary>
+public sealed class Agent
+{
+    private readonly Store _store;
+    private readonly string _stateFile;
+    private readonly Lock _lock = new();
+    private readonly AgentState _state;
+    private readonly LinkedList<ActivityEntry> _activity = [];
+    private Process? _running;
+    private bool _stopped;
+    private Task _loop = Task.CompletedTask;
+
+    public string Folder { get; }
+    public string Id { get; }
+    public AgentConfig Config { get; private set; } = new();
+    public string? Problem { get; private set; }
+    public string Doing { get; private set; } = "";
+    /// <summary>Sends an answer back to where the message came from.</summary>
+    public Func<Agent, string, bool, Task>? Reply { get; set; }
+
+    public Agent(Store store, string folder)
+    {
+        (_store, Folder, Id) = (store, folder, Path.GetFileName(folder).ToLowerInvariant());
+        _stateFile = store.PathOf("agents", Id, "state.json");
+        _state = Store.Read(_stateFile, FileJson.Default.AgentState);
+        LoadActivity();
+        Reload();
+    }
+
+    public bool Working { get { lock (_lock) return _running is not null; } }
+    public int Queued { get { lock (_lock) return _state.Queue.Count; } }
+    public string? SessionId { get { lock (_lock) return _state.SessionId; } }
+    public DateTimeOffset? LastRun { get { lock (_lock) return _state.LastRun; } }
+    public List<ActivityEntry> Activity { get { lock (_lock) return [.. _activity]; } }
+
+    public void Reload()
+    {
+        try
+        {
+            Config = JsonSerializer.Deserialize(Store.ReadShared(Path.Combine(Folder, "agent.json")), FileJson.Default.AgentConfig) ?? new();
+            if (Config.Name.Length == 0) Config.Name = Path.GetFileName(Folder);
+            Config.Permission = Permissions.Clean(Config.Permission);
+            _ = Cli.Get(Config.Cli);
+            Problem = null;
+        }
+        catch (Exception e) when (e is IOException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
+        lock (_lock)
+            if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; Save(); }
+    }
+
+    /// <summary>Queues a request. The queue is on disk before this returns, so a crash loses nothing. Returns false for a repeated id.</summary>
+    public bool Ask(QueuedMessage m)
+    {
+        lock (_lock)
+        {
+            if (_state.Seen.Contains(m.Id)) return false;
+            _state.Seen.Add(m.Id);
+            if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
+            _state.Queue.Add(m);
+            Save();
+        }
+        Wake();
+        return true;
+    }
+
+    /// <summary>Starts working on the queue, if there is one and nothing is running.</summary>
+    public void Wake()
+    {
+        lock (_lock)
+            if (_loop.IsCompleted && _state.Queue.Count > 0 && Config.Enabled && Problem is null) _loop = Task.Run(Work);
+    }
+
+    public void NewConversation() { lock (_lock) { _state.SessionId = null; Save(); } Note("info", "New conversation"); }
+
+    /// <summary>Stops what is running and forgets the queue.</summary>
+    public bool Stop()
+    {
+        lock (_lock)
+        {
+            var had = _running is not null || _state.Queue.Count > 0;
+            _state.Queue.Clear();
+            Save();
+            _stopped = _running is not null;
+            try { _running?.Kill(true); } catch (InvalidOperationException) { /* ended by itself */ }
+            return had;
+        }
+    }
+
+    private async Task Work()
+    {
+        while (true)
+        {
+            List<QueuedMessage> batch;
+            string? session;
+            bool cut;
+            lock (_lock)
+            {
+                if (_state.Queue.Count == 0 || !Config.Enabled) { _loop = Task.CompletedTask; return; }
+                // What arrived together is answered together: one run instead of several.
+                var reply = _state.Queue[0].Reply;
+                batch = _state.Queue.TakeWhile(m => m.Reply == reply).ToList();
+                session = _state.SessionId;
+                cut = batch.Any(m => m.Begun);
+                foreach (var m in batch) m.Begun = true;
+                Save();
+            }
+            var prompt = string.Join("\n", batch.Select(m => m.Text));
+            Note("in", prompt);
+            string text;
+            var failed = false;
+            try
+            {
+                if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
+                var r = await Run(prompt, session);
+                if (r.Error is not null && session is not null && !r.Started && !_stopped)
+                {
+                    // The conversation no longer exists (deleted, expired): start another instead of failing forever.
+                    Note("info", $"Could not resume the conversation, starting a new one: {r.Error}");
+                    r = await Run(prompt, null);
+                }
+                failed = r.Error is not null;
+                text = r.Error ?? r.Text;
+            }
+            catch (Exception e) { failed = true; text = e.Message; }
+            bool stopped;
+            lock (_lock)
+            {
+                stopped = _stopped;
+                _stopped = false;
+                _state.Queue.RemoveAll(batch.Contains);
+                _state.LastRun = DateTimeOffset.Now;
+                _state.Runs++;
+                Save();
+            }
+            if (stopped) { Note("info", "Stopped"); continue; }
+            Note(failed ? "error" : "out", text);
+            if (batch[0].Reply && Reply is not null && text.Trim() is { Length: > 0 } answer && answer != "[silent]")
+                try { await Reply(this, failed ? $"⚠️ {Short(answer, 400)}" : answer, !failed && batch.Any(m => m.Voice)); }
+                catch (Exception e) { Note("error", $"The answer was not sent: {e.Message}"); }
+        }
+    }
+
+    private readonly record struct Outcome(string Text, string? Error, bool Started);
+
+    private async Task<Outcome> Run(string prompt, string? session)
+    {
+        var cli = Cli.Get(Config.Cli);
+        var c = cli.Run(Config, prompt, session);
+        using var p = new Process { StartInfo = StartInfo(c, Folder) };
+        p.StartInfo.Environment["AGENT_TRAY_AGENT"] = Id;
+        // A session that started this program does not pass its identity on to the agent.
+        foreach (var k in p.StartInfo.Environment.Keys.Where(k => k.StartsWith("CLAUDECODE") || k.StartsWith("CLAUDE_CODE_S")).ToList()) p.StartInfo.Environment.Remove(k);
+        lock (_lock) { p.Start(); _running = p; }
+        Doing = "";
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(Math.Clamp(Config.TimeoutMinutes, 1, 24 * 60)));
+        using var _ = limit.Token.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
+        try
+        {
+            var errors = p.StandardError.ReadToEndAsync();
+            // On its own task: a CLI may print before reading everything, and both pipes would fill up.
+            var write = Task.Run(async () =>
+            {
+                try { if (c.Stdin is not null) await p.StandardInput.WriteAsync(c.Stdin); p.StandardInput.Close(); }
+                catch (IOException) { /* it ended without reading; the exit code tells */ }
+            });
+            string last = "", final = "";
+            string? error = null;
+            var started = false;
+            while (await p.StandardOutput.ReadLineAsync() is { } line)
+            {
+                if (line.Length == 0 || line[0] != '{') continue;
+                RunEvent e;
+                try { using var j = JsonDocument.Parse(line); e = cli.Read(j.RootElement); }
+                catch (JsonException) { continue; }
+                if (e.SessionId is not null) Remember(e.SessionId);
+                if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; started = true; }
+                if (e.Tool is not null) { Doing = e.Tool; started = true; Note("tool", e.Tool); }
+                if (e.Final is not null) { final = e.Final; error = null; }
+                if (e.Error is not null) error = e.Error;
+            }
+            await write;
+            await p.WaitForExitAsync();
+            if (limit.IsCancellationRequested) return new("", $"Stopped after {Config.TimeoutMinutes} minutes.", true);
+            var text = final.Trim().Length > 0 ? final : last;
+            if (error is null && p.ExitCode != 0 && text.Length == 0) error = Short((await errors).Trim() is { Length: > 0 } s ? s : $"exit code {p.ExitCode}", 400);
+            return new(text.Trim(), error, started);
+        }
+        finally { lock (_lock) _running = null; Doing = ""; }
+    }
+
+    internal static ProcessStartInfo StartInfo(RunCommand c, string folder)
+    {
+        // A .cmd goes through cmd.exe, which would run what comes after an & inside an argument.
+        if (c.Exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) && c.Args.Any(a => a.AsSpan().IndexOfAny("&|<>^%!\"\r\n") >= 0))
+            throw new InvalidOperationException("An argument has a character that is not allowed for this CLI.");
+        var s = new ProcessStartInfo(c.Exe)
+        {
+            WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var a in c.Args) s.ArgumentList.Add(a);
+        return s;
+    }
+
+    private void Remember(string session)
+    {
+        lock (_lock)
+        {
+            if (_state.SessionId == session) return;
+            (_state.SessionId, _state.SessionCli) = (session, Config.Cli);
+            Save();
+        }
+    }
+
+    private void Save() => Store.Write(_stateFile, _state, FileJson.Default.AgentState);
+
+    // ---------------------------------------------------------------- activity
+
+    private string ActivityFile => _store.PathOf("agents", Id, "activity.jsonl");
+
+    public void Note(string kind, string text)
+    {
+        var e = new ActivityEntry { At = DateTimeOffset.Now, Kind = kind, Text = Short(text, 4000) };
+        lock (_lock)
+        {
+            if (kind == "tool" && _activity.Last?.Value is { Kind: "tool" } same && same.Text == text) return;
+            _activity.AddLast(e);
+            if (_activity.Count > 200) _activity.RemoveFirst();
+            if (kind == "tool") return; // only useful while it happens
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ActivityFile)!);
+                if (File.Exists(ActivityFile) && new FileInfo(ActivityFile).Length > 2_000_000) File.Move(ActivityFile, ActivityFile + ".old", true);
+                File.AppendAllText(ActivityFile, JsonSerializer.Serialize(e, WireJson.Default.ActivityEntry) + "\n");
+            }
+            catch (IOException) { /* history is a convenience */ }
+        }
+    }
+
+    private void LoadActivity()
+    {
+        if (!File.Exists(ActivityFile)) return;
+        foreach (var l in File.ReadLines(ActivityFile).TakeLast(100))
+            try { if (JsonSerializer.Deserialize(l, WireJson.Default.ActivityEntry) is { } e) _activity.AddLast(e); } catch (JsonException) { }
+    }
+
+    internal static string Short(string s, int max) => s.Length <= max ? s : s[..max].TrimEnd() + "…";
+
+    // ---------------------------------------------------------------- creating
+
+    /// <summary>Creates the folder of a new agent, with the rules file that every CLI reads.</summary>
+    public static string Create(string root, AgentConfig c)
+    {
+        var folder = Path.Combine(root, Store.Slug(c.Name));
+        if (File.Exists(Path.Combine(folder, "agent.json"))) throw new InvalidOperationException("There is already an agent with this name.");
+        Directory.CreateDirectory(Path.Combine(folder, ".claude", "skills"));
+        Directory.CreateDirectory(Path.Combine(folder, ".agents", "skills"));
+        Store.Write(Path.Combine(folder, "agent.json"), c, FileJson.Default.AgentConfig);
+        var rules = Path.Combine(folder, "AGENTS.md");
+        if (!File.Exists(rules)) Store.WriteText(rules, $"# {c.Name}\n\n{(c.Description.Length > 0 ? c.Description : "Describe here what this agent does and the rules it follows.")}\n");
+        var claude = Path.Combine(folder, "CLAUDE.md");
+        if (!File.Exists(claude)) Store.WriteText(claude, "@AGENTS.md\n");
+        return folder;
+    }
+}

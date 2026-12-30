@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AgentTray.Cli/AgentTray.Cli.csproj" />
+    <Project Path="src/AgentTray.Core/AgentTray.Core.csproj" />
+    <Project Path="src/AgentTray.Window/AgentTray.Window.csproj" />
+    <Project Path="src/AgentTray/AgentTray.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AgentTray.Tests/AgentTray.Tests.csproj" />
+  </Folder>
+</Solution>

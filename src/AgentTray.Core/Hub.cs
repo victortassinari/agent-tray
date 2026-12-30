@@ -1,0 +1,499 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace AgentTray.Core;
+
+/// <summary>Everything the resident knows and does. The menu, the window and the command line only talk to it.</summary>
+public sealed class Hub : IDisposable
+{
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private readonly Store _store;
+    private readonly Terminals _terminals;
+    private readonly Browsers _browsers;
+    private readonly Lock _lock = new();
+    private readonly SemaphoreSlim _opening = new(1);
+    private readonly CancellationTokenSource _end = new();
+    private readonly Dictionary<string, DateTime> _launched = [];
+    private readonly Dictionary<string, DateTime> _goneSince = [];
+    private Settings _settings;
+    private List<SavedSession> _saved;
+    private Dictionary<string, Agent> _agents = [];
+    private readonly Dictionary<string, Inbox> _inboxes = [];
+    private List<LiveSession> _live = [];
+    private OpenSnapshot _open;
+    private bool _restoring = true;
+    private bool _closing;
+
+    /// <summary>Something the person sees has changed.</summary>
+    public event Action? Changed;
+    /// <summary>Someone asked, from the command line, to end the program.</summary>
+    public event Action? QuitAsked;
+
+    public Hub(Store store)
+    {
+        (_store, _terminals, _browsers) = (store, new(store), new(store));
+        _settings = Store.Read(SettingsFile, FileJson.Default.Settings);
+        _saved = Store.Read(SavedFile, FileJson.Default.ListSavedSession);
+        _open = Store.Read(OpenFile, FileJson.Default.OpenSnapshot);
+    }
+
+    private string SettingsFile => _store.PathOf("settings.json");
+    private string SavedFile => _store.PathOf("sessions.json");
+    private string OpenFile => _store.PathOf("open.json");
+    public Settings Settings => _settings;
+
+    public void Start()
+    {
+        LoadAgents();
+        _live = _terminals.Scan();
+        _ = Task.Run(Restore);
+        _ = Task.Run(Watch);
+    }
+
+    // ---------------------------------------------------------------- watching
+
+    private DateTime _fastUntil;
+    /// <summary>Someone is looking: refresh quickly for a while.</summary>
+    public void Look() => _fastUntil = DateTime.UtcNow.AddSeconds(10);
+
+    private async Task Watch()
+    {
+        var agentsSeen = AgentsStamp();
+        while (!_end.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(DateTime.UtcNow < _fastUntil ? 1500 : 10_000, _end.Token);
+                Refresh();
+                var now = AgentsStamp();
+                if (now != agentsSeen) { agentsSeen = now; LoadAgents(); }
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception e) { _store.Log($"watch: {e}"); }
+        }
+    }
+
+    private string AgentsStamp()
+    {
+        if (!Directory.Exists(_settings.AgentsFolder)) return "";
+        return string.Join('|', Directory.EnumerateDirectories(_settings.AgentsFolder).Select(d => Path.Combine(d, "agent.json")).Where(File.Exists).Order().Select(f => f + File.GetLastWriteTimeUtc(f).Ticks));
+    }
+
+    private void Refresh()
+    {
+        var live = _terminals.Scan();
+        string Look(List<LiveSession> l) => string.Join('|', l.Select(s => $"{s.Pid}{s.Name}{s.Status}"));
+        bool changed;
+        lock (_lock)
+        {
+            changed = Look(live) != Look(_live);
+            _live = live;
+            foreach (var s in _saved)
+                if (s.Cli == "claude" && LiveOf(s)?.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
+        }
+        if (!_restoring && !_closing) Remember();
+        if (changed) Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Keeps the list of open terminals on disk. One that disappears stays on the list for a minute: when Windows shuts down it ends the
+    /// programs one by one, and the list must not shrink on the way.
+    /// </summary>
+    private void Remember()
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow;
+            var open = _live.Select(AsSaved).ToList();
+            foreach (var old in _open.Sessions)
+            {
+                if (open.Any(o => Same(o, old))) { _goneSince.Remove(KeyOf(old)); continue; }
+                if (!_goneSince.TryGetValue(KeyOf(old), out var since)) _goneSince[KeyOf(old)] = since = now;
+                if (now - since < TimeSpan.FromMinutes(1)) open.Add(old); else _goneSince.Remove(KeyOf(old));
+            }
+            var boot = Native.BootTime();
+            if (Math.Abs(_open.Boot - boot) < 120 && open.Select(KeyOf).Order().SequenceEqual(_open.Sessions.Select(KeyOf).Order())) return;
+            _open = new() { Boot = boot, Sessions = open };
+            Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
+        }
+    }
+
+    private static string KeyOf(SavedSession s) => $"{s.Id}|{s.Cli}|{s.SessionId}|{s.Folder}".ToLowerInvariant();
+    private static bool Same(SavedSession a, SavedSession b) => a.Id == b.Id || a.Cli == b.Cli && (a.SessionId is not null && a.SessionId == b.SessionId
+        || (a.SessionId is null || b.SessionId is null) && a.Folder.Equals(b.Folder, StringComparison.OrdinalIgnoreCase));
+
+    private SavedSession AsSaved(LiveSession l)
+    {
+        if (_saved.FirstOrDefault(s => LiveOf(s) == l) is { } saved) return saved;
+        return new()
+        {
+            Id = l.TrayId ?? $"p{l.Pid}", Name = NameOf(l), Cli = l.Cli, Folder = l.Folder, SessionId = l.SessionId, Group = GroupOf(l.Folder),
+            Permission = PermissionOf(l.Args), Model = l.Args.SkipWhile(a => a is not ("--model" or "-m")).Skip(1).FirstOrDefault(),
+        };
+    }
+
+    /// <summary>A reopened terminal keeps the freedom the person gave it, no more.</summary>
+    internal static string PermissionOf(List<string> args)
+    {
+        if (args.Any(a => a is "--dangerously-skip-permissions" or "--dangerously-bypass-approvals-and-sandbox" or "--always-approve" or "--yolo" or "-y")) return Permissions.Full;
+        for (var i = 0; i < args.Count - 1; i++)
+            if (args[i] is "--permission-mode" or "--approval-mode" or "--mode")
+                return args[i + 1] is "bypassPermissions" or "yolo" ? Permissions.Full : args[i + 1] == "auto" ? Permissions.Auto : Permissions.Safe;
+        return Permissions.Safe;
+    }
+
+    private static string NameOf(LiveSession l) => l.Name ?? (Path.GetFileName(l.Folder) is { Length: > 0 } n ? n : l.Folder);
+
+    /// <summary>The group whose folder contains this one; the deepest wins.</summary>
+    internal string GroupOf(string folder) => _settings.Groups
+        // A star at the end takes the siblings too: C:\code\shop* covers the worktree C:\code\shop-fix.
+        .SelectMany(g => g.Folders.Select(f => (g.Name, Folder: f.EndsWith('*') ? f[..^1] : f.TrimEnd('\\') + "\\")))
+        .Where(x => (folder.TrimEnd('\\') + "\\").StartsWith(x.Folder, StringComparison.OrdinalIgnoreCase))
+        .OrderByDescending(x => x.Folder.Length).Select(x => x.Name).FirstOrDefault() ?? "";
+
+    private LiveSession? LiveOf(SavedSession s) => _live.FirstOrDefault(l => l.TrayId == s.Id)
+        ?? (s.SessionId is null ? null : _live.FirstOrDefault(l => l.TrayId is null && l.Cli == s.Cli && l.SessionId == s.SessionId));
+
+    // ---------------------------------------------------------------- opening at startup
+
+    /// <summary>
+    /// After a restart of the computer, brings back what was open and what is marked to open always. If only Agent Tray restarted, the terminals are
+    /// still there and nothing is opened twice.
+    /// </summary>
+    private async Task Restore()
+    {
+        try
+        {
+            var rebooted = _open.Boot != 0 && Math.Abs(_open.Boot - Native.BootTime()) > 120;
+            var list = new List<SavedSession>();
+            lock (_lock)
+            {
+                if (rebooted && _settings.RestoreSessions) list.AddRange(_open.Sessions);
+                list.AddRange(_saved.Where(s => s.OpenAtStartup && !list.Any(o => Same(o, s))));
+            }
+            if (list.Count == 0) return;
+            if (rebooted) await Task.Delay(TimeSpan.FromSeconds(10), _end.Token); // let the sign-in settle: network, PATH, other programs that restore terminals
+            var used = new HashSet<string>();
+            foreach (var s in list)
+            {
+                lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => Same(AsSaved(l), s))) continue; }
+                // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
+                var resume = s.SessionId is not null || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
+                if (!resume) continue;
+                try { await OpenTerminal(s, !_settings.RestoreHidden); }
+                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); }
+                await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
+            }
+            lock (_lock) _live = _terminals.Scan();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { _store.Log($"restore: {e}"); }
+        finally { _restoring = false; Changed?.Invoke(); }
+    }
+
+    /// <summary>Windows is ending the session: from here on nothing is forgotten.</summary>
+    public void Closing() => _closing = true;
+    public void KeepRunning() => _closing = false;
+
+    private async Task OpenTerminal(SavedSession s, bool visible, bool fresh = false, bool fork = false)
+    {
+        if (s.Id.Length != 6) s.Id = Store.NewId(); // it came from a terminal opened elsewhere
+        lock (_lock) _launched[s.Id] = DateTime.UtcNow;
+        await _opening.WaitAsync(_end.Token);
+        try
+        {
+            if (s.Cli == "claude" && !fresh && !Recent.Exists(s.Folder, s.SessionId)) (fresh, fork, s.SessionId) = (true, false, null);
+            var args = Cli.Get(s.Cli).Open(s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork);
+            if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
+            await _terminals.Open(s, args, visible);
+        }
+        finally { _opening.Release(); }
+        Look();
+    }
+
+    // ---------------------------------------------------------------- agents
+
+    private void LoadAgents()
+    {
+        lock (_lock)
+        {
+            var found = new Dictionary<string, Agent>();
+            if (Directory.Exists(_settings.AgentsFolder))
+                foreach (var d in Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))))
+                {
+                    var id = Path.GetFileName(d).ToLowerInvariant();
+                    if (_agents.TryGetValue(id, out var a) && a.Folder == d) a.Reload(); else a = new Agent(_store, d);
+                    found[id] = a;
+                }
+            foreach (var gone in _agents.Where(x => !found.ContainsKey(x.Key))) gone.Value.Stop();
+            _agents = found;
+            foreach (var (id, box) in _inboxes.ToList())
+                if (!found.TryGetValue(id, out var a) || !Listens(a) || box.Key != Inbox.KeyOf(a, _settings.CourierFolder)) { box.Dispose(); _inboxes.Remove(id); }
+            foreach (var a in found.Values)
+            {
+                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, _settings.CourierFolder, _store)).Start();
+                a.Wake(); // what was in the queue when the computer went off
+            }
+        }
+        Changed?.Invoke();
+    }
+
+    private bool Listens(Agent a) => a.Config.Enabled && a.Problem is null && a.Config.Inbox is { Conversation.Length: > 0, Project.Length: > 0 }
+        && File.Exists(Path.Combine(_settings.CourierFolder, "client", "courier.py"));
+
+    // ---------------------------------------------------------------- view
+
+    public StateView View()
+    {
+        lock (_lock)
+        {
+            var items = new List<ItemView>();
+            foreach (var a in _agents.Values.OrderBy(a => a.Config.Name))
+            {
+                var box = _inboxes.GetValueOrDefault(a.Id);
+                items.Add(new()
+                {
+                    Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
+                    Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
+                    Detail = a.Problem ?? box?.Problem ?? (a.Working ? a.Doing : a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
+                    HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null, Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Native.IsWindowVisible(w),
+                });
+            }
+            var shown = new HashSet<LiveSession>();
+            foreach (var s in _saved)
+            {
+                var l = LiveOf(s);
+                if (l is not null) shown.Add(l);
+                items.Add(Row(s, l, true));
+            }
+            foreach (var l in _live.Where(l => !shown.Contains(l) && !_agents.Values.Any(a => TerminalId(a) == l.TrayId))) items.Add(Row(AsSaved(l), l, false));
+            return new()
+            {
+                Items = items, Settings = _settings, Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
+                StartsWithWindows = StartsWithWindows, InboxProblem = _inboxes.Values.Select(b => b.Problem).FirstOrDefault(p => p is not null) ?? "",
+            };
+        }
+    }
+
+    private string Known(string group) => _settings.Groups.FirstOrDefault(g => g.Name.Equals(group, StringComparison.OrdinalIgnoreCase))?.Name ?? "";
+
+    private ItemView Row(SavedSession s, LiveSession? l, bool saved)
+    {
+        var w = _terminals.Find(l?.TrayId ?? s.Id);
+        return new()
+        {
+            Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model,
+            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenAtStartup = s.OpenAtStartup,
+            Managed = w != 0, Visible = w != 0 ? Native.IsWindowVisible(w) : l is not null, MemoryMb = l is null ? 0 : Memory(l.Pid),
+        };
+    }
+
+    /// <summary>It was opened moments ago and its program may not have shown up yet.</summary>
+    private bool Starting(string id) { lock (_lock) return _launched.TryGetValue(id, out var t) && DateTime.UtcNow - t < TimeSpan.FromSeconds(15); }
+
+    private static int Memory(int pid)
+    {
+        try { using var p = Process.GetProcessById(pid); return (int)(p.WorkingSet64 >> 20); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return 0; }
+    }
+
+    private static string TerminalId(Agent a) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(a.Id)))[..6];
+
+    // ---------------------------------------------------------------- commands
+
+    public async Task<Response> Handle(Request r)
+    {
+        try
+        {
+            var response = await Do(r);
+            if (r.Command is not ("state" or "agent" or "recent")) Changed?.Invoke();
+            return response;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            return new() { Ok = false, Error = e.Message };
+        }
+    }
+
+    private async Task<Response> Do(Request r)
+    {
+        switch (r.Command)
+        {
+            case "state": Look(); return new() { State = View() };
+            case "show": await Show(r.Id!); return new();
+            case "hide": HideTerminal(r.Id!); return new();
+            case "close": Close(r.Id!); return new();
+            case "open":
+            {
+                var s = r.Session ?? throw new ArgumentException("session");
+                _ = Cli.Get(s.Cli);
+                s.Id = Store.NewId();
+                s.Folder = Path.GetFullPath(s.Folder);
+                s.Permission = Permissions.Clean(s.Permission);
+                if (s.Name.Length == 0) s.Name = Path.GetFileName(s.Folder);
+                // Saved first: a terminal that takes long to open is not lost.
+                lock (_lock) { _saved.Add(s); SaveSaved(); }
+                try { await OpenTerminal(s, !r.Flag, fresh: s.SessionId is null); }
+                catch { lock (_lock) { _saved.Remove(s); SaveSaved(); } throw; }
+                return new() { Id = s.Id };
+            }
+            case "save":
+                lock (_lock)
+                {
+                    var n = r.Session ?? throw new ArgumentException("session");
+                    if (_saved.FirstOrDefault(s => s.Id == r.Id) is { } known) (known.Name, known.Group, known.OpenAtStartup, known.Model, known.Permission) = (n.Name, n.Group, n.OpenAtStartup, n.Model, n.Permission.Length == 0 ? known.Permission : Permissions.Clean(n.Permission));
+                    else
+                    {
+                        // A terminal opened elsewhere: from now on it is ours, under the id its window has, if it has one.
+                        var live = _live.FirstOrDefault(l => (l.TrayId ?? $"p{l.Pid}") == r.Id) ?? throw new ArgumentException("This session has already ended.");
+                        var s = AsSaved(live);
+                        (s.Id, s.Name, s.Group, s.OpenAtStartup) = (live.TrayId ?? Store.NewId(), n.Name, n.Group, n.OpenAtStartup);
+                        _saved.Add(s);
+                    }
+                    SaveSaved();
+                }
+                return new();
+            case "forget": lock (_lock) { _saved.RemoveAll(s => s.Id == r.Id); SaveSaved(); } return new();
+            case "ask":
+                if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
+                AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = r.Text, At = DateTimeOffset.Now });
+                return new();
+            case "stop": AgentOf(r.Id!).Stop(); return new();
+            case "new-conversation": AgentOf(r.Id!).NewConversation(); return new();
+            case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Config, Activity = a.Activity, Id = a.Folder };
+            case "create-agent": var folder = Agent.Create(_settings.AgentsFolder, Checked(r.Agent)); LoadAgents(); return new() { Id = Path.GetFileName(folder).ToLowerInvariant() };
+            case "save-agent": Store.Write(Path.Combine(AgentOf(r.Id!).Folder, "agent.json"), Checked(r.Agent), FileJson.Default.AgentConfig); LoadAgents(); return new();
+            case "browser": await Browser(r.Id!, r.Flag); return new();
+            case "settings":
+                var n2 = r.Settings ?? throw new ArgumentException("settings");
+                if (!Path.IsPathFullyQualified(n2.AgentsFolder)) throw new ArgumentException("The agents folder needs a full path.");
+                n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
+                lock (_lock)
+                {
+                    _settings = n2;
+                    Store.Write(SettingsFile, _settings, FileJson.Default.Settings);
+                    // A group that changed its name takes what is inside with it.
+                    if (r.Text is { Length: > 0 } old && r.Id is { Length: > 0 } now && old != now)
+                    {
+                        foreach (var s in _saved.Where(s => s.Group == old)) s.Group = now;
+                        SaveSaved();
+                        foreach (var x in _agents.Values.Where(x => x.Config.Group == old)) { x.Config.Group = now; Store.Write(Path.Combine(x.Folder, "agent.json"), x.Config, FileJson.Default.AgentConfig); }
+                    }
+                }
+                LoadAgents();
+                return new();
+            case "startup": StartsWithWindows = r.Flag; return new();
+            case "recent": return new() { Recent = Recent.Claude(40) };
+            case "quit": QuitAsked?.Invoke(); return new();
+            default: throw new ArgumentException($"Unknown command: {r.Command}");
+        }
+    }
+
+    private static AgentConfig Checked(AgentConfig? c)
+    {
+        if (c is null || c.Name.Trim().Length == 0) throw new ArgumentException("The agent needs a name.");
+        _ = Cli.Get(c.Cli);
+        c.Permission = Permissions.Clean(c.Permission);
+        return c;
+    }
+
+    private Agent AgentOf(string id)
+    {
+        lock (_lock)
+            return _agents.GetValueOrDefault(id.ToLowerInvariant()) ?? _agents.Values.FirstOrDefault(a => a.Config.Name.Equals(id, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ArgumentException($"There is no agent called {id}.");
+    }
+
+    private void SaveSaved() => Store.Write(SavedFile, _saved, FileJson.Default.ListSavedSession);
+
+    private async Task Show(string id)
+    {
+        SavedSession? s;
+        LiveSession? l;
+        Agent? agent;
+        lock (_lock)
+        {
+            // The list may be ten seconds old, and opening what is already open would make a second session.
+            _live = _terminals.Scan();
+            agent = _agents.GetValueOrDefault(id);
+            s = _saved.FirstOrDefault(x => x.Id == id);
+            l = s is not null ? LiveOf(s) : _live.FirstOrDefault(x => (x.TrayId ?? $"p{x.Pid}") == id);
+        }
+        if (agent is not null)
+        {
+            id = TerminalId(agent);
+            if (_terminals.Find(id) is var open and not 0) { Native.Show(open); return; }
+            // A copy of the conversation: the agent keeps using the original when a message arrives.
+            var c = agent.Config;
+            await OpenTerminal(new() { Id = id, Name = c.Name, Cli = c.Cli, Folder = agent.Folder, SessionId = agent.SessionId, Model = c.Model, Permission = c.Permission }, true, fresh: agent.SessionId is null, fork: true);
+            return;
+        }
+        // Its window is looked for first: the CLI inside may still be starting.
+        var w = WindowOf(id);
+        if (w == 0 && l is not null) w = Terminals.HostOf(l.Pid);
+        if (w != 0 && (l is not null || Starting(id))) { Native.Show(w); return; }
+        if (w != 0) Native.Close(w); // the program has ended and Windows Terminal kept the window with its last words
+        if (l is not null) throw new InvalidOperationException("This session has no window here: it runs inside another program.");
+        if (s is null) throw new ArgumentException("This session has already ended.");
+        if (Starting(id)) return; // two clicks while the window opens do not make two sessions
+        await OpenTerminal(s, true);
+    }
+
+    private nint WindowOf(string id)
+    {
+        lock (_lock)
+        {
+            if (_agents.TryGetValue(id, out var a)) return _terminals.Find(TerminalId(a));
+            var s = _saved.FirstOrDefault(x => x.Id == id);
+            return _terminals.Find((s is null ? null : LiveOf(s)?.TrayId) ?? id);
+        }
+    }
+
+    private void HideTerminal(string id)
+    {
+        if (WindowOf(id) is var w and not 0) Native.Hide(w);
+        else throw new InvalidOperationException("Only a terminal opened by Agent Tray can be hidden. Save it and reopen it from here.");
+    }
+
+    private void Close(string id)
+    {
+        if (WindowOf(id) is var w and not 0) { Native.Show(w); Native.Close(w); } // visible, in case the terminal asks something
+        else throw new InvalidOperationException("Close this one in its own window.");
+    }
+
+    private async Task Browser(string id, bool hide)
+    {
+        string key;
+        BrowserConfig b;
+        lock (_lock)
+        {
+            var group = id.StartsWith("group:") ? _settings.Groups.FirstOrDefault(g => g.Name == id[6..]) : null;
+            (key, b) = group is not null ? ("group-" + Store.Slug(group.Name), group.Browser ?? new()) : (AgentOf(id).Id, AgentOf(id).Config.Browser ?? new());
+        }
+        if (hide) _browsers.Hide(key); else await _browsers.Show(key, b);
+    }
+
+    public static bool StartsWithWindows
+    {
+        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("AgentTray") is not null; }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) k.SetValue("AgentTray", $"\"{Path.Combine(AppContext.BaseDirectory, "AgentTray.exe")}\" --quiet"); else k.DeleteValue("AgentTray", false);
+        }
+    }
+
+    /// <summary>Nothing stays hidden without a way back.</summary>
+    public void Dispose()
+    {
+        _end.Cancel();
+        lock (_lock)
+        {
+            foreach (var b in _inboxes.Values) b.Dispose();
+            foreach (var id in _live.Select(l => l.TrayId).OfType<string>())
+                if (_terminals.Find(id) is var w and not 0 && !Native.IsWindowVisible(w)) Native.Show(w);
+        }
+        _browsers.ShowAll();
+    }
+}

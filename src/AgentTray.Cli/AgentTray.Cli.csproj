@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>atray</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\AgentTray.Core\AgentTray.Core.csproj" /></ItemGroup>
+</Project>
