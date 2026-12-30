@@ -10,5 +10,7 @@
     <Product>Agent Tray</Product>
     <Authors>victortassinari</Authors>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- No path of the computer that builds it goes into the programs. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
   </PropertyGroup>
 </Project>
