@@ -10,7 +10,7 @@ const string help = """
       atray start | quit                           starts it; ends it (hidden terminals are shown again)
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
-      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, open-hidden, trust-folders, theme, language, startup
+      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, open-hidden, trust-folders, theme, language, startup
                                                received on | off | <seconds>: "I got it", said to who waits in a conversation
       atray settings approvals <account> <conversation>
                                                    where you are asked to approve what stopped, and answer; off turns it off
@@ -332,6 +332,7 @@ try
                 case "courier-folder": s.CourierFolder = value.Length == 0 ? "" : Path.GetFullPath(value); break;
                 case "restore": s.RestoreSessions = OnOff(value); break;
                 case "restore-hidden": s.RestoreHidden = OnOff(value); break;
+                case "continue": s.ContinueWork = OnOff(value); break;
                 case "open-hidden": s.OpenHidden = OnOff(value); break;
                 case "trust-folders": s.TrustFolders = OnOff(value); break;
                 case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;

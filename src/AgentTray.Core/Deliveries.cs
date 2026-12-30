@@ -48,6 +48,19 @@ public sealed class DeliveryState
 {
     public List<Delivery> Items { get; set; } = [];
     public List<string> Seen { get; set; } = [];
+    /// <summary>Terminals that a restart of the computer cut in the middle of a work, and were not told to go on yet.</summary>
+    public List<Resumption> Cut { get; set; } = [];
+    /// <summary>When the computer restarted in the middle of a work, lately.</summary>
+    public List<DateTime> Restarts { get; set; } = [];
+}
+
+public sealed class Resumption
+{
+    public string Id { get; set; } = "";
+    public string Terminal { get; set; } = "";
+    public DateTime Since { get; set; }
+    public DateTime At { get; set; }
+    public int Tries { get; set; }
 }
 
 /// <summary>
@@ -179,14 +192,55 @@ internal sealed class Deliveries
         lock (_lock)
         {
             gone = [.. _state.Items.Where(d => d.Terminal == terminal)];
-            if (gone.Count == 0) return;
+            if (_state.Cut.RemoveAll(c => c.Terminal == terminal) == 0 && gone.Count == 0) return;
             _state.Items.RemoveAll(gone.Contains);
             Save();
         }
         foreach (var d in gone.Where(d => d.Owed)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
-    public void Wake() { lock (_lock) if (_loop.IsCompleted && _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed)) _loop = System.Threading.Tasks.Task.Run(Work); }
+    public void Wake() { lock (_lock) if (_loop.IsCompleted && (_state.Cut.Count > 0 || _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed))) _loop = System.Threading.Tasks.Task.Run(Work); }
+
+    // ---------------------------------------------------------------- after a restart of the computer
+
+    /// <summary>
+    /// These were in the middle of a work when the computer stopped: each one is told to go on as soon as it is free. Not when it is the third time in an
+    /// hour: the work itself may be what brings the computer down.
+    /// </summary>
+    internal void Resume(List<string> terminals)
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow;
+            _state.Restarts.RemoveAll(t => now - t > TimeSpan.FromHours(1) || t > now);
+            _state.Restarts.Add(now);
+            if (_state.Restarts.Count > 2) { _state.Cut.Clear(); _store.Log($"the computer restarted {_state.Restarts.Count} times in an hour: nobody is told to go on ({string.Join(", ", terminals)})"); }
+            else foreach (var t in terminals.Where(t => !_state.Cut.Any(c => c.Terminal == t))) _state.Cut.Add(new() { Id = Store.NewId(), Terminal = t, Since = now });
+            Save();
+        }
+        Wake();
+    }
+
+    internal void Leave(string terminal) { lock (_lock) if (_state.Cut.RemoveAll(c => c.Terminal == terminal) > 0) Save(); }
+
+    private static string Mention(Resumption c) => Texts.T($"(restart {c.Id})", $"(reinício {c.Id})");
+    internal static string Line(Resumption c) => Texts.T(
+        $"[Agent Tray] The computer restarted in the middle of your work {Mention(c)}. Go on from where you stopped. First see what is already done, so as not to do it twice, and what ran in the background, which was cut. If you were waiting for an approval or an answer, ask again. If there is nothing left to do, just say so. [end]",
+        $"[Agent Tray] O computador reiniciou no meio do seu trabalho {Mention(c)}. Continue de onde parou. Antes, veja o que já ficou pronto, para não fazer duas vezes, e o que rodava em segundo plano, que foi interrompido. Se esperava uma aprovação ou uma resposta, peça de novo. Se não falta nada, só diga isso. [end]");
+
+    private async Task GoOn(Resumption c)
+    {
+        void Over(string how) { lock (_lock) { _state.Cut.Remove(c); Save(); } _store.Log($"terminal {c.Terminal}, after the restart: {how}"); }
+        var live = Look(c.Terminal);
+        if (c.Tries > 0 && live is not null && Took(live, Mention(c)) is not false) { Over("told to go on"); return; }
+        if (DateTime.UtcNow - c.Since > Patience * 30) { Over("could not be told to go on"); return; }
+        if (c.Tries == 0 && live is { Status: "working" }) { Over("someone already gave it work"); return; }
+        if (live is not { Ready: true, Status: "idle" } || DateTime.UtcNow - c.At < Silence) return;
+        if (c.Tries >= 3) { Over("typed three times, and it did not take it"); return; }
+        lock (_lock) { (c.Tries, c.At) = (c.Tries + 1, DateTime.UtcNow); Save(); }
+        Type(live, Line(c));
+        await System.Threading.Tasks.Task.Delay(Step * 2);
+    }
 
     private static string Tag(Delivery d) => $"Task {d.Id}";
     /// <summary>What is looked for in the record of the CLI, to know which answer is to this one.</summary>
@@ -270,12 +324,16 @@ internal sealed class Deliveries
         while (true)
         {
             List<Delivery> next, news;
+            List<Resumption> cut;
+            lock (_lock) cut = [.. _state.Cut];
+            foreach (var c in cut) await Safely(c.Terminal, () => GoOn(c));
             lock (_lock)
             {
                 // Until a task ends, nothing else is typed there: its answer would be mixed with another.
-                next = [.. _state.Items.Where(d => !d.Typed || d.Running).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
+                // What was cut by a restart goes on first: until then, what it left halfway would pass for its answer.
+                next = [.. _state.Items.Where(d => (!d.Typed || d.Running) && !_state.Cut.Any(c => c.Terminal == d.Terminal)).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
                 news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow))];
-                if (next.Count == 0 && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return; }
+                if (next.Count == 0 && _state.Cut.Count == 0 && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return; }
                 foreach (var d in news) d.News = false;
                 if (news.Count > 0) Save();
             }
@@ -296,7 +354,7 @@ internal sealed class Deliveries
     private async Task Receive()
     {
         List<Delivery> owed;
-        lock (_lock) owed = [.. _state.Items.Where(d => d.Owed)];
+        lock (_lock) owed = [.. _state.Items.Where(d => d.Owed && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
         foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.First(), () => Receive(terminal.Key, [.. terminal]));
     }
 
@@ -378,10 +436,11 @@ internal sealed class Deliveries
         + $"Send it now with: {atray} reply {all[0].Batch} \"your answer\" (or - to read it from standard input). Still working on it? Tell them that, and what is missing. "
         + $"Only if you already answered in another way, or nobody expects an answer, close it with: {atray} reply {all[0].Batch} \"[silent]\" [end]";
 
-    private async Task Safely(Delivery d, Func<Task> what)
+    private Task Safely(Delivery d, Func<Task> what) => Safely(d.Terminal, what);
+    private async Task Safely(string terminal, Func<Task> what)
     {
         try { await what(); }
-        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"terminal {d.Terminal}: {e.Message}"); }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"terminal {terminal}: {e.Message}"); }
     }
 
     /// <summary>For how long it is like this.</summary>

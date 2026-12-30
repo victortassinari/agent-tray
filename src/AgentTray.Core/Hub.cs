@@ -159,20 +159,26 @@ public sealed partial class Hub : IDisposable
         {
             var now = DateTime.UtcNow;
             var open = _live.Select(AsSaved).ToList();
+            var working = _live.Where(InWork).Select(l => AsSaved(l).Id).ToList();
             foreach (var old in _open.Sessions)
             {
                 if (open.Any(o => Same(o, old))) { _goneSince.Remove(KeyOf(old)); continue; }
                 if (!_goneSince.TryGetValue(KeyOf(old), out var since)) _goneSince[KeyOf(old)] = since = now;
-                if (now - since < TimeSpan.FromMinutes(1)) open.Add(old); else _goneSince.Remove(KeyOf(old));
+                if (now - since >= TimeSpan.FromMinutes(1)) { _goneSince.Remove(KeyOf(old)); continue; }
+                open.Add(old);
+                if (_open.Working.Contains(old.Id)) working.Add(old.Id);
             }
             var boot = Desktop.Current.BootTime();
             // Compared with what was written, not with the last list: both hold the same objects, which learn the id of their conversation later.
-            var print = Print(open);
-            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { _open.Sessions = open; return; }
-            (_open, _written) = (new() { Boot = boot, Sessions = open }, print);
+            var print = Print(open) + "\n" + string.Join(' ', working.Order());
+            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { (_open.Sessions, _open.Working) = (open, working); return; }
+            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working }, print);
             Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
         }
     }
+
+    /// <summary>In the middle of a turn, or stopped in it at a question. Only Claude Code writes that down.</summary>
+    internal static bool InWork(LiveSession l) => l is { Cli: "claude", Remote: null, SessionId: not null, Status: "working" or "waiting" };
 
     private string? _written;
     internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}").Order());
@@ -241,6 +247,13 @@ public sealed partial class Hub : IDisposable
                 list.AddRange(_saved.Where(s => s.OpenAtStartup && !list.Any(o => Same(o, s))));
             }
             if (list.Count == 0) return;
+            if (rebooted && _settings.RestoreSessions && _settings.ContinueWork)
+            {
+                // On disk before anything opens, so that another failure on the way does not forget anyone.
+                var cut = list.Where(s => _open.Working.Contains(s.Id)).ToList();
+                foreach (var s in cut.Where(s => !Store.IsId(s.Id))) s.Id = Store.NewId();
+                if (cut.Count > 0) _deliveries.Resume([.. cut.Select(s => s.Id)]);
+            }
             if (rebooted) await Task.Delay(TimeSpan.FromSeconds(10), _end.Token); // let the sign-in settle: network, PATH, other programs that restore terminals
             var used = new HashSet<string>();
             foreach (var s in list.OrderBy(s => s.Host is not null)) // the network takes longer than the rest
@@ -251,6 +264,7 @@ public sealed partial class Hub : IDisposable
                 if (!resume) continue;
                 try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); }
+                if (s is { Cli: "claude", Host: null, SessionId: null }) _deliveries.Leave(s.Id); // its conversation is gone: there is nothing to go on with
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
             }
             lock (_lock) _live = _terminals.Scan();

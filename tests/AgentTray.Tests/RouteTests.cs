@@ -569,6 +569,55 @@ public sealed class RouteTests : IDisposable
     }
 
     [Fact]
+    public async Task After_a_restart_what_was_cut_goes_on_before_its_task_is_followed()
+    {
+        var (took, live, typed, told) = ((bool?)false, (LiveSession?)Idle, new List<string>(), new List<Delivery>());
+        Deliveries New(Func<LiveSession?> look) => new(_store)
+        {
+            Look = _ => look(), Open = _ => Task.CompletedTask, Type = (_, line) => typed.Add(line), Took = (_, _) => took, Said = (_, _, _) => "halfway", Tell = told.Add,
+            Send = (_, _, _) => Task.FromResult(true), Step = TimeSpan.FromMilliseconds(10), Silence = TimeSpan.FromMilliseconds(80),
+        };
+        var before = (LiveSession?)Idle;
+        New(() => before).Give("a1b2c3", "build it", "terminal:ffffff", "Boss", null);
+        await Until(() => typed.Count == 1);
+        before = live = null; // the computer stops here
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        typed.Clear();
+        told.Clear();
+
+        var d = New(() => live);
+        d.Resume(["a1b2c3"]);
+        await Task.Delay(60, TestContext.Current.CancellationToken);
+        Assert.Empty(typed); // it did not open yet
+        live = Idle;
+        await Until(() => typed.Count == 2); // the first time it was not taken
+        Assert.All(typed, t => Assert.Contains("[Agent Tray]", t));
+        Assert.Empty(told); // what was halfway is not the answer
+        took = true;
+        await Until(() => told.Count == 1);
+        Assert.Equal(2, typed.Count);
+
+        // Someone already gave it work.
+        live = Busy;
+        d.Resume(["a1b2c3"]);
+        await Until(() => File.ReadAllText(_store.PathOf("agent-tray.log")).Contains("already gave it work"));
+        // The third restart in an hour.
+        live = Idle;
+        d.Resume(["a1b2c3"]);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(2, typed.Count);
+        Assert.Contains("restarted 3 times", File.ReadAllText(_store.PathOf("agent-tray.log")));
+    }
+
+    [Theory]
+    [InlineData("claude", "working", true)]
+    [InlineData("claude", "waiting", true)]
+    [InlineData("claude", "idle", false)]
+    [InlineData("codex", "waiting", false)]
+    public void Only_who_was_in_the_middle_of_a_work_goes_on(string cli, string status, bool expected)
+        => Assert.Equal(expected, Hub.InWork(new() { Cli = cli, Folder = "/", Args = [], Status = status, SessionId = "x" }));
+
+    [Fact]
     public void Each_cli_says_its_models()
     {
         Assert.Equal(["gpt-a"], Cli.CodexModels("""{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-b","visibility":"hide"}]}"""));

@@ -13,6 +13,8 @@ public sealed class Settings
     public bool RestoreSessions { get; set; } = true;
     /// <summary>Terminals reopened at startup start hidden, one click away in the tray.</summary>
     public bool RestoreHidden { get; set; } = true;
+    /// <summary>A reopened terminal that was in the middle of a work is told to go on.</summary>
+    public bool ContinueWork { get; set; } = true;
     /// <summary>New terminals start hidden too, unless the person asks to see that one.</summary>
     public bool OpenHidden { get; set; } = true;
     /// <summary>Claude Code asks whether to trust a new folder. On: Agent Tray answers yes in the terminals it opens.</summary>
@@ -121,6 +123,8 @@ public sealed class OpenSnapshot
 {
     public long Boot { get; set; }
     public List<SavedSession> Sessions { get; set; } = [];
+    /// <summary>The ids of those that were in the middle of a work.</summary>
+    public List<string> Working { get; set; } = [];
 }
 
 public static class Permissions

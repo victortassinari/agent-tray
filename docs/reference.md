@@ -28,6 +28,12 @@ already open is not opened twice.
 
 Two terminals of the same CLI opened in the same folder at the same moment may trade places. Both conversations come back.
 
+A Claude Code that was in the middle of a work, or stopped at a question, is also told to go on as soon as it is ready: to see first what is already done, and to
+ask again for what it was waiting for. Who was free stays free. If the computer restarts for the third time in an hour, nobody is told, because the work itself may
+be what brings it down. `agent-tray.log` says what happened to each one. To turn it off: `atray settings continue off`, or in Settings.
+
+Agent Tray starts when you sign in. For the computer to come back by itself after a power cut, the system also has to sign in by itself.
+
 If another program also reopens terminals at startup, turn one of the two off.
 
 ## Hidden windows

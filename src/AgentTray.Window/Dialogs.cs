@@ -429,7 +429,7 @@ public sealed class RecentDialog : FormDialog
 
 public sealed class SettingsDialog : FormDialog
 {
-    private readonly CheckBox _windows, _restore, _hidden, _new, _trust, _received;
+    private readonly CheckBox _windows, _restore, _hidden, _continue, _new, _trust, _received;
     private readonly TextBox _agents, _courier;
     private readonly ComboBox _theme, _language;
     private readonly Dictionary<string, ComboBox> _models = [];
@@ -440,6 +440,7 @@ public sealed class SettingsDialog : FormDialog
         _windows = Check(Texts.T("Start with the computer", "Iniciar com o computador"), State.StartsWithWindows);
         _restore = Check(Texts.T("After a restart, reopen the terminals that were open", "Depois de reiniciar, reabrir os terminais que estavam abertos"), x.RestoreSessions);
         _hidden = Check(Texts.T("Reopen them hidden", "Reabrir escondidos"), x.RestoreHidden);
+        _continue = Check(Texts.T("Tell the ones that were working to go on", "Mandar continuar os que estavam trabalhando"), x.ContinueWork);
         _new = Check(Texts.T("Open new terminals hidden", "Abrir terminais novos escondidos"), x.OpenHidden);
         _trust = Check(Texts.T("Always trust the folders I open", "Confiar sempre nas pastas que eu abrir"), x.TrustFolders);
         Note(Texts.T("Claude Code asks this in a new folder. Turned on, Agent Tray answers yes, and files there can run code. Not on macOS.", "O Claude Code pergunta isso numa pasta nova. Ligado, o Agent Tray responde que sim, e os arquivos de lá podem rodar código. Não funciona no macOS."));
@@ -464,6 +465,7 @@ public sealed class SettingsDialog : FormDialog
     {
         var x = (await Send(new() { Command = "state" })).State!.Settings;
         (x.RestoreSessions, x.RestoreHidden, x.Theme, x.Language) = (_restore.IsChecked == true, _hidden.IsChecked == true, ValueOf(_theme), ValueOf(_language));
+        x.ContinueWork = _continue.IsChecked == true;
         (x.OpenHidden, x.TrustFolders) = (_new.IsChecked == true, _trust.IsChecked == true);
         (x.AgentsFolder, x.CourierFolder) = (_agents.Text!.Trim(), _courier.Text!.Trim());
         // A time chosen in the command line stays.
