@@ -32,7 +32,7 @@ public sealed class WindowTests
             Item("d0e1f2", "terminal", "Taxes", "Personal", "claude", null, "closed", "", "/documents/taxes"),
             Item("p42", "terminal", "Blog", "", "grok", null, "idle", "", "/code/blog", memory: 141, saved: false),
         ],
-        Settings = new() { Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#7C4DFF" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
+        Settings = new() { CourierFolder = "/code/courier", Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#7C4DFF" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
         Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], Hosts = ["build-server"],
     };
 
@@ -73,7 +73,7 @@ public sealed class WindowTests
         Shot(w, $"small-{name}");
         foreach (var b in w.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Bounds.Width > 0 && b.FindAncestorOfType<ListBox>() is null))
             Assert.True(new Rect(w.ClientSize).Contains(b.Bounds.TransformToAABB(b.GetVisualParent()!.TransformToVisual(w)!.Value)), b.Name);
-        foreach (var d in new FormDialog[] { new TerminalDialog(s, "Shop"), new SettingsDialog(s), new RecentDialog(s, [], null) })
+        foreach (var d in new FormDialog[] { new TerminalDialog(s, "Shop"), new SettingsDialog(s), new RecentDialog(s, [], null), new RoutesDialog(s, Talks()) })
         {
             _ = w.Dialog(d);
             await Settle();
@@ -85,7 +85,7 @@ public sealed class WindowTests
         }
     }, width, height);
 
-    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
 
     [Theory, MemberData(nameof(Dialogs))]
     public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
@@ -94,6 +94,7 @@ public sealed class WindowTests
         {
             "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
             "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
+            "routes" => new RoutesDialog(s, Talks()), "service" => new AgentDialog(s, new() { Name = "Front desk", Cli = "claude", Service = new() { Enabled = true } }, "Shop", "front"),
             _ => new SettingsDialog(s),
         };
         var ended = w.Dialog(d);
@@ -103,6 +104,28 @@ public sealed class WindowTests
         w.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         await Settle();
         Assert.False(d.IsAttachedToVisualTree());
+    });
+
+    private static List<ConversationView> Talks() =>
+    [
+        new() { Account = "phone", Channel = "whatsapp", State = "connected", Alias = "home", Label = "Home", Kind = "group", Agent = "home", Own = true },
+        new() { Account = "phone", Channel = "whatsapp", State = "connected", Alias = "shop", Label = "Shop team", Kind = "group", Agent = "reviewer", Permission = "safe" },
+        new() { Account = "phone", Channel = "whatsapp", State = "connected", Kind = "others" }, new() { Account = "shop-bot", Channel = "telegram", State = "disconnected", Alias = "ana", Label = "Ana", Kind = "person" },
+        new() { Account = "shop-bot", Channel = "telegram", State = "disconnected", Kind = "others" },
+    ];
+
+    [Fact]
+    public Task Only_the_routes_that_changed_are_sent() => On("dark", "en", async (w, s) =>
+    {
+        var d = new RoutesDialog(s, Talks());
+        _ = w.Dialog(d);
+        await Settle();
+        Assert.Equal("state", (await d.Build()).Item1.Command);
+        var ana = d.GetVisualDescendants().OfType<ComboBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Ana");
+        ana.SelectedIndex = 1;
+        var r = (await d.Build()).Item1.Route!;
+        Assert.Equal(("shop-bot", "ana", "home"), (r.Account, r.Conversation, r.Agent));
+        d.Done("");
     });
 
     [Fact]

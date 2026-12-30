@@ -16,6 +16,38 @@ public sealed class Settings
     public string Theme { get; set; } = "system";
     public string Language { get; set; } = "system";
     public List<GroupConfig> Groups { get; set; } = [];
+    /// <summary>Which agent answers each WhatsApp or Telegram conversation.</summary>
+    public List<RouteConfig> Routes { get; set; } = [];
+}
+
+/// <summary>What arrives in a conversation wakes an agent.</summary>
+public sealed class RouteConfig
+{
+    /// <summary>Account of the courier.</summary>
+    public string Account { get; set; } = "";
+    /// <summary>Alias in the courier. Empty: whoever writes to this account and is in no other route.</summary>
+    public string Conversation { get; set; } = "";
+    public string Agent { get; set; } = "";
+    /// <summary>The most it may do for this conversation. Null: what the agent may.</summary>
+    public string? Permission { get; set; }
+}
+
+/// <summary>A conversation the courier knows.</summary>
+public sealed class ConversationView
+{
+    public string Account { get; set; } = "";
+    public string Channel { get; set; } = "";
+    /// <summary>Empty for the ones without a route.</summary>
+    public string Alias { get; set; } = "";
+    public string Label { get; set; } = "";
+    /// <summary>group, person or others.</summary>
+    public string Kind { get; set; } = "";
+    public string State { get; set; } = "";
+    /// <summary>Id of the agent that answers it, or empty.</summary>
+    public string Agent { get; set; } = "";
+    public string? Permission { get; set; }
+    /// <summary>It is the own conversation of the agent, set in the agent.</summary>
+    public bool Own { get; set; }
 }
 
 /// <summary>A folder in the tray. Sessions opened under one of its <see cref="Folders"/> fall into it by themselves.</summary>
@@ -70,6 +102,7 @@ public static class Permissions
     /// <summary>No checks.</summary>
     public const string Full = "full";
     public static string Clean(string? p) => p is Auto or Full ? p : Safe;
+    public static int Rank(string? p) => Clean(p) switch { Full => 2, Auto => 1, _ => 0 };
 }
 
 /// <summary><c>agent.json</c>, inside the agent's folder. Rules live next to it, in AGENTS.md, and skills in .claude/skills.</summary>
@@ -91,6 +124,22 @@ public sealed class AgentConfig
     public int TimeoutMinutes { get; set; } = 60;
     public InboxConfig? Inbox { get; set; }
     public BrowserConfig? Browser { get; set; }
+    /// <summary>Set for an agent that talks to customers or strangers: it only answers.</summary>
+    public ServiceConfig? Service { get; set; }
+
+    internal AgentConfig Copy() => (AgentConfig)MemberwiseClone();
+}
+
+/// <summary>An agent that only talks: no files, no commands, none of the person's settings, and limits.</summary>
+public sealed class ServiceConfig
+{
+    public bool Enabled { get; set; }
+    /// <summary>For each person.</summary>
+    public int MessagesPerDay { get; set; } = 40;
+    /// <summary>For everyone together.</summary>
+    public int TokensPerDay { get; set; } = 500_000;
+    /// <summary>Said once a day to who goes over a limit. Empty: the standard text.</summary>
+    public string LimitText { get; set; } = "";
 }
 
 public sealed class InboxConfig
@@ -103,8 +152,13 @@ public sealed class InboxConfig
 /// <summary>What an agent remembers between runs. Kept out of its folder, which may be under version control.</summary>
 public sealed class AgentState
 {
+    /// <summary>Its own conversation. The others are in <see cref="Sessions"/>, so that no one sees what another wrote.</summary>
     public string? SessionId { get; set; }
     public string? SessionCli { get; set; }
+    public Dictionary<string, string> Sessions { get; set; } = [];
+    public DateOnly Day { get; set; }
+    public long Tokens { get; set; }
+    public Dictionary<string, int> Messages { get; set; } = [];
     public List<QueuedMessage> Queue { get; set; } = [];
     public List<string> Seen { get; set; } = [];
     public DateTimeOffset? LastRun { get; set; }
@@ -117,6 +171,9 @@ public sealed class QueuedMessage
     public bool Begun { get; set; }
     public string Id { get; set; } = "";
     public string Text { get; set; } = "";
+    /// <summary>Route it came by, as account/conversation. Empty: the agent's own conversation.</summary>
+    public string From { get; set; } = "";
+    public string? Permission { get; set; }
     public bool Reply { get; set; }
     public bool Voice { get; set; }
     public DateTimeOffset At { get; set; }
@@ -186,6 +243,7 @@ public sealed class Request
     public SavedSession? Session { get; set; }
     public AgentConfig? Agent { get; set; }
     public Settings? Settings { get; set; }
+    public RouteConfig? Route { get; set; }
 }
 
 public sealed class Response
@@ -197,6 +255,7 @@ public sealed class Response
     public AgentConfig? Agent { get; set; }
     public List<ActivityEntry>? Activity { get; set; }
     public List<RecentSession>? Recent { get; set; }
+    public List<ConversationView>? Conversations { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,

@@ -24,15 +24,25 @@ const string help = """
       atray forget <id>                            takes it out of the list
 
     Agents
-      atray new-agent <name> [the options of edit-agent]
+      atray new-agent <name> [--new-group "Name of the WhatsApp group"] [the options of edit-agent]
+                                                   with --new-group, creates the group too, and what is written there wakes the agent
       atray edit-agent <agent> [--name N] [--about text] [--group G] [--cli C] [--model M] [--effort E] [--permission P]
                        [--account A] [--timeout minutes] [--enabled on|off] [--browser on|off] [--browser-port N]
                        [--conversation <courier conversation> --project <courier project>]
+                       [--service on|off] [--messages-per-day 40] [--tokens-per-day 500000] [--limit-text text]
+                                                   --service: for customers. It only talks: no files, commands or your settings
       atray agent <agent>                          its settings and folder
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop | new <agent>                     stops what it is doing; starts another conversation
       atray activity <agent>                       what it did lately
       atray browser <agent or group:Name> [--hide] its own browser
+
+    WhatsApp and Telegram (with whatsapp-agent-courier)
+      atray routes                                 every conversation, and the agent that answers it
+      atray route <account> <conversation> <agent> [--permission safe|auto|full]
+                                                   what arrives there wakes the agent; the permission may only take freedom away
+      atray route <account> --others <agent>       whoever is in no other route; only an agent with --service on
+      atray route <account> <conversation or --others> --remove
 
     Groups
       atray groups
@@ -56,7 +66,7 @@ async Task<StateView> State() => (await Ask(new() { Command = "state" })).State!
 // An answer that is an error ends here, with its words.
 async Task<Response> Ask(Request q)
 {
-    var r = await Channel.Send(q);
+    var r = await Channel.Send(q, 3000);
     return r.Ok ? r : throw new ArgumentException(r.Error);
 }
 
@@ -78,7 +88,7 @@ void List(StateView s)
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}");
 }
 
-string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--conversation", "--project"];
+string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group"];
 
 void Change(AgentConfig c)
 {
@@ -97,6 +107,11 @@ void Change(AgentConfig c)
     if (Option("--browser-port") is { } port) (c.Browser ??= new()).Port = int.TryParse(port, out var p) ? p : throw new ArgumentException("--browser-port is a number.");
     if (Option("--conversation") is { } talk) { if (Clear(talk) is null) c.Inbox = null; else (c.Inbox ??= new()).Conversation = talk; }
     if (Option("--project") is { } project && c.Inbox is not null) c.Inbox.Project = project;
+    if (Switch("--service") is { } service) (c.Service ??= new()).Enabled = service;
+    int Count(string v) => int.TryParse(v, out var n) && n > 0 ? n : throw new ArgumentException("The limits are numbers above zero.");
+    if (Option("--messages-per-day") is { } messages) (c.Service ??= new()).MessagesPerDay = Count(messages);
+    if (Option("--tokens-per-day") is { } tokens) (c.Service ??= new()).TokensPerDay = Count(tokens);
+    if (Option("--limit-text") is { } limit) (c.Service ??= new()).LimitText = limit;
 }
 
 static string? Permission(string? p) => p is null or Permissions.Safe or Permissions.Auto or Permissions.Full ? p : throw new ArgumentException($"Unknown permission: {p}. Use safe, auto or full.");
@@ -163,7 +178,7 @@ try
                 Session = new() { Name = Option("--name") ?? i.Name, Group = Option("--group") ?? i.Group, Model = Option("--model") is { } m ? Clear(m) : i.Model, Permission = Permission(Option("--permission")) ?? "", OpenAtStartup = Switch("--startup") ?? i.OpenAtStartup },
             }));
         }
-        case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); return Print(await Ask(new() { Command = "create-agent", Agent = c })); }
+        case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); return Print(await Ask(new() { Command = "create-agent", Agent = c, Text = Clear(Option("--new-group")) })); }
         case "edit-agent": { var c = (await Ask(new() { Command = "agent", Id = Needs(1) })).Agent!; Change(c); return Print(await Ask(new() { Command = "save-agent", Id = args[1], Agent = c })); }
         case "agent":
         {
@@ -179,6 +194,23 @@ try
         case "stop": return Print(await Ask(new() { Command = "stop", Id = Needs(1) }));
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
         case "browser": return Print(await Ask(new() { Command = "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
+        case "routes":
+        {
+            var r = await Ask(new() { Command = "conversations" });
+            return Print(r, () =>
+            {
+                foreach (var c in r.Conversations!) Console.WriteLine($"{c.Account,-14} {c.Channel,-9} {(c.Alias.Length > 0 ? c.Alias : "--others"),-22} {c.Kind,-7} {(c.Agent.Length > 0 ? "-> " + c.Agent : "-")}{(c.Permission is null ? "" : $" ({c.Permission} at most)")}  {c.Label}");
+            });
+        }
+        case "route":
+        {
+            Known(2, "--others", "--remove", "--permission");
+            var others = args.Contains("--others");
+            var words = args.Skip(2).Where((a, i) => !a.StartsWith("--") && args[i + 1] != "--permission").ToList();
+            var remove = args.Contains("--remove");
+            if (words.Count != (others ? 0 : 1) + (remove ? 0 : 1)) throw new ArgumentException("Something is missing. See: atray help");
+            return Print(await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } }));
+        }
         case "quit": return Print(await Ask(new() { Command = "quit" }));
         case "groups":
         {

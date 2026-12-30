@@ -26,7 +26,7 @@ public sealed class Agent
     public string? Problem { get; private set; }
     public string Doing { get; private set; } = "";
     /// <summary>Sends an answer back to where the message came from.</summary>
-    public Func<Agent, string, bool, Task>? Reply { get; set; }
+    public Func<QueuedMessage, string, bool, Task>? Reply { get; set; }
 
     public Agent(Store store, string folder)
     {
@@ -39,7 +39,9 @@ public sealed class Agent
 
     public bool Working { get { lock (_lock) return _running is not null; } }
     public int Queued { get { lock (_lock) return _state.Queue.Count; } }
-    public string? SessionId { get { lock (_lock) return _state.SessionId; } }
+    /// <summary>The conversation a person sees when opening it: its own or, if it only answers one route, that one.</summary>
+    public string? SessionId { get { lock (_lock) return _state.SessionId ?? (_state.Sessions.Count == 1 ? _state.Sessions.Values.First() : null); } }
+    public bool Serves => Config.Service is { Enabled: true };
     public DateTimeOffset? LastRun { get { lock (_lock) return _state.LastRun; } }
     public List<ActivityEntry> Activity { get { lock (_lock) return [.. _activity]; } }
 
@@ -55,7 +57,7 @@ public sealed class Agent
         }
         catch (Exception e) when (e is IOException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
         lock (_lock)
-            if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; Save(); }
+            if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
     }
 
     /// <summary>Queues a request. The queue is on disk before this returns, so a crash loses nothing. Returns false for a repeated id.</summary>
@@ -80,7 +82,40 @@ public sealed class Agent
             if (_loop.IsCompleted && _state.Queue.Count > 0 && Config.Enabled && Problem is null) _loop = Task.Run(Work);
     }
 
-    public void NewConversation() { lock (_lock) { _state.SessionId = null; Save(); } Note("info", "New conversation"); }
+    /// <summary>The next message starts another conversation: the one of a route, or all of them.</summary>
+    public void NewConversation(string? from = null)
+    {
+        lock (_lock)
+        {
+            if (from is not { Length: > 0 }) _state.SessionId = null;
+            if (from is null) _state.Sessions.Clear(); else _state.Sessions.Remove(from);
+            Save();
+        }
+        Note("info", "New conversation");
+    }
+
+    /// <summary>Counts a message of someone it serves. False when that person, or everyone together, went over the limit of the day.</summary>
+    internal bool WithinLimit(string from, out bool first)
+    {
+        lock (_lock)
+        {
+            first = false;
+            if (Config.Service is not { Enabled: true } s) return true;
+            NewDay();
+            var n = _state.Messages[from] = _state.Messages.GetValueOrDefault(from) + 1;
+            if (n <= s.MessagesPerDay && _state.Tokens < s.TokensPerDay) { Save(); return true; }
+            first = n < 1_000_000; // told once: after that the count goes far above
+            _state.Messages[from] = 1_000_000;
+            Save();
+            return false;
+        }
+    }
+
+    private void NewDay()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (_state.Day != today) (_state.Day, _state.Tokens, _state.Messages) = (today, 0, []);
+    }
 
     /// <summary>Stops what is running and forgets the queue.</summary>
     public bool Stop()
@@ -107,9 +142,9 @@ public sealed class Agent
             {
                 if (_state.Queue.Count == 0 || !Config.Enabled) { _loop = Task.CompletedTask; return; }
                 // What arrived together is answered together: one run instead of several.
-                var reply = _state.Queue[0].Reply;
-                batch = _state.Queue.TakeWhile(m => m.Reply == reply).ToList();
-                session = _state.SessionId;
+                var head = _state.Queue[0];
+                batch = _state.Queue.TakeWhile(m => m.Reply == head.Reply && m.From == head.From && m.Permission == head.Permission).ToList();
+                session = head.From.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(head.From);
                 cut = batch.Any(m => m.Begun);
                 foreach (var m in batch) m.Begun = true;
                 Save();
@@ -121,12 +156,12 @@ public sealed class Agent
             try
             {
                 if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
-                var r = await Run(prompt, session);
+                var r = await Run(prompt, session, batch[0]);
                 if (r.Error is not null && session is not null && !r.Started && !_stopped)
                 {
                     // The conversation no longer exists (deleted, expired): start another instead of failing forever.
                     Note("info", $"Could not resume the conversation, starting a new one: {r.Error}");
-                    r = await Run(prompt, null);
+                    r = await Run(prompt, null, batch[0]);
                 }
                 failed = r.Error is not null;
                 text = r.Error ?? r.Text;
@@ -145,19 +180,39 @@ public sealed class Agent
             if (stopped) { Note("info", "Stopped"); continue; }
             Note(failed ? "error" : "out", text);
             if (batch[0].Reply && Reply is not null && text.Trim() is { Length: > 0 } answer && answer != "[silent]")
-                try { await Reply(this, failed ? $"⚠️ {Short(answer, 400)}" : answer, !failed && batch.Any(m => m.Voice)); }
+                try
+                {
+                    // A customer does not read what went wrong here.
+                    if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
+                    else if (failed) answer = $"⚠️ {Short(answer, 400)}";
+                    await Reply(batch[0], answer, !failed && batch.Any(m => m.Voice));
+                }
                 catch (Exception e) { Note("error", $"The answer was not sent: {e.Message}"); }
         }
     }
 
     private readonly record struct Outcome(string Text, string? Error, bool Started);
 
-    private async Task<Outcome> Run(string prompt, string? session)
+    /// <summary>The command for one request. A route may take freedom away, never give it.</summary>
+    internal RunCommand Command(string prompt, string? session, string? permission)
     {
         var cli = Cli.Get(Config.Cli);
-        var c = cli.Run(Config, prompt, session);
-        if (Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args)) c = new(exe, args, c.Stdin);
+        var config = Config;
+        if (Config.McpConfig is { Length: > 0 } mcp && Serves && !Path.IsPathFullyQualified(mcp)) (config = Config.Copy()).McpConfig = Path.Combine(Folder, mcp);
+        if (permission is not null && Permissions.Rank(permission) < Permissions.Rank(Config.Permission)) (config = config.Copy()).Permission = permission;
+        var c = !Serves ? cli.Run(config, prompt, session)
+            : cli.RunService(config, File.Exists(Path.Combine(Folder, "AGENTS.md")) ? Store.ReadShared(Path.Combine(Folder, "AGENTS.md")) : Config.Description, prompt, session)
+                ?? throw new InvalidOperationException($"{cli.Label} cannot serve other people: it was not proven that it stays away from the computer. Use Claude Code, Codex or opencode.");
+        return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
+    }
+
+    private async Task<Outcome> Run(string prompt, string? session, QueuedMessage from)
+    {
+        var cli = Cli.Get(Config.Cli);
+        var serves = Serves;
+        var c = Command(prompt, session, from.Permission);
         using var p = new Process { StartInfo = StartInfo(c, Folder) };
+        foreach (var (k, v) in c.Environment ?? []) p.StartInfo.Environment[k] = v;
         p.StartInfo.Environment["AGENT_TRAY_AGENT"] = Id;
         // A session that started this program does not pass its identity on to the agent.
         foreach (var k in p.StartInfo.Environment.Keys.Where(k => k.StartsWith("CLAUDECODE") || k.StartsWith("CLAUDE_CODE_S")).ToList()) p.StartInfo.Environment.Remove(k);
@@ -181,9 +236,19 @@ public sealed class Agent
             {
                 if (line.Length == 0 || line[0] != '{') continue;
                 RunEvent e;
-                try { using var j = JsonDocument.Parse(line); e = cli.Read(j.RootElement); }
+                try
+                {
+                    using var j = JsonDocument.Parse(line);
+                    if (serves && cli.Escaped(j.RootElement))
+                    {
+                        try { p.Kill(true); } catch (InvalidOperationException) { }
+                        return new("", "Stopped: it had a tool that an agent for other people cannot have.", true);
+                    }
+                    e = cli.Read(j.RootElement);
+                }
                 catch (JsonException) { continue; }
-                if (e.SessionId is not null) Remember(e.SessionId);
+                if (e.SessionId is not null) Remember(e.SessionId, from.From);
+                if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; }
                 if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; started = true; }
                 if (e.Tool is not null) { Doing = e.Tool; started = true; Note("tool", e.Tool); }
                 if (e.Final is not null) { final = e.Final; error = null; }
@@ -214,12 +279,13 @@ public sealed class Agent
         return s;
     }
 
-    private void Remember(string session)
+    private void Remember(string session, string from)
     {
         lock (_lock)
         {
-            if (_state.SessionId == session) return;
-            (_state.SessionId, _state.SessionCli) = (session, Config.Cli);
+            if ((from.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(from)) == session) return;
+            if (from.Length == 0) _state.SessionId = session; else _state.Sessions[from] = session;
+            _state.SessionCli = Config.Cli;
             Save();
         }
     }

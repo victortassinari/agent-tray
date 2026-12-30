@@ -97,14 +97,30 @@ public sealed partial class MacDesktop : Desktop
     private sealed record TerminalWindow(nint Id, bool Visible, List<string> Titles, List<string> Ttys);
     private readonly Lock _lock = new();
     private List<TerminalWindow> _windows = [];
-    private long _read = long.MinValue / 2;
+    private long _read = long.MinValue / 2, _asked;
+    private Task? _asking;
+    private volatile string? _problem;
+    public override string? Problem => _problem;
 
-    /// <summary>Every window of Terminal.app. Asking takes a tenth of a second, so the answer serves for a moment.</summary>
+    /// <summary>
+    /// Every window of Terminal.app. Asking takes a tenth of a second, so the answer serves for a moment. The first time it takes until the person
+    /// answers the permission question: nobody waits for that, and meanwhile the last answer is what there is.
+    /// </summary>
     private List<TerminalWindow> Windows(bool fresh = false)
     {
+        Task asking;
         lock (_lock)
         {
             if (!fresh && Environment.TickCount64 - _read < 1500) return _windows;
+            if (_asking is null) (_asking, _asked) = (Task.Run(Ask), Environment.TickCount64);
+            else if (Environment.TickCount64 - _asked > 2000) return _windows;
+            asking = _asking;
+        }
+        asking.Wait(2000);
+        lock (_lock) return _windows;
+
+        void Ask()
+        {
             // Asked while it is closed, it would open.
             const string script = """
                 if application "Terminal" is not running then return ""
@@ -122,9 +138,10 @@ public sealed partial class MacDesktop : Desktop
                 end tell
                 return r
                 """;
-            _windows = ParseWindows(Script(script));
-            _read = Environment.TickCount64;
-            return _windows;
+            List<TerminalWindow>? found = null;
+            try { found = ParseWindows(Script(script)); _problem = null; }
+            catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { _problem = e.Message; }
+            lock (_lock) (_windows, _read, _asking) = (found ?? _windows, Environment.TickCount64, null);
         }
     }
 
@@ -149,7 +166,7 @@ public sealed partial class MacDesktop : Desktop
         var errors = p.StandardError.ReadToEndAsync();
         var output = p.StandardOutput.ReadToEndAsync();
         // Long enough for the person to answer the permission question of the first time.
-        if (!p.WaitForExit(60_000)) { p.Kill(); throw new InvalidOperationException("Terminal did not answer."); }
+        if (!p.WaitForExit(60_000)) { p.Kill(); throw new InvalidOperationException("Terminal did not answer. If macOS is asking, allow Agent Tray to control it."); }
         if (p.ExitCode == 0) return output.Result;
         throw new InvalidOperationException(errors.Result.Contains("-1743")
             ? "Allow Agent Tray to control Terminal in System Settings, Privacy & Security, Automation." : $"Terminal: {Agent.Short(errors.Result.Trim(), 200)}");

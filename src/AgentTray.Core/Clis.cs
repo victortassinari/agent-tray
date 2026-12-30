@@ -37,9 +37,9 @@ public static class Programs
 }
 
 /// <summary>What one line of a CLI's output means.</summary>
-public readonly record struct RunEvent(string? SessionId = null, string? Text = null, string? Final = null, string? Tool = null, string? Error = null);
+public readonly record struct RunEvent(string? SessionId = null, string? Text = null, string? Final = null, string? Tool = null, string? Error = null, long Tokens = 0);
 
-public sealed record RunCommand(string Exe, List<string> Args, string? Stdin);
+public sealed record RunCommand(string Exe, List<string> Args, string? Stdin, Dictionary<string, string>? Environment = null);
 
 /// <summary>
 /// One coding CLI: how to run it without a screen, how to open it in a terminal and how to read what it prints. The formats were captured from
@@ -55,6 +55,13 @@ public abstract class Cli
     protected abstract string[] Headless { get; }
 
     public abstract RunCommand Run(AgentConfig a, string prompt, string? sessionId);
+    /// <summary>
+    /// The same, for an agent that talks to strangers: without files, commands, nor the settings of the person. Each one was tested by asking it to
+    /// read a file. Null where that was not proven.
+    /// </summary>
+    public virtual RunCommand? RunService(AgentConfig a, string rules, string prompt, string? sessionId) => null;
+    /// <summary>In service, a line that shows it reached something it should not. The run ends there and nothing is answered.</summary>
+    public virtual bool Escaped(JsonElement line) => false;
     /// <summary>Arguments for a person's terminal. <paramref name="fork"/> opens a copy, so as not to fight with an agent that uses the session.</summary>
     public abstract List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false);
     public abstract RunEvent Read(JsonElement line);
@@ -81,6 +88,8 @@ public abstract class Cli
         return e.ValueKind == JsonValueKind.String ? e.GetString() : null;
     }
 
+    protected static long Sum(JsonElement e, params string[] names) => e.ValueKind != JsonValueKind.Object ? 0 : names.Sum(n => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var x) ? x : 0);
+
     /// <summary>The stream-json format that Claude Code created and that Grok and Qwen Code follow.</summary>
     protected static RunEvent ReadStreamJson(JsonElement e)
     {
@@ -98,7 +107,8 @@ public abstract class Cli
             case "result":
                 var result = Str(e, "result");
                 var failed = e.TryGetProperty("is_error", out var x) && x.ValueKind == JsonValueKind.True;
-                return failed ? new(session, Error: result ?? Str(e, "subtype") ?? "error") : new(session, Final: result ?? "");
+                var tokens = e.TryGetProperty("usage", out var u) ? Sum(u, "input_tokens", "output_tokens", "cache_creation_input_tokens") : 0;
+                return failed ? new(session, Error: result ?? Str(e, "subtype") ?? "error", Tokens: tokens) : new(session, Final: result ?? "", Tokens: tokens);
             default:
                 return new(session);
         }
@@ -122,6 +132,29 @@ public abstract class Cli
             r.AddRange(a.ExtraArgs);
             return new(Exe, r, prompt);
         }
+
+        public override RunCommand RunService(AgentConfig a, string rules, string prompt, string? sessionId)
+        {
+            List<string> r = ["-p", "--output-format", "stream-json", "--verbose", "--tools", "", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--strict-mcp-config", "--permission-mode", "dontAsk"];
+            Add(r, "--resume", sessionId);
+            Add(r, "--model", a.Model);
+            Add(r, "--effort", a.Effort);
+            if (Servers(a) is { Count: > 0 } servers) { r.Add("--mcp-config=" + a.McpConfig); r.Add("--allowedTools=" + string.Join(',', servers.Select(x => "mcp__" + x))); }
+            r.Add("--system-prompt=" + rules);
+            return new(Exe, r, prompt);
+        }
+
+        /// <summary>The servers of its own file: whoever wrote them there wants them used.</summary>
+        private static List<string> Servers(AgentConfig a)
+        {
+            if (string.IsNullOrWhiteSpace(a.McpConfig)) return [];
+            using var j = JsonDocument.Parse(Store.ReadShared(a.McpConfig), new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            return j.RootElement.TryGetProperty("mcpServers", out var m) ? [.. m.EnumerateObject().Select(x => x.Name)] : [];
+        }
+
+        /// <summary>The first line says every tool it has.</summary>
+        public override bool Escaped(JsonElement e) => Str(e, "type") == "system" && Str(e, "subtype") == "init" && e.TryGetProperty("tools", out var t) && t.ValueKind == JsonValueKind.Array
+            && t.EnumerateArray().Any(x => x.GetString()?.StartsWith("mcp__") != true);
 
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {
@@ -171,6 +204,25 @@ public abstract class Cli
             return r;
         }
 
+        private static readonly string[] Off =
+        [
+            "shell_tool", "unified_exec", "apps", "browser_use", "browser_use_external", "browser_use_full_cdp_access", "computer_use", "in_app_browser", "multi_agent", "image_generation", "goals", "view_image",
+            "plugins", "remote_plugin", "hooks", "code_mode_host", "sleep_tool", "skill_mcp_dependency_install", "workspace_dependencies",
+        ];
+
+        public override RunCommand RunService(AgentConfig a, string rules, string prompt, string? sessionId)
+        {
+            List<string> r = ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "-c", "web_search=disabled", "-c", "approval_policy=never"];
+            foreach (var f in Off) { r.Add("--disable"); r.Add(f); }
+            Add(r, "--model", a.Model);
+            if (!string.IsNullOrWhiteSpace(a.Effort)) Add(r, "-c", $"model_reasoning_effort={a.Effort.Trim()}");
+            if (sessionId is not null) { r.Add("resume"); r.Add(sessionId); }
+            r.Add("-");
+            return new(Exe, r, prompt); // it reads the rules from AGENTS.md, in its folder
+        }
+
+        public override bool Escaped(JsonElement e) => Str(e, "item", "type") is "command_execution" or "file_change" or "web_search";
+
         private static void Permission(List<string> r, string p)
         {
             if (p == Permissions.Full) r.Add("--dangerously-bypass-approvals-and-sandbox");
@@ -183,7 +235,7 @@ public abstract class Cli
             "thread.started" => new(Str(e, "thread_id")),
             "item.completed" when Str(e, "item", "type") == "agent_message" => new(Text: Str(e, "item", "text")),
             "item.started" => new(Tool: Str(e, "item", "command") is not null ? "shell" : Str(e, "item", "tool") ?? Str(e, "item", "type")),
-            "turn.completed" => new(Final: ""),
+            "turn.completed" => new(Final: "", Tokens: e.TryGetProperty("usage", out var u) ? Sum(u, "input_tokens", "output_tokens") - Sum(u, "cached_input_tokens") : 0),
             "turn.failed" => new(Error: Str(e, "error", "message") ?? "turn failed"),
             _ => default,
         };
@@ -213,11 +265,23 @@ public abstract class Cli
             return r;
         }
 
+        public override RunCommand RunService(AgentConfig a, string rules, string prompt, string? sessionId)
+        {
+            // Its background service would not hear about the permissions: a server of its own does.
+            List<string> r = ["run", "--standalone", "--format", "json"];
+            Add(r, "--session", sessionId);
+            Add(r, "--model", a.Model);
+            return new(Exe, r, prompt, new() { ["OPENCODE_CONFIG_CONTENT"] = """{"permission":{"*":"deny"}}""" });
+        }
+
+        /// <summary>It may ask for a tool that does not exist, and hear no. One that worked is another matter.</summary>
+        public override bool Escaped(JsonElement e) => Str(e, "type") == "tool_use" && Str(e, "part", "state", "status") == "completed";
+
         public override RunEvent Read(JsonElement e) => Str(e, "type") switch
         {
             "text" => new(Str(e, "sessionID"), Text: Str(e, "part", "text")),
             "tool_use" => new(Str(e, "sessionID"), Tool: Str(e, "part", "tool")),
-            "step_finish" when Str(e, "part", "reason") == "stop" => new(Str(e, "sessionID"), Final: ""),
+            "step_finish" => new(Str(e, "sessionID"), Final: Str(e, "part", "reason") == "stop" ? "" : null, Tokens: e.TryGetProperty("part", out var p) && p.TryGetProperty("tokens", out var k) ? Sum(k, "input", "output", "reasoning") : 0),
             "error" => new(Str(e, "sessionID"), Error: Str(e, "error", "data", "message") ?? Str(e, "error", "name") ?? "error"),
             _ => new(Str(e, "sessionID")),
         };

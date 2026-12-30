@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         NewButton.IsEnabled = AddGroup.IsEnabled = s is not null;
         if (s is null) return;
         _state = s;
+        RoutesButton.IsVisible = s.Settings.CourierFolder.Length > 0;
         FillSections();
         FillCards();
     }
@@ -270,6 +271,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     private async void OpenRecent(object? s, RoutedEventArgs e) { if (await Send(new() { Command = "recent" }) is { Recent: { } r }) await Dialog(new RecentDialog(_state, r, _group)); }
     private async void NewGroup(object? s, RoutedEventArgs e) => await Dialog(new GroupDialog(_state, null));
     private async void EditGroup(object? s, RoutedEventArgs e) => await Dialog(new GroupDialog(_state, _group));
+    private async void OpenRoutes(object? s, RoutedEventArgs e) { if (await Send(new() { Command = "conversations" }) is { Conversations: { } c }) await Dialog(new RoutesDialog(_state, c)); }
     private async void OpenSettings(object? s, RoutedEventArgs e) => await Dialog(new SettingsDialog(_state));
 
     private async void StartResident(object? s, RoutedEventArgs e)

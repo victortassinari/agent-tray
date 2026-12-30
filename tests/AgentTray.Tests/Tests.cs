@@ -57,27 +57,24 @@ public sealed class InboxTests
         $$"""{"id":"1","authority":{{authority}},"conversation":"{{conversation}}","text":"{{text}}","reply_with":"{{reply}}"}""";
 
     [Theory, InlineData("\"owner\"", true), InlineData("\"execute\"", true), InlineData("\"read\"", true), InlineData("null", false), InlineData("\"root\"", false)]
-    public void Only_who_has_authority_wakes_the_agent(string authority, bool wakes) => Assert.Equal(wakes, Inbox.Parse(Line(authority), "home") is not null);
-
-    [Fact]
-    public void Another_conversation_does_not_wake_it() => Assert.Null(Inbox.Parse(Line("\"owner\"", conversation: "other"), "home"));
+    public void Only_who_has_authority_wakes_the_agent(string authority, bool wakes) => Assert.Equal(wakes, Incoming.Read(Line(authority))!.Value.Authority is not null);
 
     [Fact]
     public void Who_can_only_read_does_not_command()
     {
-        Assert.Equal("/stop", Inbox.Parse(Line("\"owner\"", "/stop"), "home")!.Value.Command);
-        Assert.Null(Inbox.Parse(Line("\"read\"", "/stop"), "home")!.Value.Command);
-        Assert.Null(Inbox.Parse(Line("\"read\"", "/new"), "home")!.Value.Command);
+        Assert.Equal("/stop", Incoming.Read(Line("\"owner\"", "/stop"))!.Value.Command);
+        Assert.Null(Incoming.Read(Line("\"read\"", "/stop"))!.Value.Command);
+        Assert.Null(Incoming.Read(Line("\"read\"", "/new"))!.Value.Command);
     }
 
     [Fact]
     public void A_long_answer_is_cut_without_losing_anything()
     {
         var text = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} " + new string('x', 70)));
-        var parts = Inbox.Split(text);
+        var parts = Courier.Split(text);
         Assert.All(parts, p => Assert.InRange(p.Length, 1, 1400));
         Assert.Equal(text.Replace("\n", ""), string.Concat(parts).Replace("\n", ""));
-        Assert.Equal(3500, string.Concat(Inbox.Split(string.Concat(Enumerable.Repeat("😀", 1750)))).Length);
+        Assert.Equal(3500, string.Concat(Courier.Split(string.Concat(Enumerable.Repeat("😀", 1750)))).Length);
     }
 }
 

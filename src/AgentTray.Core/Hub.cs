@@ -18,6 +18,7 @@ public sealed class Hub : IDisposable
     private List<SavedSession> _saved;
     private Dictionary<string, Agent> _agents = [];
     private readonly Dictionary<string, Inbox> _inboxes = [];
+    private readonly Dictionary<string, Router> _routers = [];
     private List<LiveSession> _live = [];
     private OpenSnapshot _open;
     private bool _restoring = true;
@@ -266,9 +267,17 @@ public sealed class Hub : IDisposable
             _agents = found;
             foreach (var (id, box) in _inboxes.ToList())
                 if (!found.TryGetValue(id, out var a) || !Listens(a) || box.Key != Inbox.KeyOf(a, _settings.CourierFolder)) { box.Dispose(); _inboxes.Remove(id); }
+            var courier = new Courier(_settings.CourierFolder, _store);
+            var accounts = courier.Installed ? _settings.Routes.Where(r => r.Agent.Length > 0).Select(r => r.Account).ToHashSet() : [];
+            foreach (var (account, router) in _routers.ToList())
+                if (!accounts.Contains(account) || !router.Key.StartsWith(courier.Folder + "|")) { router.Dispose(); _routers.Remove(account); }
+            foreach (var account in accounts.Where(x => !_routers.ContainsKey(x)))
+                (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); })).Start();
             foreach (var a in found.Values)
             {
-                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, _settings.CourierFolder, _store)).Start();
+                a.Reply = (m, text, voice) => m.From.IndexOf('/') is > 0 and var i ? courier.Say(a.Config.Name, a.Id, m.From[(i + 1)..], text, voice)
+                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, text, voice) : Task.CompletedTask;
+                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)).Start();
                 a.Wake(); // what was in the queue when the computer went off
             }
         }
@@ -276,7 +285,7 @@ public sealed class Hub : IDisposable
     }
 
     private bool Listens(Agent a) => a.Config.Enabled && a.Problem is null && a.Config.Inbox is { Conversation.Length: > 0, Project.Length: > 0 }
-        && File.Exists(Path.Combine(_settings.CourierFolder, "client", "courier.py"));
+        && new Courier(_settings.CourierFolder, _store).Installed;
 
     // ---------------------------------------------------------------- view
 
@@ -293,7 +302,7 @@ public sealed class Hub : IDisposable
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
                     Detail = a.Problem ?? box?.Problem ?? (a.Working ? a.Doing : a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
-                    HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null, Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
+                    HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
             var shown = new HashSet<LiveSession>();
@@ -307,7 +316,7 @@ public sealed class Hub : IDisposable
             return new()
             {
                 Items = items, Settings = _settings, Accounts = Accounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
-                StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Select(b => b.Problem).FirstOrDefault(p => p is not null) ?? "",
+                StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Concat<Listener>(_routers.Values).Select(b => b.Problem).Prepend(Desktop.Current.Problem).FirstOrDefault(p => p is not null) ?? "",
             };
         }
     }
@@ -343,7 +352,7 @@ public sealed class Hub : IDisposable
         try
         {
             var response = await Do(r);
-            if (r.Command is not ("state" or "agent" or "recent")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -401,7 +410,52 @@ public sealed class Hub : IDisposable
             case "stop": AgentOf(r.Id!).Stop(); return new();
             case "new-conversation": AgentOf(r.Id!).NewConversation(); return new();
             case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Config, Activity = a.Activity, Id = a.Folder };
-            case "create-agent": var folder = Agent.Create(_settings.AgentsFolder, Checked(r.Agent)); LoadAgents(); return new() { Id = Path.GetFileName(folder).ToLowerInvariant() };
+            case "create-agent":
+            {
+                var c = Checked(r.Agent);
+                var id = Store.Slug(c.Name);
+                if (r.Text is { Length: > 0 } group)
+                {
+                    if (File.Exists(Path.Combine(_settings.AgentsFolder, id, "agent.json"))) throw new InvalidOperationException("There is already an agent with this name.");
+                    await new Courier(_settings.CourierFolder, _store).CreateGroup(id, id, group);
+                    c.Inbox = new() { Conversation = id, Project = id };
+                }
+                var folder = Agent.Create(_settings.AgentsFolder, c);
+                LoadAgents();
+                return new() { Id = Path.GetFileName(folder).ToLowerInvariant() };
+            }
+            case "conversations":
+            {
+                var list = await new Courier(_settings.CourierFolder, _store).Conversations();
+                lock (_lock)
+                    foreach (var c in list)
+                        if (_settings.Routes.FirstOrDefault(x => x.Account == c.Account && x.Conversation == c.Alias) is { } route) (c.Agent, c.Permission) = (route.Agent, route.Permission);
+                        else if (c.Alias.Length > 0 && _agents.Values.FirstOrDefault(x => x.Config.Inbox?.Conversation == c.Alias) is { } own) (c.Agent, c.Own) = (own.Id, true);
+                return new() { Conversations = list };
+            }
+            case "route":
+            {
+                var n = r.Route ?? throw new ArgumentException("route");
+                if (n.Account.Length == 0) throw new ArgumentException("Which account?");
+                if (n.Agent.Length > 0)
+                {
+                    var to = AgentOf(n.Agent);
+                    n.Agent = to.Id;
+                    if (n.Conversation.Length == 0 && !to.Serves) throw new ArgumentException("Whoever is not in your list can only reach an agent for other people. Turn that on in the agent first.");
+                    lock (_lock)
+                        if (n.Conversation.Length > 0 && _agents.Values.FirstOrDefault(x => x.Config.Inbox?.Conversation == n.Conversation) is { } own)
+                            throw new ArgumentException($"This conversation already belongs to {own.Config.Name}.");
+                }
+                n.Permission = n.Permission is null ? null : Permissions.Clean(n.Permission);
+                lock (_lock)
+                {
+                    _settings.Routes.RemoveAll(x => x.Account == n.Account && x.Conversation == n.Conversation);
+                    if (n.Agent.Length > 0) _settings.Routes.Add(n);
+                    Store.Write(SettingsFile, _settings, FileJson.Default.Settings);
+                }
+                LoadAgents();
+                return new();
+            }
             case "save-agent": Store.Write(Path.Combine(AgentOf(r.Id!).Folder, "agent.json"), Checked(r.Agent), FileJson.Default.AgentConfig); LoadAgents(); return new();
             case "browser": await Browser(r.Id!, r.Flag); return new();
             case "settings":
@@ -436,6 +490,11 @@ public sealed class Hub : IDisposable
         c.Permission = Permissions.Clean(c.Permission);
         c.Account = string.IsNullOrWhiteSpace(c.Account) || c.Cli != "claude" ? null : c.Account.Trim();
         if (c.Account is not null && !Accounts.Valid(c.Account)) throw new ArgumentException($"This account cannot be used here: {c.Account}");
+        if (c.Service is { Enabled: true } s)
+        {
+            if (c.Cli is not ("claude" or "codex" or "opencode")) throw new ArgumentException("Only Claude Code, Codex and opencode can serve other people.");
+            (s.MessagesPerDay, s.TokensPerDay, c.Permission) = (Math.Clamp(s.MessagesPerDay, 1, 10_000), Math.Max(s.TokensPerDay, 1000), Permissions.Safe);
+        }
         return c;
     }
 
@@ -521,7 +580,7 @@ public sealed class Hub : IDisposable
         _end.Cancel();
         lock (_lock)
         {
-            foreach (var b in _inboxes.Values) b.Dispose();
+            foreach (var b in _inboxes.Values.Concat<Listener>(_routers.Values)) b.Dispose();
             if (_closing || !Desktop.Current.HasScreen) return;
             foreach (var id in _live.Select(l => l.TrayId).OfType<string>())
                 if (_terminals.Find(id) is var w and not 0 && !Desktop.Current.IsWindowVisible(w)) Desktop.Current.Show(w);

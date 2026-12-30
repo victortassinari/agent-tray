@@ -40,6 +40,8 @@ public abstract class Desktop
     public abstract bool StartsWithComputer { get; set; }
 
     /// <summary>False on a server: there is nowhere to show a window.</summary>
+    /// <summary>What the person has to solve for windows to be shown and hidden.</summary>
+    public virtual string? Problem => null;
     public virtual bool HasScreen => true;
     /// <summary>A terminal starts without a window, which comes with <see cref="Show"/>.</summary>
     public virtual bool OpensHidden => false;

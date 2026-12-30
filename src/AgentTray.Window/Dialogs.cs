@@ -207,9 +207,10 @@ public sealed class AgentDialog : FormDialog
 {
     private readonly string? _id;
     private readonly AgentConfig _a;
-    private readonly TextBox _name, _description, _port, _conversation, _project, _mcp;
+    private readonly TextBox _name, _description, _port, _conversation, _project, _mcp, _messages, _tokens, _limit;
+    private readonly TextBox? _newGroup;
     private readonly ComboBox _cli, _model, _effort, _permission, _group, _account;
-    private readonly CheckBox _enabled, _browser;
+    private readonly CheckBox _enabled, _browser, _service;
 
     public AgentDialog(StateView? s, AgentConfig? a, string? group, string? id = null) : base(s, a is null ? Texts.T("New agent", "Novo agente") : Texts.T("Edit agent", "Editar agente"), a is null ? Texts.T("Create", "Criar") : Texts.T("Save", "Salvar"), 520)
     {
@@ -225,8 +226,19 @@ public sealed class AgentDialog : FormDialog
         _enabled = Check(Texts.T("On", "Ligado"), _a.Enabled);
         Heading("WhatsApp");
         Note(Texts.T("Optional. Alias and project of a conversation in whatsapp-agent-courier. Whoever writes there wakes the agent.", "Opcional. Apelido e projeto de uma conversa do whatsapp-agent-courier. Quem escrever lá acorda o agente."));
+        if (a is null && State.Settings.CourierFolder.Length > 0)
+            _newGroup = Text(Texts.T("Create a group for it", "Criar um grupo para ele"), "", Texts.T("Name of the new group, with only you in it. Leave the two fields below empty.", "Nome do grupo novo, só com você dentro. Deixe os dois campos de baixo vazios."));
         _conversation = Text(Texts.T("Conversation", "Conversa"), _a.Inbox?.Conversation);
         _project = Text(Texts.T("Project", "Projeto"), _a.Inbox?.Project);
+        Heading(Texts.T("Customer service", "Atendimento"));
+        _service = Check(Texts.T("It talks to customers or strangers", "Ele conversa com clientes ou desconhecidos"), _a.Service is { Enabled: true });
+        Note(Texts.T("It only answers: no files, no commands, none of your settings, and each person has a separate conversation. Only Claude Code, Codex and opencode.", "Ele só responde: sem arquivos, sem comandos, sem as suas configurações, e cada pessoa tem uma conversa separada. Só Claude Code, Codex e opencode."));
+        _messages = Text(Texts.T("Messages a day, for each person", "Mensagens por dia, para cada pessoa"), (_a.Service ?? new()).MessagesPerDay.ToString());
+        _tokens = Text(Texts.T("Tokens a day, for everyone together", "Tokens por dia, para todos juntos"), (_a.Service ?? new()).TokensPerDay.ToString());
+        _limit = Text(Texts.T("What to say when the limit is reached", "O que dizer quando chegar ao limite"), _a.Service?.LimitText, Texts.T("Empty: the standard text", "Vazio: o texto padrão"));
+        void Look() { foreach (var t in new[] { _messages, _tokens, _limit }) ((Control)t.Parent!).IsVisible = _service.IsChecked == true; }
+        _service.IsCheckedChanged += (_, _) => Look();
+        Look();
         Heading(Texts.T("Browser", "Navegador"));
         _browser = Check(Texts.T("A browser of its own, with separate logins", "Um navegador só dele, com logins separados"), _a.Browser is { Enabled: true });
         _port = Text(Texts.T("Control port", "Porta de controle"), _a.Browser is { Port: > 0 } b ? b.Port.ToString() : "", Texts.T("Only if the agent should drive it. Any program on this computer can use this port.", "Só se o agente for dirigi-lo. Qualquer programa deste computador pode usar essa porta."));
@@ -245,9 +257,56 @@ public sealed class AgentDialog : FormDialog
         (_a.Name, _a.Description, _a.Cli, _a.Model, _a.Effort) = (_name.Text!.Trim(), _description.Text!.Trim(), ValueOf(_cli), OrNull(ValueOf(_model)), OrNull(ValueOf(_effort)));
         (_a.Permission, _a.Group, _a.Enabled, _a.McpConfig) = (ValueOf(_permission), ValueOf(_group), _enabled.IsChecked == true, OrNull(_mcp.Text!));
         _a.Account = AccountOf(_account, _cli);
+        var newGroup = _newGroup is null ? null : OrNull(_newGroup.Text!);
+        if (newGroup is not null && inbox) throw new ArgumentException(Texts.T("Either a new group or a conversation that exists, not both.", "Ou um grupo novo ou uma conversa que já existe, não os dois."));
+        static int Count(TextBox t) => int.TryParse(t.Text!.Trim(), out var n) && n > 0 ? n : throw new ArgumentException(Texts.T("The limits are numbers above zero.", "Os limites são números acima de zero."));
+        if (_service.IsChecked == true) _a.Service = new() { Enabled = true, MessagesPerDay = Count(_messages), TokensPerDay = Count(_tokens), LimitText = _limit.Text!.Trim() };
+        else if (_a.Service is not null) _a.Service.Enabled = false;
         _a.Inbox = inbox ? new() { Conversation = _conversation.Text!.Trim(), Project = _project.Text!.Trim() } : null;
         _a.Browser = _browser.IsChecked == true ? new() { Enabled = true, Port = port, StartPage = _a.Browser?.StartPage ?? "" } : null;
-        return Task.FromResult((new Request { Command = _id is null ? "create-agent" : "save-agent", Id = _id, Agent = _a }, _id is null ? Texts.T("Agent created", "Agente criado") : Texts.T("Saved", "Salvo")));
+        return Task.FromResult((new Request { Command = _id is null ? "create-agent" : "save-agent", Id = _id, Agent = _a, Text = newGroup }, _id is null ? Texts.T("Agent created", "Agente criado") : Texts.T("Saved", "Salvo")));
+    }
+}
+
+/// <summary>Who answers each WhatsApp and Telegram conversation.</summary>
+public sealed class RoutesDialog : FormDialog
+{
+    private readonly List<(ConversationView View, ComboBox Agent, ComboBox Limit)> _lines = [];
+
+    public RoutesDialog(StateView? s, List<ConversationView> conversations) : base(s, Texts.T("Conversations", "Conversas"), Texts.T("Save", "Salvar"), 620)
+    {
+        Note(Texts.T("Choose the agent of each conversation. What arrives there wakes it, even with its terminal closed, and the answer goes back to the same place.", "Escolha o agente de cada conversa. O que chegar lá o acorda, mesmo com o terminal fechado, e a resposta volta para o mesmo lugar."));
+        var agents = State.Items.Where(i => i.Kind == "agent").Select(i => new Choice(i.Id, i.Name)).ToList();
+        foreach (var account in conversations.GroupBy(c => c.Account))
+        {
+            var f = account.First();
+            Heading($"{(f.Channel == "telegram" ? "Telegram" : "WhatsApp")} · {account.Key}{(f.State == "connected" ? "" : Texts.T(" · disconnected", " · desconectado"))}");
+            foreach (var c in account)
+            {
+                var name = c.Kind == "others" ? Texts.T("Whoever is not in the list", "Quem não está na lista") : c.Label.Length > 0 ? c.Label : c.Alias;
+                if (c.Own) { Field(name, new TextBox { Text = agents.FirstOrDefault(a => a.Value == c.Agent)?.Label ?? c.Agent, IsReadOnly = true, Classes = { "field" } }, Texts.T("Set in the agent itself.", "Definido no próprio agente.")); continue; }
+                var limit = new ComboBox { Width = 170, Margin = new(8, 0, 0, 0), Classes = { "field" }, IsVisible = c.Kind != "others", ItemsSource = new List<Choice>
+                {
+                    new("", Texts.T("All it may", "Tudo o que ele pode")), new(Permissions.Auto, Texts.T("At most automatic", "No máximo automática")), new(Permissions.Safe, Texts.T("Only talk", "Só conversar")),
+                } };
+                limit.SelectedIndex = c.Permission switch { Permissions.Auto => 1, Permissions.Safe => 2, _ => 0 };
+                AutomationProperties.SetName(limit, $"{Texts.T("Permission", "Permissão")}: {name}");
+                var choices = agents.Prepend(new("", Texts.T("Nobody", "Ninguém"))).ToList();
+                var agent = new ComboBox { ItemsSource = choices, Classes = { "field" }, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = choices.FirstOrDefault(a => a.Value == c.Agent) ?? choices[0] };
+                Field(name, agent, c.Kind == "others" ? Texts.T("Strangers included. Only an agent for customer service, which touches nothing on this computer.", "Inclui desconhecidos. Só um agente de atendimento, que não toca em nada deste computador.") : null, limit);
+                _lines.Add((c, agent, limit));
+            }
+        }
+        if (conversations.Count == 0) Note(Texts.T("The courier has no account yet.", "O courier ainda não tem nenhuma conta."));
+    }
+
+    protected internal override async Task<(Request, string)> Build()
+    {
+        var changed = _lines.Select(l => (Old: l.View, New: new RouteConfig { Account = l.View.Account, Conversation = l.View.Alias, Agent = ValueOf(l.Agent), Permission = OrNull(ValueOf(l.Limit)) }))
+            .Where(x => x.New.Agent != x.Old.Agent || x.New.Agent.Length > 0 && x.New.Permission != x.Old.Permission).Select(x => new Request { Command = "route", Route = x.New }).ToList();
+        foreach (var r in changed.SkipLast(1))
+            if (await Send(r) is { Ok: false } a) throw new ArgumentException(a.Error);
+        return (changed.LastOrDefault() ?? new() { Command = "state" }, Texts.T("Saved", "Salvo"));
     }
 }
 
