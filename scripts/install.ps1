@@ -12,10 +12,12 @@ $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Agent Tray
 
 function Stop-Tray {
     $atray = Join-Path $target 'atray.exe'
-    if (Test-Path $atray) { & $atray quit 2>$null | Out-Null }
+    # Through cmd: in Windows PowerShell, "it is not running" would stop this script.
+    if (Test-Path $atray) { cmd /d /c "`"$atray`" quit >nul 2>nul" }
     $mine = { Get-Process AgentTray, AgentTray.Window, atray -ErrorAction Ignore | Where-Object { $_.Path -and $_.Path.StartsWith("$target\") } }
     for ($i = 0; $i -lt 20 -and (& $mine); $i++) { Start-Sleep -Milliseconds 250 }
-    & $mine | Stop-Process -Force
+    # The window does not end with the icon, and an open program cannot be replaced.
+    foreach ($p in @(& $mine)) { Stop-Process $p -Force -ErrorAction Ignore; [void]$p.WaitForExit(5000) }
 }
 
 if ($Uninstall) {

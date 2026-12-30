@@ -16,6 +16,10 @@ public sealed class WindowTests
 {
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UseSkia().UseHeadless(new() { UseHeadlessDrawing = false });
 
+    /// <summary>Away from the Agent Tray of whoever runs the tests.</summary>
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Apart() => Environment.SetEnvironmentVariable("AGENT_TRAY_HOME", Directory.CreateTempSubdirectory("agent-tray-window-").FullName);
+
     private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(WindowTests));
 
     private static ItemView Item(string id, string kind, string name, string group, string cli, string? model, string status, string detail, string folder, bool visible = false, int memory = 0, bool browser = false, bool inbox = false, bool saved = true) =>
