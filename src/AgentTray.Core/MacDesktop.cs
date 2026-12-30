@@ -121,16 +121,17 @@ public sealed partial class MacDesktop : Desktop
 
         void Ask()
         {
-            // Asked while it is closed, it would open.
+            // Asked while it is closed, it would open. In there, "tab" is a tab of the window and not the character.
             const string script = """
                 if application "Terminal" is not running then return ""
                 set r to ""
+                set s to character id 9
                 tell application "Terminal"
                   repeat with w in windows
                     try
-                      set r to r & (id of w) & tab & (visible of w)
+                      set r to r & (id of w) & s & (visible of w)
                       repeat with t in tabs of w
-                        set r to r & tab & (tty of t) & tab & (custom title of t)
+                        set r to r & s & (tty of t) & s & (custom title of t)
                       end repeat
                       set r to r & linefeed
                     end try

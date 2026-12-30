@@ -287,7 +287,7 @@ public sealed class RoutesDialog : FormDialog
                 if (c.Own) { Field(name, new TextBox { Text = agents.FirstOrDefault(a => a.Value == c.Agent)?.Label ?? c.Agent, IsReadOnly = true, Classes = { "field" } }, Texts.T("Set in the agent itself.", "Definido no próprio agente.")); continue; }
                 var limit = new ComboBox { Width = 170, Margin = new(8, 0, 0, 0), Classes = { "field" }, IsVisible = c.Kind != "others", ItemsSource = new List<Choice>
                 {
-                    new("", Texts.T("All it may", "Tudo o que ele pode")), new(Permissions.Auto, Texts.T("At most automatic", "No máximo automática")), new(Permissions.Safe, Texts.T("Only talk", "Só conversar")),
+                    new("", Texts.T("The agent's own", "A do agente")), new(Permissions.Auto, Texts.T("At most automatic", "No máximo automática")), new(Permissions.Safe, Texts.T("Only talk", "Só conversar")),
                 } };
                 limit.SelectedIndex = c.Permission switch { Permissions.Auto => 1, Permissions.Safe => 2, _ => 0 };
                 AutomationProperties.SetName(limit, $"{Texts.T("Permission", "Permissão")}: {name}");
