@@ -105,10 +105,11 @@ internal sealed class Deliveries
     {
         lock (_lock)
         {
-            if (_state.Seen.Contains(m.Id)) return false;
+            if (_state.Seen.Contains(m.Id)) { _store.Trail.Put(m, "repeated", Prefix + terminal); return false; }
             _state.Seen.Add(m.Id);
             if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
             Put(new() { Terminal = terminal, Message = m, Owed = true });
+            _store.Trail.Put(m, "queued", Prefix + terminal);
         }
         Wake();
         return true;
@@ -182,7 +183,7 @@ internal sealed class Deliveries
             _state.Items.RemoveAll(gone.Contains);
             Save();
         }
-        foreach (var d in gone.Where(d => d.Owed)) { _store.Log($"terminal {terminal} left the list with message {d.Message.Id} unanswered"); Warn(d, Notices.Gone); }
+        foreach (var d in gone.Where(d => d.Owed)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
     public void Wake() { lock (_lock) if (_loop.IsCompleted && _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed)) _loop = System.Threading.Tasks.Task.Run(Work); }
@@ -253,8 +254,11 @@ internal sealed class Deliveries
             Wake();
             throw;
         }
+        foreach (var x in owed) Track(x, text.Trim() == "[silent]" ? "closed" : "answered", text.Trim() == "[silent]" ? "it chose not to answer" : null);
         Mark(Marks.Done, all.Select(x => x.Message.Id));
     }
+
+    private void Track(Delivery d, string what, string? why = null) { if (d.By is null) _store.Trail.Put(d.Message, what, Prefix + d.Terminal, why); }
 
     private readonly Dictionary<string, DateTime> _since = [], _opened = [];
     private readonly Dictionary<string, int> _calm = [];
@@ -322,6 +326,7 @@ internal sealed class Deliveries
             foreach (var one in typed.Where(b => !b[0].Read && Took(live, Trace(b[0].Batch)) == true))
             {
                 lock (_lock) { foreach (var d in one) d.Read = true; Save(); }
+                foreach (var d in one) Track(d, "read");
                 Mark(Marks.Read, one.Select(d => d.Message.Id));
             }
         static TimeSpan Since(Dictionary<string, DateTime> from, string key) { if (!from.TryGetValue(key, out var t)) from[key] = t = DateTime.UtcNow; return DateTime.UtcNow - t; }
@@ -346,12 +351,12 @@ internal sealed class Deliveries
         if (!late[0].Read && Took(live, Trace(late[0].Batch)) is not null)
         {
             if (late[0].Tries >= 2) { GiveUp(late, Notices.NotDelivered, "typed twice, and the terminal did not take it"); return; }
-            _store.Log($"terminal {terminal}: it did not take message {string.Join(", ", late.Select(d => d.Message.Id))}; typing it again");
+            foreach (var d in late) Track(d, "retried", "the terminal did not take what was typed");
             lock (_lock) { foreach (var d in late) (d.Typed, d.With) = (false, null); Save(); }
             return;
         }
         if (late[0].Reminded) { GiveUp(late, Notices.NoAnswer, "read, and no answer even after a reminder"); return; }
-        _store.Log($"terminal {terminal}: free, without an answer to message {string.Join(", ", late.Select(d => d.Message.Id))}; reminding it");
+        foreach (var d in late) Track(d, "reminded", "the terminal is free, and there is no answer");
         lock (_lock) { foreach (var d in late) d.Reminded = true; Save(); }
         _rest.Remove(terminal);
         _free.Remove(terminal);
@@ -361,7 +366,7 @@ internal sealed class Deliveries
 
     private void GiveUp(List<Delivery> all, string notice, string why)
     {
-        _store.Log($"terminal {all[0].Terminal}: message {string.Join(", ", all.Select(d => d.Message.Id))} without an answer: {why}");
+        foreach (var d in all) Track(d, "failed", why);
         lock (_lock) { foreach (var d in all) d.Owed = false; Save(); }
         Warn(all[^1], notice);
     }
@@ -400,7 +405,7 @@ internal sealed class Deliveries
             _calm.Remove(d.Terminal);
             _rest.Remove(d.Terminal);
             _free.Remove(d.Terminal);
-            try { Type(live, Line(all, Atray)); }
+            try { Type(live, Line(all, Atray)); foreach (var x in all) Track(x, "delivered"); }
             catch (Exception e) when (d.By is not null && !d.Note) { End(d, "closed", $"It could not be typed: {e.Message}"); throw; }
             await System.Threading.Tasks.Task.Delay(Step * 2); // until the terminal says that it is working
             return;

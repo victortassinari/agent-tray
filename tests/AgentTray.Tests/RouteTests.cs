@@ -226,10 +226,10 @@ public sealed class RouteTests : IDisposable
         await box.Keep(Quoting("m10", "home", null, authority: "guest")); // a stranger is not told, but it is in the log
         Assert.True(await box.Keep("{"));
         Assert.Equal(6, told.Count);
-        var log = File.ReadAllText(_store.PathOf("agent-tray.log"));
-        foreach (var id in Enumerable.Range(1, 10).Where(i => i != 2)) Assert.Contains($"message m{id} ", log);
-        Assert.Contains("not a message", log);
-        Assert.DoesNotContain("when?", log);
+        Assert.Equal(10, _store.Trail.Last(null, 100).Count(s => s.What == "received"));
+        Assert.Equal(["m4", "m5", "m6", "m7", "m8", "m9", "m10"], _store.Trail.Last(null, 100).Where(s => s.What == "dropped" && s.Why is { Length: > 0 }).Select(s => s.Id));
+        Assert.Contains("not a message", File.ReadAllText(_store.PathOf("agent-tray.log")));
+        foreach (var file in new[] { "agent-tray.log", "messages.jsonl" }) Assert.DoesNotContain("when?", File.ReadAllText(_store.PathOf(file)));
     }
 
     [Fact]
@@ -267,7 +267,7 @@ public sealed class RouteTests : IDisposable
         Assert.Equal(["m3"], sent);
         readers = 1; // another program took it
         again.Add("m4", "phone/bia", "nobody", true);
-        await Until(() => File.ReadAllText(_store.PathOf("agent-tray.log")).Contains("m4: taken"));
+        await Until(() => Steps("m4") == "read");
         Assert.Equal(["m3"], sent);
     }
 
@@ -284,6 +284,8 @@ public sealed class RouteTests : IDisposable
     }
 
     // ---------------------------------------------------------------- until there is an answer
+
+    private string Steps(string id) => string.Join(" ", _store.Trail.Last(id, 1).Select(s => s.What));
 
     private LiveSession? _live = Idle;
     private bool? _took = true;
@@ -317,6 +319,11 @@ public sealed class RouteTests : IDisposable
         _live = Idle;
         await Task.Delay(300, TestContext.Current.CancellationToken);
         Assert.Single(_typed); // answered: no reminder
+        Assert.Equal("queued delivered read answered", Steps("m1"));
+        Assert.Equal("m1 m2", string.Join(" ", _store.Trail.Last("team", 5).Select(s => s.Id).Distinct()));
+        Assert.Empty(_store.Trail.Last("nothing", 5));
+        d.Add("a1b2c3", From("m2"));
+        Assert.EndsWith("repeated", Steps("m2"));
         Assert.Empty(_warned);
     }
 
@@ -335,6 +342,7 @@ public sealed class RouteTests : IDisposable
         await Until(() => _warned.Count == 1);
         Assert.Equal("m1 " + Notices.NotDelivered, _warned[0]);
         Assert.Empty(_marks); // nobody read it, so nothing says so
+        Assert.Equal("queued delivered retried delivered failed", Steps("m1"));
         await Task.Delay(200, TestContext.Current.CancellationToken);
         Assert.Equal(2, _typed.Count);
     }
@@ -364,6 +372,7 @@ public sealed class RouteTests : IDisposable
         Assert.Empty(_sent);
         Assert.Equal("done m2", _marks[^1]);
         Assert.Equal((4, 1), (_typed.Count, _warned.Count));
+        Assert.Equal(("queued delivered read reminded failed", "queued delivered read reminded closed"), (Steps("m1"), Steps("m2")));
     }
 
     [Fact]
@@ -427,6 +436,7 @@ public sealed class RouteTests : IDisposable
         await Until(() => _warned.Count == 1);
         Assert.Equal("m5 " + Notices.Refused, _warned[0]);
         Assert.Equal("read m5", _marks[^1]);
+        Assert.Equal(["queued delivered read answered", "queued delivered read closed", "queued delivered read failed", "queued delivered read answered answered", "queued delivered read failed"], new[] { "m1", "m2", "m3", "m4", "m5" }.Select(Steps));
     }
 
     [Fact]

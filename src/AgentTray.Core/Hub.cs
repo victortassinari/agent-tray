@@ -362,7 +362,7 @@ public sealed partial class Hub : IDisposable
                 a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text); };
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
                 a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
-                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, null, text, voice) : Task.FromResult(false);
+                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)
                 {
                     Approval = _approvals.Take,
@@ -543,6 +543,7 @@ public sealed partial class Hub : IDisposable
                 if (l.Remote is null && l.Cli != "claude") _terminals.WithStatus(l);
                 return new() { Screen = Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) is { Length: > 0 } text ? text : throw new InvalidOperationException("Its screen cannot be read here. See it with: atray show " + r.Id) };
             }
+            case "messages": return new() { Steps = _store.Trail.Last(r.Text, r.Flag ? 1000 : 20) };
             case "reply": await _deliveries.Reply(r.Id!, r.Text ?? ""); return new();
             case "models":
             {

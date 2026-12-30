@@ -96,16 +96,20 @@ public sealed class Agent
     {
         lock (_lock)
         {
-            if (_state.Seen.Contains(m.Id)) return false;
+            if (_state.Seen.Contains(m.Id)) { Track(m, "repeated"); return false; }
             _state.Seen.Add(m.Id);
             if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
             _state.Queue.Add(m);
             Save();
+            Track(m, "queued");
             if (!_loop.IsCompleted) Receive(m, Received.Busy);
         }
         Wake();
         return true;
     }
+
+    /// <summary>A step of a message of a conversation, in the record. What was asked at the computer, and the news of a task, are not one.</summary>
+    internal void Track(QueuedMessage m, string what, string? why = null) { if (m.Reply && m.Answers is null) _store.Trail.Put(m, what, Id, why); }
 
     /// <summary>Tells a conversation that its message arrived: once for all that is waiting from there. Under the lock.</summary>
     private void Receive(QueuedMessage m, string text)
@@ -141,7 +145,7 @@ public sealed class Agent
     /// <summary>Leaves an answer to be sent, without waiting for it.</summary>
     internal void Say(QueuedMessage to, string text, bool voice = false)
     {
-        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now, Done = [to.Id] }); Save(); }
+        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now, Done = [to.Id], About = [to.Id] }); Save(); }
         Wake();
     }
 
@@ -165,7 +169,7 @@ public sealed class Agent
                 if (!sent && !voice)
                 {
                     Note("error", $"The answer was refused by the courier: {Short(a.Text, 200)}");
-                    if (!a.Receipt) Warn(a.To, Notices.Refused);
+                    if (!a.Receipt) { Track(a, "failed", "the courier refused the answer"); Warn(a.To, Notices.Refused); }
                 }
                 var over = false;
                 lock (_lock)
@@ -174,6 +178,7 @@ public sealed class Agent
                     else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) over = _state.Answers.Remove(a);
                     Save();
                 }
+                if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : "answered", a.Failed ? "it could not do it, and said so" : null);
                 if (over && sent && a.Done.Count > 0) Mark(Marks.Done, a.Done);
                 wait = RetryAfter;
             }
@@ -183,8 +188,7 @@ public sealed class Agent
                 {
                     Note("error", $"The answer was not sent in a day: {e.Message}");
                     lock (_lock) { _state.Answers.Remove(a); Save(); }
-                    _store.Log($"agent {Id}: the answer to message {a.To.Id} was not sent in a day");
-                    if (!a.Receipt) Warn(a.To, Notices.Refused);
+                    if (!a.Receipt) { Track(a, "failed", "the answer was not sent in a day"); Warn(a.To, Notices.Refused); }
                     continue;
                 }
                 if (wait == RetryAfter) Note("error", $"The answer was not sent yet, it will be tried again: {e.Message}");
@@ -193,6 +197,8 @@ public sealed class Agent
             }
         }
     }
+
+    private void Track(Answer a, string what, string? why) { foreach (var id in a.About) _store.Trail.Put(id, a.To.From, what, Id, why); }
 
     /// <summary>The next message starts another conversation: the one of a route, or all of them.</summary>
     public void NewConversation(string? from = null)
@@ -238,9 +244,9 @@ public sealed class Agent
         List<QueuedMessage> left;
         lock (_lock) left = [.. _state.Queue.Where(m => (from is null || m.From == from) && m.Reply && m.Answers is null && m.From != by)];
         foreach (var talk in left.GroupBy(m => m.From)) Warn(talk.Last(), Notices.Stopped);
-        if (left.Count > 0) _store.Log($"agent {Id}: stopped with message {string.Join(", ", left.Select(m => m.Id))} unanswered");
         lock (_lock)
         {
+            foreach (var m in _state.Queue.Where(m => from is null || m.From == from)) Track(m, "failed", "it was stopped before it finished");
             var mine = _running is not null && (from is null || _runningFrom == from);
             var had = _state.Queue.RemoveAll(m => from is null || m.From == from) > 0 || mine;
             Save();
@@ -263,7 +269,7 @@ public sealed class Agent
             foreach (var m in late) m.Warned = true;
             Save();
         }
-        _store.Log($"agent {Id}: message {string.Join(", ", late.Select(m => m.Id))} waits, and it cannot work: {Problem ?? "turned off"}");
+        foreach (var m in late) Track(m, "waiting", $"the agent cannot work: {Problem ?? "turned off"}");
         foreach (var talk in late.GroupBy(m => m.From)) Warn(talk.Last(), Problem is not null ? Notices.Broken(Config.Name) : Notices.Off(Config.Name));
     }
 
@@ -277,7 +283,8 @@ public sealed class Agent
             bool cut;
             lock (_lock)
             {
-                if (_state.Queue.RemoveAll(m => m.Guest && !Serves) is > 0 and var strangers) { Save(); _store.Log($"agent {Id}: {strangers} messages left out, it no longer serves other people"); }
+                foreach (var m in _state.Queue.Where(m => m.Guest && !Serves)) Track(m, "dropped", "the agent no longer serves other people");
+                if (_state.Queue.RemoveAll(m => m.Guest && !Serves) > 0) Save();
                 if (_state.Queue.Count == 0 || !Config.Enabled) { _loop = Task.CompletedTask; return; }
                 // What arrived together is answered together: one run instead of several.
                 var head = _state.Queue[0];
@@ -291,6 +298,7 @@ public sealed class Agent
             }
             var prompt = string.Join("\n", batch.Select(m => m.Text));
             Note("in", prompt);
+            foreach (var m in batch) Track(m, "delivered");
             string text;
             var failed = false;
             using var answered = new CancellationTokenSource();
@@ -299,6 +307,7 @@ public sealed class Agent
             {
                 if (seen) return;
                 seen = true;
+                foreach (var m in batch) Track(m, "read");
                 Mark(Marks.Read, batch.Where(m => m.Reply && m.Answers is null).Select(m => m.Id));
             }
             _ = ReceiveLater(batch.FirstOrDefault(m => m.Answers is null) ?? batch[0], answered.Token);
@@ -337,13 +346,17 @@ public sealed class Agent
                 _state.Answers.RemoveAll(a => a.Receipt && batch.Contains(a.To));
                 _state.Queue.RemoveAll(batch.Contains);
                 // In the same write: a crash here neither repeats the work nor loses the answer.
-                if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now, Done = done });
+                if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now, Done = done, Failed = failed, About = [.. batch.Select(m => m.Answers ?? m.Id).Distinct()] });
                 _state.LastRun = DateTimeOffset.Now;
                 _state.Runs++;
                 Save();
             }
             if (stopped) { Note("info", "Stopped"); continue; }
-            if (!reply && done.Count > 0) Mark(Marks.Done, done);
+            if (!reply && !stopped && done.Count > 0)
+            {
+                foreach (var m in batch) Track(m, "closed", "it chose not to answer");
+                Mark(Marks.Done, done);
+            }
             Note(failed ? "error" : "out", text);
             Wake();
         }

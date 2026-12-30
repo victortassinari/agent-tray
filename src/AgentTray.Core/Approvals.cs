@@ -67,7 +67,7 @@ internal sealed partial class Approvals(Store store)
         c != '\n' && CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator ? '·' : c));
 
     /// <summary>False when what it asks could not be shown.</summary>
-    private async Task<bool> Tell(Approval a, string what, bool urgent)
+    private async Task<bool> Tell(Approval a, string what, bool now)
     {
         var body = Secrets.Hide(Clean(what)).Trim();
         if (body.Length > Longest) (body, a.CanAllow) = (Agent.Short(body, Part), false);
@@ -79,10 +79,10 @@ internal sealed partial class Approvals(Store store)
         for (var i = 0; i < parts.Count; i++)
         {
             var text = $"{(i == 0 ? head + "\n" : "")}```{parts[i]}```{(i == parts.Count - 1 ? "\n" + Foot() : $"\n({i + 1}/{parts.Count})")}";
-            if (await Send(project, null, text, urgent)) continue;
+            if (await Send(project, null, text, now)) continue;
             a.CanAllow = false;
             await Send(project, null, Texts.T($"{head}\nWhat it asks is not shown here: it seems to have a password or personal data. See it on the computer, or answer *deny {a.Id}*.",
-                $"{head}\nO que ele pede não aparece aqui: parece ter senha ou dado pessoal. Veja no computador, ou responda *negar {a.Id}*."), urgent);
+                $"{head}\nO que ele pede não aparece aqui: parece ter senha ou dado pessoal. Veja no computador, ou responda *negar {a.Id}*."), now);
             return false;
         }
         return true;

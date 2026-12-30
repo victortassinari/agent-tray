@@ -66,8 +66,7 @@ the reactions off.
 
 ### When nobody reads or answers
 
-No message is left out in silence. Each one that is not delivered is in `agent-tray.log`, with its id and the reason, never with its text. And the conversation is told,
-in an answer to that message:
+No message is left out in silence. When one reaches nobody, or gets no answer, the conversation is told, in an answer to that message:
 
 - The terminal did not take what was typed: it is typed again, once. After that, the conversation is told.
 - The terminal read it and ended its turn without `atray reply`: it is reminded once, and may close it with `[silent]`. After that, the conversation is told. A terminal
@@ -77,8 +76,28 @@ in an answer to that message:
 - It was forwarded, or its author is uncertain: that never wakes an agent, but whoever sent it hears about it.
 
 The same notice goes to a conversation at most once every ten minutes. If the courier is off, it waits on disk for up to a day. Strangers who write to an account are not
-told: that is only in the log. An account without any route is not listened to. A message counts as delivered only after Agent Tray has it on disk: if it stops before
+told: that is only in the record. An account without any route is not listened to. A message counts as delivered only after Agent Tray has it on disk: if it stops before
 that, the courier brings the message again.
+
+### What happened to a message
+
+```bash
+atray messages                 # the last 20
+atray messages team            # of one conversation; or the id of a message
+```
+
+```text
+1781103691000-0123456789abcdef  phone/team
+  2026-06-10 12:01:31  received
+  2026-06-10 12:01:31  queued     terminal:a1b2c3
+  2026-06-10 12:01:40  delivered  terminal:a1b2c3
+  2026-06-10 12:01:43  read       terminal:a1b2c3
+  2026-06-10 12:02:10  answered   terminal:a1b2c3
+```
+
+A message ends as `answered`, `closed` (it chose not to answer), `dropped` (nobody had it) or `failed` (somebody had it and there is no answer), the last two always with
+the reason, and `told` when the conversation heard about it. The record is `messages.jsonl`, in the data folder, one line of JSON for each step. It never has what the
+message says.
 
 ### Knowing that it arrived
 

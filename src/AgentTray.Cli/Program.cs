@@ -55,7 +55,8 @@ const string help = """
                                                    what arrives there wakes the agent; the permission may only take freedom away
       atray route <account> <conversation> terminal:<id>
                                                    typed in that Claude Code terminal, open or not; what it answers goes back with:
-      atray reply <message> <text>                 the message says its own id; the text may come from standard input, with -
+      atray messages [conversation or id] [--all]  what happened to the last messages: received, delivered, read, answered or dropped, and why
+  atray reply <message> <text>                 the message says its own id; the text may come from standard input, with -
       atray route <account> --others <agent>       whoever is in no other route; only an agent with --service on
       atray route <account> <conversation or --others> --remove
 
@@ -241,6 +242,19 @@ try
         {
             var r = await Ask(new() { Command = "agent", Id = Needs(1) });
             return Print(r, () => { foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:yyyy-MM-dd HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}"); });
+        }
+        case "messages":
+        {
+            var r = await Ask(new() { Command = "messages", Text = args.Skip(1).FirstOrDefault(a => a != "--all"), Flag = args.Contains("--all") });
+            return Print(r, () =>
+            {
+                foreach (var m in r.Steps!.GroupBy(s => s.Id))
+                {
+                    Console.WriteLine($"{m.Key}  {m.Select(s => s.From).FirstOrDefault(f => f.Length > 0)}");
+                    foreach (var s in m) Console.WriteLine($"  {s.At:yyyy-MM-dd HH:mm:ss}  {s.What,-9}  {s.Who}{(s.Why is null ? "" : (s.Who is null ? "" : ": ") + s.Why)}");
+                }
+                if (r.Steps!.Count == 0) Console.WriteLine("No messages.");
+            });
         }
         case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.

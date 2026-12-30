@@ -8,12 +8,15 @@ namespace AgentTray.Core;
 public sealed class Store
 {
     public string Folder { get; }
+    /// <summary>What happened to each message.</summary>
+    public Trail Trail { get; }
 
     public Store(string? folder = null)
     {
         Folder = folder ?? Environment.GetEnvironmentVariable("AGENT_TRAY_HOME")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentTray");
         Directory.CreateDirectory(Folder);
+        Trail = new(this);
     }
 
     public string PathOf(params string[] parts) => Path.Combine([Folder, .. parts]);

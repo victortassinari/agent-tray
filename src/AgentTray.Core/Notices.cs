@@ -78,6 +78,7 @@ internal sealed class Notices
             {
                 over = DateTime.UtcNow - n.Since > TimeSpan.FromDays(1);
                 n.Due = DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(Retry.Ticks << Math.Min(n.Tries++, 10), TimeSpan.FromMinutes(10).Ticks));
+                if (over) _store.Trail.Put(n.Id, n.From, "untold", null, "the notice did not go out in a day");
                 if (over || n.Tries == 1) _store.Log($"notice about {n.Id}: {(over ? "given up" : "not sent yet")}: {e.Message}");
             }
             try { lock (_lock) { if (over) _items.Remove(n); Save(); } }
@@ -90,14 +91,14 @@ internal sealed class Notices
         if (n.UnlessRead)
         {
             var readers = await Readers(n.Id);
-            if (readers is null) { _store.Log($"message {n.Id}: it cannot be known whether another program took it"); return; }
-            if (readers > 0) { _store.Log($"message {n.Id}: taken by another program"); return; }
+            if (readers is null) { _store.Trail.Put(n.Id, n.From, "untold", null, "this courier cannot say whether another program took it"); return; }
+            if (readers > 0) { _store.Trail.Put(n.Id, n.From, "read", "another program"); return; }
         }
         var key = n.From + "\n" + n.Text;
-        if (_told.TryGetValue(key, out var t) && DateTime.UtcNow - t < Again) { _store.Log($"message {n.Id}: {n.From} was told a moment ago"); return; }
+        if (_told.TryGetValue(key, out var t) && DateTime.UtcNow - t < Again) { _store.Trail.Put(n.Id, n.From, "untold", null, "the same was said there a moment ago"); return; }
         var sent = await Send(n.Id, n.Text);
         if (sent) _told[key] = DateTime.UtcNow;
-        _store.Log($"message {n.Id}: {n.From} {(sent ? "was told" : "could not be told, the courier refused the notice")}");
+        _store.Trail.Put(n.Id, n.From, sent ? "told" : "untold", null, sent ? null : "the courier refused the notice");
     }
 
     private void Save() => Store.Write(_file, _items, FileJson.Default.ListNotice);

@@ -209,6 +209,10 @@ public sealed class Answer
     public bool Receipt { get; set; }
     /// <summary>The messages that are finished once this went out.</summary>
     public List<string> Done { get; set; } = [];
+    /// <summary>The messages it answers.</summary>
+    public List<string> About { get; set; } = [];
+    /// <summary>It says that something went wrong.</summary>
+    public bool Failed { get; set; }
 }
 
 public sealed class QueuedMessage
@@ -334,6 +338,7 @@ public sealed class Response
     public List<ConversationView>? Conversations { get; set; }
     public List<string>? Models { get; set; }
     public TaskView? Task { get; set; }
+    public List<Step>? Steps { get; set; }
     /// <summary>What a terminal shows.</summary>
     public string? Screen { get; set; }
 }
@@ -354,5 +359,6 @@ public sealed partial class FileJson : JsonSerializerContext;
 [JsonSerializable(typeof(Request))]
 [JsonSerializable(typeof(Response))]
 [JsonSerializable(typeof(ActivityEntry))]
+[JsonSerializable(typeof(Step))]
 [JsonSerializable(typeof(string[]))]
 public sealed partial class WireJson : JsonSerializerContext;

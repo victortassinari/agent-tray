@@ -1,0 +1,53 @@
+using System.Text.Json;
+
+namespace AgentTray.Core;
+
+/// <summary>One step of a message, from the moment it arrived until its answer.</summary>
+public sealed class Step
+{
+    public DateTimeOffset At { get; set; }
+    /// <summary>The id of the message in the courier.</summary>
+    public string Id { get; set; } = "";
+    /// <summary>Route, as account/conversation. Empty for the own conversation of an agent.</summary>
+    public string From { get; set; } = "";
+    /// <summary>
+    /// received; routed, to who answers there, when it calls another name; queued, for an agent or a terminal; delivered to it; read by it; answered, or closed when it chose not to answer; repeated, retried and
+    /// reminded on the way; waiting, for an agent that cannot work; dropped, before anyone had it, or failed, after; told, when the conversation heard about that, or untold.
+    /// </summary>
+    public string What { get; set; } = "";
+    public string? Who { get; set; }
+    public string? Why { get; set; }
+}
+
+/// <summary>What happened to each message of a conversation, one line of JSON for each step, in messages.jsonl. Never what the message says.</summary>
+public sealed class Trail(Store store)
+{
+    private readonly Lock _lock = new();
+    private string FileName => store.PathOf("messages.jsonl");
+
+    internal void Put(string id, string from, string what, string? who = null, string? why = null)
+    {
+        if (id.Length == 0) return;
+        var line = JsonSerializer.Serialize(new Step { At = DateTimeOffset.Now, Id = id, From = from, What = what, Who = who, Why = why }, WireJson.Default.Step) + "\n";
+        lock (_lock)
+            try
+            {
+                if (File.Exists(FileName) && new FileInfo(FileName).Length > 4_000_000) File.Move(FileName, FileName + ".old", true);
+                File.AppendAllText(FileName, line);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the record never stops the work */ }
+    }
+
+    internal void Put(QueuedMessage m, string what, string? who = null, string? why = null) => Put(m.Id, m.From, what, who, why);
+
+    /// <summary>The steps of the last messages, together, the oldest message first. <paramref name="about"/> is an id or a part of the conversation.</summary>
+    internal List<Step> Last(string? about, int messages)
+    {
+        var all = new List<Step>();
+        lock (_lock)
+            foreach (var file in new[] { FileName + ".old", FileName }.Where(File.Exists))
+                foreach (var line in Store.ReadShared(file).Split('\n'))
+                    try { if (line.Length > 1 && JsonSerializer.Deserialize(line, WireJson.Default.Step) is { } s) all.Add(s); } catch (JsonException) { /* cut by a crash */ }
+        return [.. all.GroupBy(s => s.Id).Where(g => about is not { Length: > 0 } || g.Key == about || g.Any(s => s.From.Contains(about, StringComparison.OrdinalIgnoreCase))).TakeLast(messages).SelectMany(g => g)];
+    }
+}
