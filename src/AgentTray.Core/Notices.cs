@@ -12,6 +12,8 @@ public sealed class Notice
     public string Text { get; set; } = "";
     /// <summary>Only if nobody took the message until then: another program may be listening to that conversation.</summary>
     public bool UnlessRead { get; set; }
+    /// <summary>Then, why nobody had it.</summary>
+    public string? Why { get; set; }
     public DateTime Due { get; set; }
     public DateTime Since { get; set; }
     public int Tries { get; set; }
@@ -46,13 +48,13 @@ internal sealed class Notices
         _items = Store.Read(_file, FileJson.Default.ListNotice);
     }
 
-    internal void Add(string id, string from, string text, bool unlessRead = false)
+    internal void Add(string id, string from, string text, string? unlessRead = null)
     {
         lock (_lock)
         {
             if (_items.Any(n => n.Id == id && n.Text == text)) return;
             var now = DateTime.UtcNow;
-            _items.Add(new() { Id = id, From = from, Text = text, UnlessRead = unlessRead, Since = now, Due = unlessRead ? now + Grace : now });
+            _items.Add(new() { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now });
             Save();
         }
         Wake();
@@ -91,8 +93,14 @@ internal sealed class Notices
         if (n.UnlessRead)
         {
             var readers = await Readers(n.Id);
+            if (readers > 0)
+            {
+                // An agent of here already wrote its own steps.
+                if (!_store.Trail.Last(n.Id, 1).Any(s => s.Who is not null && s.What != "received")) _store.Trail.Put(n.Id, n.From, "read", "another program");
+                return;
+            }
+            if (n.Why is { } why) { _store.Trail.Put(n.Id, n.From, "dropped", null, why); n.Why = null; } // once, even if the notice has to be tried again
             if (readers is null) { _store.Trail.Put(n.Id, n.From, "untold", null, "this courier cannot say whether another program took it"); return; }
-            if (readers > 0) { _store.Trail.Put(n.Id, n.From, "read", "another program"); return; }
         }
         var key = n.From + "\n" + n.Text;
         if (_told.TryGetValue(key, out var t) && DateTime.UtcNow - t < Again) { _store.Trail.Put(n.Id, n.From, "untold", null, "the same was said there a moment ago"); return; }

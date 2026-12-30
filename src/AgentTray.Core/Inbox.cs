@@ -179,7 +179,8 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
     /// <summary>Takes the answers to what waits for approval, before any agent sees them.</summary>
     internal Func<Incoming, bool>? Approval { get; init; }
     /// <summary>Tells the conversation of a message what became of it. With true, only if no other program takes it.</summary>
-    internal Action<Incoming, string, bool> Warn { get; init; } = (_, _, _) => { };
+    /// <summary>Tells the conversation. With a reason at the end, only if nobody took the message in a while, and only then is it dropped, for that reason.</summary>
+    internal Action<Incoming, string, string?> Warn { get; init; } = (_, _, _) => { };
 
     /// <summary>The courier waits to hear that a message is kept before it counts as delivered. One from before that does not know how.</summary>
     private bool _confirms = true;
@@ -236,7 +237,7 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
             store.Log($"listener {key}: message {id} was not kept, time {_failed.Times}: {e.Message}");
             if (_failed.Times < 3 && _confirms) return false;
             store.Trail.Put(id, Incoming.Read(line) is { } x ? $"{x.Account}/{x.Conversation}" : "", "dropped", null, $"it could not be kept: {e.Message}");
-            if (Incoming.Read(line) is { Authority: not null } lost) Warn(lost, Notices.NotDelivered, false);
+            if (Incoming.Read(line) is { Authority: not null } lost) Warn(lost, Notices.NotDelivered, null);
             return true;
         }
     }
@@ -250,8 +251,8 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
         if (m.Authority is not null) return false;
         var why = m.FromCourier ? "a note of the courier" : m.Known ? "forwarded, or its author is uncertain" : "nobody knows who wrote it";
         Mark(m, "dropped", null, why);
-        if (m.FromCourier) { if (!m.Words.Contains("deleted")) Warn(m, Notices.Unreadable, false); }
-        else if (m.Known) Warn(m, Notices.Forwarded, false);
+        if (m.FromCourier) { if (!m.Words.Contains("deleted")) Warn(m, Notices.Unreadable, null); }
+        else if (m.Known) Warn(m, Notices.Forwarded, null);
         return true;
     }
 
@@ -296,8 +297,8 @@ public sealed class Inbox(Agent agent, Courier courier, Store store) : Listener(
         if (m.Authority != "guest" && m.Conversation == agent.Config.Inbox!.Conversation) Give(agent, m);
         else
         {
-            Mark(m, "dropped", null, $"it is not of the conversation of {agent.Id}");
-            if (m.Authority != "guest") Warn(m, Notices.Nobody, false);
+            var why = $"it is not of the conversation of {agent.Id}";
+            if (m.Authority != "guest") Warn(m, Notices.Nobody, why); else Mark(m, "dropped", null, why);
         }
         return Task.CompletedTask;
     }
@@ -330,8 +331,10 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
         if (Mute(m)) return Task.CompletedTask;
         void Left(string why, string? notice, bool unlessRead = false)
         {
-            Mark(m, "dropped", null, why);
-            if (notice is not null && m.Authority != "guest") Warn(m, notice, unlessRead); // a stranger does not hear about the computer of the owner
+            var tell = notice is not null && m.Authority != "guest"; // a stranger does not hear about the computer of the owner
+            // The own conversation of an agent, or another program, may have it: it is only dropped if nobody took it.
+            if (!tell || !unlessRead) Mark(m, "dropped", null, why);
+            if (tell) Warn(m, notice!, unlessRead ? why : null);
         }
         if (Choose(account, routes(), m) is not { } route) { Left(m.For is null ? "no route" : $"no route, and it is for \"{m.For}\"", Notices.Nobody, true); return Task.CompletedTask; }
         m.Message.From = $"{account}/{m.Conversation}";

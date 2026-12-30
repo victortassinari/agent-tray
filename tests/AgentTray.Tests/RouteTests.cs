@@ -192,7 +192,7 @@ public sealed class RouteTests : IDisposable
 
     private sealed class Box(string account, Store store, List<RouteConfig> routes, Func<string, Agent?> find, Func<string, SavedSession?> terminal, List<QueuedMessage> typed, List<(string Text, bool UnlessRead)> told)
     {
-        public readonly Router Router = new(account, new Courier("", store), store, () => routes, find, terminal, (_, m) => typed.Add(m)) { Warn = (_, text, unlessRead) => told.Add((text, unlessRead)) };
+        public readonly Router Router = new(account, new Courier("", store), store, () => routes, find, terminal, (_, m) => typed.Add(m)) { Warn = (_, text, why) => told.Add((text, why is not null)) };
     }
 
     [Fact]
@@ -227,7 +227,7 @@ public sealed class RouteTests : IDisposable
         Assert.True(await box.Keep("{"));
         Assert.Equal(6, told.Count);
         Assert.Equal(10, _store.Trail.Last(null, 100).Count(s => s.What == "received"));
-        Assert.Equal(["m4", "m5", "m6", "m7", "m8", "m9", "m10"], _store.Trail.Last(null, 100).Where(s => s.What == "dropped" && s.Why is { Length: > 0 }).Select(s => s.Id));
+        Assert.Equal(["m4", "m5", "m6", "m8", "m9", "m10"], _store.Trail.Last(null, 100).Where(s => s.What == "dropped" && s.Why is { Length: > 0 }).Select(s => s.Id));
         Assert.Contains("not a message", File.ReadAllText(_store.PathOf("agent-tray.log")));
         foreach (var file in new[] { "agent-tray.log", "messages.jsonl" }) Assert.DoesNotContain("when?", File.ReadAllText(_store.PathOf(file)));
     }
@@ -262,12 +262,19 @@ public sealed class RouteTests : IDisposable
         await Task.Delay(200, TestContext.Current.CancellationToken);
         sent.Clear();
         again.Add("m2", "phone/team", "nobody"); // told a moment ago
-        again.Add("m3", "phone/ana", "nobody", true);
+        again.Add("m3", "phone/ana", "nobody", "no route");
         await Until(() => sent.Count == 1);
         Assert.Equal(["m3"], sent);
+        await Until(() => Steps("m3") == "dropped told");
         readers = 1; // another program took it
-        again.Add("m4", "phone/bia", "nobody", true);
+        again.Add("m4", "phone/bia", "nobody", "no route");
         await Until(() => Steps("m4") == "read");
+        // The own conversation of an agent: heard twice, and never dropped.
+        foreach (var who in new[] { null, "radar" }) _store.Trail.Put("m5", "phone/radar", "received", who);
+        _store.Trail.Put("m5", "phone/radar", "answered", "radar");
+        again.Add("m5", "phone/radar", "nobody", "no route");
+        await Until(() => !File.ReadAllText(_store.PathOf("notices.json")).Contains("m5"));
+        Assert.Equal("received answered", Steps("m5"));
         Assert.Equal(["m3"], sent);
     }
 

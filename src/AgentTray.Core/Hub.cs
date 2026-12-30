@@ -352,7 +352,7 @@ public sealed partial class Hub : IDisposable
                 if (!accounts.Contains(account) || !router.Key.StartsWith(courier.Folder + "|")) { router.Dispose(); _routers.Remove(account); }
             foreach (var account in accounts.Where(x => !_routers.ContainsKey(x)))
                 (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
-                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take, Warn = (m, text, unlessRead) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, unlessRead) }).Start();
+                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why) }).Start();
             foreach (var a in found.Values)
             {
                 a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, end) => _approvals.Ask(a.Config.Name, what, end);
@@ -367,7 +367,7 @@ public sealed partial class Hub : IDisposable
                 {
                     Approval = _approvals.Take,
                     // When the conversation has a route, that one takes care of it.
-                    Warn = (m, text, unlessRead) => { lock (_lock) if (_settings.Routes.Any(r => r.Conversation == m.Conversation && _routers.ContainsKey(r.Account))) return; _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, unlessRead); },
+                    Warn = (m, text, why) => { lock (_lock) if (_settings.Routes.Any(r => r.Conversation == m.Conversation && _routers.ContainsKey(r.Account))) return; _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why); },
                 }).Start();
                 a.Wake(); // what was in the queue when the computer went off
             }

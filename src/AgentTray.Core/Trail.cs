@@ -23,6 +23,7 @@ public sealed class Step
 public sealed class Trail(Store store)
 {
     private readonly Lock _lock = new();
+    private readonly Queue<string> _arrived = [];
     private string FileName => store.PathOf("messages.jsonl");
 
     internal void Put(string id, string from, string what, string? who = null, string? why = null)
@@ -32,6 +33,13 @@ public sealed class Trail(Store store)
         lock (_lock)
             try
             {
+                // Two listeners may hear the same message: the one of the account, and the one of the agent.
+                if (what == "received")
+                {
+                    if (_arrived.Contains(id)) return;
+                    _arrived.Enqueue(id);
+                    if (_arrived.Count > 200) _arrived.Dequeue();
+                }
                 if (File.Exists(FileName) && new FileInfo(FileName).Length > 4_000_000) File.Move(FileName, FileName + ".old", true);
                 File.AppendAllText(FileName, line);
             }
