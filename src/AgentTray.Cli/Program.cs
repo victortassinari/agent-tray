@@ -110,7 +110,9 @@ try
             try { await Channel.Send(new() { Command = "state" }, 300); return Print(new()); } catch (TimeoutException) { }
             var exe = Path.Combine(AppContext.BaseDirectory, "AgentTray" + (OperatingSystem.IsWindows() ? ".exe" : ""));
             if (!File.Exists(exe)) throw new ArgumentException($"The program is not here: {exe}");
-            Process.Start(new ProcessStartInfo(exe, ["--quiet"]) { UseShellExecute = OperatingSystem.IsWindows() })?.Dispose();
+            // It must not keep the output of this command open: whoever reads it would wait for the end of Agent Tray.
+            Process.Start(OperatingSystem.IsWindows() ? new ProcessStartInfo(exe, ["--quiet"]) { UseShellExecute = true }
+                : new ProcessStartInfo("/bin/sh", ["-c", "\"$0\" --quiet </dev/null >/dev/null 2>&1 &", exe]) { UseShellExecute = false })?.WaitForExit(OperatingSystem.IsWindows() ? 0 : 5000);
             await Channel.Send(new() { Command = "state" }, 20_000);
             return Print(new());
         }
