@@ -503,14 +503,15 @@ public sealed class RouteTests : IDisposable
         LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
         var (live, typed, told) = (Now("working"), new List<string>(), 0);
         var d = new Deliveries(_store) { Look = _ => live, Open = _ => Task.CompletedTask, Type = (_, line) => { typed.Add(line); live = Now("working"); }, Send = (_, _, _) => { told++; return Task.FromResult(true); }, Step = TimeSpan.FromMilliseconds(10) };
-        foreach (var c in "abc") d.Add("a1b2c3", new() { Id = $"{c}", Text = new string(c, 2900), From = "phone/team", At = DateTimeOffset.Now });
+        // Letters that no id, in hexadecimal, can have by chance.
+        foreach (var c in "xyz") d.Add("a1b2c3", new() { Id = $"{c}", Text = new string(c, 2900), From = "phone/team", At = DateTimeOffset.Now });
         live = Now("idle");
         await Until(() => typed.Count == 1);
         live = Now("idle");
         await Until(() => typed.Count == 2);
-        Assert.Contains("bbb", typed[0]);
-        Assert.DoesNotContain("ccc", typed[0]);
-        Assert.Contains("ccc", typed[1]);
+        Assert.Contains("yyy", typed[0]);
+        Assert.DoesNotContain("zzz", typed[0]);
+        Assert.Contains("zzz", typed[1]);
         Assert.Equal(0, told);
     }
 
