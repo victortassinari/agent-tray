@@ -34,10 +34,10 @@ public sealed class Row(ItemView v) : INotifyPropertyChanged
     public bool Busy => V.Status == "working";
     public MaterialIconKind Icon => IsAgent ? MaterialIconKind.RobotOutline : V.Host is null ? MaterialIconKind.Console : MaterialIconKind.Server;
     public IBrush IconBack => Paint(V.Cli switch { "claude" => "#D97757", "codex" => "#10A37F", "opencode" => "#5C6BC0", "grok" => "#546E7A", "qwen" => "#7E57C2", "agy" => "#4285F4", _ => "#78909C" });
-    public bool IsWindowOpen => V is { Managed: true, Visible: true } && !IsAgent;
+    public bool IsWindowOpen => V is { CanHide: true, Visible: true } && !IsAgent;
     public MaterialIconKind MainIcon => IsAgent ? MaterialIconKind.Console : V.Status == "closed" ? MaterialIconKind.Play : IsWindowOpen ? MaterialIconKind.EyeOffOutline : MaterialIconKind.OpenInNew;
     public string MainTip => IsAgent ? Texts.T("Open the conversation in a terminal", "Abrir a conversa num terminal") : V.Status == "closed" ? Texts.T("Open", "Abrir")
-        : IsWindowOpen ? Texts.T("Hide the window; it keeps running", "Esconder a janela; continua rodando") : Texts.T("Show the window", "Mostrar a janela");
+        : IsWindowOpen ? (V.Managed ? Texts.T("Hide the window; it keeps running", "Esconder a janela; continua rodando") : Texts.T("Hide its window, with the other tabs; everything keeps running", "Esconder a janela dele, com as outras abas; tudo continua rodando")) : Texts.T("Show the window", "Mostrar a janela");
     public string AutomationName => $"{V.Name}, {Status}";
 
     public static string CliLabel(string id) => Cli.All.FirstOrDefault(c => c.Id == id)?.Label ?? id;

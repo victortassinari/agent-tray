@@ -13,6 +13,10 @@ public sealed class Settings
     public bool RestoreSessions { get; set; } = true;
     /// <summary>Terminals reopened at startup start hidden, one click away in the tray.</summary>
     public bool RestoreHidden { get; set; } = true;
+    /// <summary>New terminals start hidden too, unless the person asks to see that one.</summary>
+    public bool OpenHidden { get; set; } = true;
+    /// <summary>Claude Code asks whether to trust a new folder. On: Agent Tray answers yes in the terminals it opens.</summary>
+    public bool TrustFolders { get; set; }
     public string Theme { get; set; } = "system";
     public string Language { get; set; } = "system";
     public List<GroupConfig> Groups { get; set; } = [];
@@ -222,6 +226,8 @@ public sealed class ItemView
     public bool Saved { get; set; }
     public bool Managed { get; set; }
     public bool Visible { get; set; }
+    /// <summary>Its window can be hidden, even if it was opened elsewhere.</summary>
+    public bool CanHide { get; set; }
     public bool OpenAtStartup { get; set; }
     public bool HasBrowser { get; set; }
     public bool HasInbox { get; set; }

@@ -176,6 +176,13 @@ public sealed partial class LinuxDesktop : Desktop
         Tmux("send-keys", "-t", id, "Enter");
     }
 
+    public override bool Trust(nint h, int pid)
+    {
+        if (h <= 0) return false;
+        var id = $"={IdOf(h)}:";
+        return TrustQuestion.Answer(() => Tmux("capture-pane", "-p", "-t", id).Output, down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"));
+    }
+
     private static string[] Attach(string id) => ["-L", Socket, "attach-session", "-t", "=" + id];
 
     public override (string Exe, List<string> Args)? AttachCommand(string id) => Open(true).ContainsKey(id) ? (TmuxExe, [.. Attach(id)]) : null;

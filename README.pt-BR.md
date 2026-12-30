@@ -11,7 +11,7 @@ de agentes pessoais, que só gastam tokens quando alguém fala com eles.
 ## O que faz
 
 - **Acha as suas sessões.** Todo terminal de agente aberto aparece pelo nome, com o estado: trabalhando, pronto ou esperando você.
-- **Esconde terminais.** A janela some e a sessão continua. Um clique traz de volta.
+- **Esconde terminais.** Os novos já começam escondidos, e qualquer janela some ou volta com um clique, ou todas de uma vez. A sessão continua.
 - **Sobrevive a um reinício.** Os terminais que estavam abertos voltam, cada um na sua conversa, mesmo com vários na mesma pasta.
 - **Várias contas, se você quiser.** Com o [claude-swap](https://github.com/realiti4/claude-swap), cada terminal ou agente tem a sua conta e volta nela.
 - **Outros computadores.** Um terminal pode rodar num servidor, por SSH, com o agente instalado lá.
@@ -51,7 +51,7 @@ permita que o Agent Tray controle o Terminal: é assim que ele abre, esconde e m
 | --- | --- | --- |
 | ver tudo | clique no ícone | `atray list` |
 | abrir um terminal | Adicionar, Novo terminal | `atray open ~/code/loja --name Loja --group Trabalho` |
-| esconder e trazer de volta | o botão no cartão | `atray hide <id>`, `atray show <id>` |
+| esconder e trazer de volta | o botão no cartão | `atray hide <id>`, `atray show <id>`, `atray hide --all` |
 | retomar uma conversa antiga | Adicionar, Retomar uma conversa antiga | `atray recent` |
 | criar um agente e o grupo dele no WhatsApp | Adicionar, Novo agente | `atray new-agent Casa --new-group "Casa"` |
 | escolher quem responde uma conversa | Conversas | `atray route <conta> <conversa> <agente>` |

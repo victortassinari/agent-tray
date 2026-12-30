@@ -135,6 +135,18 @@ public sealed class Terminals(Store store)
         return 0;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (nint Window, DateTime At)> _hosts = [];
+
+    /// <summary>The window of a session opened elsewhere, or 0. Asking takes a moment, so the answer is kept.</summary>
+    public nint HostOf(int pid)
+    {
+        if (_hosts.TryGetValue(pid, out var known) && (known.Window != 0 ? Desktop.Current.IsWindow(known.Window) : DateTime.UtcNow - known.At < TimeSpan.FromMinutes(1))) return known.Window;
+        nint w = 0;
+        try { w = Desktop.Current.HostOf(pid); } catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { store.Log($"window of {pid}: {e.Message}"); }
+        _hosts[pid] = (w, DateTime.UtcNow);
+        return w;
+    }
+
     private static string TitleOf(string name) => new(name.Where(c => c != ';' && c != '"' && c != '\\' && !char.IsControl(c)).Take(60).ToArray());
 
     /// <summary>Window of a terminal opened here, or 0.</summary>

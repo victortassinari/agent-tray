@@ -26,6 +26,7 @@ public static class TrayMenu
         if (root.Count > 0) root.Add(new());
         root.AddRange([
             new(Texts.T("Open Agent Tray", "Abrir o Agent Tray"), Request: new() { Command = Window }),
+            new(Texts.T("Hide all terminals", "Esconder todos os terminais"), Request: new() { Command = "hide-all" }, Enabled: view.Items.Any(i => i is { Kind: "terminal", CanHide: true, Visible: true })),
             new(Texts.T("New terminal…", "Novo terminal…"), Request: new() { Command = Window, Text = "--new-terminal" }),
             new(Texts.T("New agent…", "Novo agente…"), Request: new() { Command = Window, Text = "--new-agent" }),
             new(),
@@ -39,7 +40,7 @@ public static class TrayMenu
         foreach (var i in items.OrderBy(i => i.Status == "closed").ThenBy(i => i.Name))
         {
             var mark = i.Status switch { "working" => "●", "waiting" or "error" => "▲", "closed" or "off" => "○", _ => "◦" };
-            r.Add(new($"{mark}  {(i.Kind == "agent" ? "🤖 " : "")}{i.Name}", Texts.Status(i.Status), new() { Command = i.Kind == "terminal" && i is { Managed: true, Visible: true } ? "hide" : "show", Id = i.Id }, i.Managed && i.Visible));
+            r.Add(new($"{mark}  {(i.Kind == "agent" ? "🤖 " : "")}{i.Name}", Texts.Status(i.Status), new() { Command = i.Kind == "terminal" && i is { CanHide: true, Visible: true } ? "hide" : "show", Id = i.Id }, i.CanHide && i.Visible));
             if (i.HasBrowser) r.Add(new($"      🌐 {Texts.T("Browser of", "Navegador de")} {i.Name}", Request: new() { Command = "browser", Id = i.Id }));
         }
         return r;

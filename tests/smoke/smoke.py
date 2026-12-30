@@ -54,7 +54,7 @@ def conversations():
 
 try:
     atray("start")
-    ids = {n: atray("open", str(shop), "--name", n)["id"] for n in ("first", "second")}
+    ids = {n: atray("open", str(shop), "--name", n, "--visible")["id"] for n in ("first", "second")}
     until("both terminals run", lambda: len(running()) == 2)
     until("their windows are visible", lambda: all(terminals()[i].get("visible") for i in ids.values()))
     picture("1 terminals")
@@ -104,7 +104,12 @@ try:
     picture("4 back")
     for i in ids.values():
         atray("close", i)
-    until("they close", lambda: not running())
+    try:
+        until("they close", lambda: not running())
+    finally:
+        print(subprocess.run("ps -axo pid=,tty=,args= | grep -E 'claude|agent-tray' | grep -v grep", shell=True, capture_output=True, text=True).stdout, flush=True)
+        if mac:
+            print(subprocess.run(["osascript", "-e", 'tell application "Terminal" to get {id, name, visible} of windows'], capture_output=True, text=True), flush=True)
     atray("quit")
     print("PASSED", flush=True)
 finally:

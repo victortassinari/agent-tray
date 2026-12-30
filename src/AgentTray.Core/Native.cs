@@ -34,6 +34,48 @@ public static partial class Native
     [LibraryImport("kernel32", StringMarshalling = StringMarshalling.Utf16)] private static partial nint CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool WriteConsoleInputW(nint h, KeyRecord* keys, int count, out int written);
 
+    [LibraryImport("kernel32")] private static partial nint GetConsoleWindow();
+    [LibraryImport("user32")] private static partial nint GetAncestor(nint h, uint what);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool GetConsoleScreenBufferInfo(nint h, short* info);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool ReadConsoleOutputCharacterW(nint h, char* text, int length, uint from, out int read);
+
+    /// <summary>The window that shows the console of another program, or 0. This program leaves its own console for good.</summary>
+    public static nint WindowOfConsole(int pid)
+    {
+        FreeConsole();
+        return AttachConsole(pid) ? GetAncestor(GetConsoleWindow(), 3) : 0;
+    }
+
+    /// <summary>Answers yes to the question about trusting the folder, if that is what the console of the program shows.</summary>
+    public static unsafe bool Trust(int pid)
+    {
+        FreeConsole();
+        if (!AttachConsole(pid)) return false;
+        nint input = CreateFileW("CONIN$", 0xC0000000, 3, 0, 3, 0, 0), output = CreateFileW("CONOUT$", 0xC0000000, 3, 0, 3, 0, 0);
+        if (input == -1 || output == -1) return false;
+        return TrustQuestion.Answer(Screen, down => Press(input, '\0', (ushort)(down ? 40 : 38)), () => Press(input, '\r', 13));
+
+        string Screen()
+        {
+            var info = stackalloc short[11]; // size, cursor, attributes, visible part (left, top, right, bottom), largest
+            if (!GetConsoleScreenBufferInfo(output, info)) return "";
+            var text = new System.Text.StringBuilder();
+            var line = new char[Math.Max((int)info[0], 1)];
+            for (var y = info[6]; y <= info[8]; y++)
+                fixed (char* c = line)
+                    if (ReadConsoleOutputCharacterW(output, c, line.Length, (uint)(ushort)y << 16, out var n)) text.Append(c, n).Append('\n');
+            return text.ToString();
+        }
+    }
+
+    private static unsafe bool Press(nint input, char c, ushort key)
+    {
+        var keys = stackalloc KeyRecord[2];
+        keys[0] = new() { Type = 1, Down = 1, Repeat = 1, Key = key, Char = c };
+        keys[1] = keys[0] with { Down = 0 };
+        return WriteConsoleInputW(input, keys, 2, out var n) && n == 2;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 20)]
     private struct KeyRecord
     {
@@ -51,20 +93,13 @@ public static partial class Native
         if (!AttachConsole(pid)) return false;
         var h = CreateFileW("CONIN$", 0xC0000000, 3, 0, 3, 0, 0);
         if (h == -1) return false;
-        bool Press(char c, ushort key)
-        {
-            var keys = stackalloc KeyRecord[2];
-            keys[0] = new() { Type = 1, Down = 1, Repeat = 1, Key = key, Char = c };
-            keys[1] = keys[0] with { Down = 0 };
-            return WriteConsoleInputW(h, keys, 2, out var n) && n == 2;
-        }
         for (var i = 0; i < line.Length; i++)
         {
-            if (!Press(line[i], 0)) return false;
+            if (!Press(h, line[i], 0)) return false;
             if (i % 64 == 63) Thread.Sleep(10);
         }
         Thread.Sleep(500); // an Enter that comes along with the text would be part of it
-        return Press('\r', 13);
+        return Press(h, '\r', 13);
     }
 
     public static unsafe Dictionary<int, ProcInfo> Processes()

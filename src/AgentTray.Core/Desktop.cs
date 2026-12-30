@@ -30,6 +30,8 @@ public abstract class Desktop
     public abstract void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args);
     /// <summary>Types a line in the terminal and presses Enter. <paramref name="window"/> may be 0 for one opened elsewhere.</summary>
     public abstract void Type(nint window, int pid, string line);
+    /// <summary>Says yes if Claude Code is asking whether to trust the folder. False: it is not asking, or this system cannot tell.</summary>
+    public virtual bool Trust(nint window, int pid) => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
     public abstract nint FindTerminal(string mark);
     /// <summary>The terminal window where this process runs, or 0.</summary>
@@ -97,9 +99,20 @@ public sealed class WindowsDesktop : Desktop
     }
 
     /// <summary>A program can only be attached to one console, so another one of ours does it.</summary>
+    private static Process Helper(string what, int pid) => Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "atray.exe"), [what, pid.ToString()])
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(false) })!;
+
+    public override bool Trust(nint window, int pid)
+    {
+        using var p = Helper("trust", pid);
+        if (p.WaitForExit(10_000)) return p.ExitCode == 0;
+        p.Kill();
+        return false;
+    }
+
     public override void Type(nint window, int pid, string line)
     {
-        using var p = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "atray.exe"), ["type", pid.ToString()]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new System.Text.UTF8Encoding(false) })!;
+        using var p = Helper("type", pid);
         p.StandardInput.Write(line);
         p.StandardInput.Close();
         if (!p.WaitForExit(30_000)) { p.Kill(); throw new InvalidOperationException("The terminal did not take the text."); }
@@ -111,8 +124,11 @@ public sealed class WindowsDesktop : Desktop
     /// <summary>Windows does not say in which tab it is.</summary>
     public override nint HostOf(int pid)
     {
-        var parents = Ancestors(pid, Processes()).ToHashSet();
-        return Native.Windows(TerminalClass).FirstOrDefault(w => parents.Contains(w.Pid))?.Handle ?? 0;
+        // One process has every window of Windows Terminal; only the console of the program knows in which one it is.
+        using var p = Helper("window", pid);
+        var text = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(5000)) { p.Kill(); return 0; }
+        return nint.TryParse(text.Result.Trim(), out var h) && Native.Windows(TerminalClass).Any(w => w.Handle == h) ? h : 0;
     }
 
     public override string? FindBrowser()

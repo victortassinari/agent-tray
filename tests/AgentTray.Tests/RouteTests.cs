@@ -9,7 +9,11 @@ public sealed class RouteTests : IDisposable
     private readonly string _dir = Directory.CreateTempSubdirectory("agent-tray-").FullName;
     private readonly Store _store;
     public RouteTests() => _store = new(Path.Combine(_dir, "data"));
-    public void Dispose() => Directory.Delete(_dir, true);
+    public void Dispose()
+    {
+        // The state may still be on its way to the disk.
+        for (var i = 0; ; i++) try { Directory.Delete(_dir, true); return; } catch (IOException) when (i < 20) { Thread.Sleep(100); }
+    }
 
     private static string Line(string conversation, string? authority, string id = "1", string text = "hi", bool forAnother = false) =>
         $$"""{"id":"{{id}}","authority":{{(authority is null ? "null" : $"\"{authority}\"")}},"conversation":"{{conversation}}","text":"{{text}}","for":{{(forAnother ? """{"agent":"Codex","project":"shop"}""" : """{"agent":"*","project":"shop"}""")}}}""";

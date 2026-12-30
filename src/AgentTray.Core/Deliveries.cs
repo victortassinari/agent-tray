@@ -77,7 +77,7 @@ internal sealed class Deliveries
     {
         var text = new string(d.Message.Text.Where(c => !char.IsControl(c)).ToArray());
         if (text.Length > Longest) text = Agent.Short(text, Longest);
-var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
+        var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
         return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. The message: {text} [end]";
     }
 

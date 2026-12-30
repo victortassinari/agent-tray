@@ -201,10 +201,13 @@ public sealed partial class MacDesktop : Desktop
     {
         if (h <= 0) return;
         // With a program inside, Terminal would ask before closing, and nobody may be looking.
-        foreach (var tty in Windows(true).FirstOrDefault(w => w.Id == h)?.Ttys ?? [])
+        var all = Windows(true);
+        var titles = all.FirstOrDefault(w => w.Id == h)?.Titles.Where(t => t.EndsWith(']')).ToHashSet() ?? [];
+        var mine = all.Where(w => w.Id == h || w.Titles.Any(titles.Contains)).ToList();
+        foreach (var tty in mine.SelectMany(w => w.Ttys))
             Process.Start("/usr/bin/pkill", ["-HUP", "-t", tty.Replace("/dev/", "")])?.WaitForExit(5000);
         Thread.Sleep(500);
-        OnWindow(h, "close @ saving no");
+        foreach (var w in mine) OnWindow(w.Id, "close @ saving no");
     }
 
     public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
@@ -226,7 +229,7 @@ public sealed partial class MacDesktop : Desktop
         lock (_lock) _read = long.MinValue / 2;
     }
 
-    public override nint FindTerminal(string mark) => Windows().FirstOrDefault(w => w.Titles.Any(t => t.EndsWith(mark)))?.Id ?? 0;
+    public override nint FindTerminal(string mark) => Windows().Where(w => w.Titles.Any(t => t.EndsWith(mark))).MaxBy(w => w.Id)?.Id ?? 0; // Terminal itself may bring back an empty one from before a restart
 
     public override nint HostOf(int pid)
     {

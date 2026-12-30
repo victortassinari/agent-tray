@@ -183,7 +183,7 @@ public sealed class TerminalDialog : FormDialog
         _host = Pick(Texts.T("Computer", "Computador"), State.Hosts.Select(h => new Choice(h, h)).Prepend(new("", Texts.T("This one", "Este"))), "", true);
         Note(Texts.T("Another one: its SSH name, or user@address. The folder and the CLI are the ones there. It needs a key: passwords are not kept.", "Outro: o nome dele no SSH, ou usuario@endereco. A pasta e o CLI são os de lá. Precisa de chave: senhas não são guardadas."));
         _startup = Check(Texts.T("Open whenever the computer starts", "Abrir sempre que o computador ligar"), false);
-        _hidden = Check(Texts.T("Start hidden", "Começar escondido"), false);
+        _hidden = Check(Texts.T("Start hidden", "Começar escondido"), State.Settings.OpenHidden);
     }
 
     protected internal override Task<(Request, string)> Build()
@@ -191,7 +191,7 @@ public sealed class TerminalDialog : FormDialog
         var host = OrNull(ValueOf(_host));
         if (host is null && !Directory.Exists(_folder.Text!)) throw new ArgumentException(Texts.T("Choose a folder that exists.", "Escolha uma pasta que exista."));
         // The CLI will ask whether to trust it, and a yes there would be for the whole disk.
-        if (host is null && !_warned && Path.GetPathRoot(Path.GetFullPath(_folder.Text!)) == Path.GetFullPath(_folder.Text!))
+        if (host is null && !_warned && !State.Settings.TrustFolders && Path.GetPathRoot(Path.GetFullPath(_folder.Text!)) == Path.GetFullPath(_folder.Text!))
         {
             _warned = true;
             throw new ArgumentException(Texts.T("This is the whole disk. Choose the folder of the project, or press Open again if that is what you want.", "Isto é o disco inteiro. Escolha a pasta do projeto, ou clique em Abrir de novo se for isso mesmo."));
@@ -200,7 +200,7 @@ public sealed class TerminalDialog : FormDialog
         {
             Command = "open", Flag = _hidden.IsChecked == true,
             Session = new() { Host = host, Account = AccountOf(_account, _cli), Folder = _folder.Text!, Name = _name.Text!.Trim(), Cli = ValueOf(_cli), Model = OrNull(ValueOf(_model)), Permission = ValueOf(_permission), Group = ValueOf(_group), OpenAtStartup = _startup.IsChecked == true },
-        }, ""));
+        }, _hidden.IsChecked == true ? Texts.T("Opened, hidden. The arrow on its card shows it.", "Aberto, escondido. A seta no cartão mostra a janela.") : ""));
     }
 }
 
@@ -412,7 +412,7 @@ public sealed class RecentDialog : FormDialog
 
 public sealed class SettingsDialog : FormDialog
 {
-    private readonly CheckBox _windows, _restore, _hidden;
+    private readonly CheckBox _windows, _restore, _hidden, _new, _trust;
     private readonly TextBox _agents, _courier;
     private readonly ComboBox _theme, _language;
     private readonly Dictionary<string, ComboBox> _models = [];
@@ -423,6 +423,9 @@ public sealed class SettingsDialog : FormDialog
         _windows = Check(Texts.T("Start with the computer", "Iniciar com o computador"), State.StartsWithWindows);
         _restore = Check(Texts.T("After a restart, reopen the terminals that were open", "Depois de reiniciar, reabrir os terminais que estavam abertos"), x.RestoreSessions);
         _hidden = Check(Texts.T("Reopen them hidden", "Reabrir escondidos"), x.RestoreHidden);
+        _new = Check(Texts.T("Open new terminals hidden", "Abrir terminais novos escondidos"), x.OpenHidden);
+        _trust = Check(Texts.T("Always trust the folders I open", "Confiar sempre nas pastas que eu abrir"), x.TrustFolders);
+        Note(Texts.T("Claude Code asks this in a new folder. Turned on, Agent Tray answers yes, and files there can run code. Not on macOS.", "O Claude Code pergunta isso numa pasta nova. Ligado, o Agent Tray responde que sim, e os arquivos de lá podem rodar código. Não funciona no macOS."));
         Put(new Border { Height = 8 });
         _theme = Pick(Texts.T("Theme", "Tema"), [new("system", Texts.T("Same as the system", "Igual ao sistema")), new("light", Texts.T("Light", "Claro")), new("dark", Texts.T("Dark", "Escuro"))], x.Theme);
         _language = Pick(Texts.T("Language (after reopening)", "Idioma (ao reabrir)"), [new("system", Texts.T("Same as the system", "Igual ao sistema")), new("en", "English"), new("pt", "Português")], x.Language);
@@ -442,6 +445,7 @@ public sealed class SettingsDialog : FormDialog
     {
         var x = (await Send(new() { Command = "state" })).State!.Settings;
         (x.RestoreSessions, x.RestoreHidden, x.Theme, x.Language) = (_restore.IsChecked == true, _hidden.IsChecked == true, ValueOf(_theme), ValueOf(_language));
+        (x.OpenHidden, x.TrustFolders) = (_new.IsChecked == true, _trust.IsChecked == true);
         (x.AgentsFolder, x.CourierFolder) = (_agents.Text!.Trim(), _courier.Text!.Trim());
         foreach (var (cli, m) in _models) if (OrNull(ValueOf(m)) is { } chosen) x.Models[cli] = chosen; else x.Models.Remove(cli);
         if (x.CourierFolder.Length > 0 && !File.Exists(Path.Combine(x.CourierFolder, "client", "courier.py"))) throw new ArgumentException(Texts.T("whatsapp-agent-courier is not in this folder.", "O whatsapp-agent-courier não está nessa pasta."));

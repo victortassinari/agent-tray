@@ -30,6 +30,15 @@ Two terminals of the same CLI opened in the same folder at the same moment may t
 
 If another program also reopens terminals at startup, turn one of the two off.
 
+## Hidden windows
+
+New terminals start hidden; `--visible`, or the option in New terminal, shows that one, and `atray settings open-hidden off` changes it for all. A
+terminal opened elsewhere shares its window with its other tabs, so they are hidden together. When Agent Tray quits, everything hidden is shown again.
+
+In a folder it does not know, Claude Code asks whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals it
+opens, after reading on the screen that the cursor is on that option. Trusting a folder also covers what is inside it, so avoid opening one at the root
+of a disk. Any other question waits for you.
+
 ## Accounts
 
 Optional: without claude-swap, everything runs with the account each CLI is signed in to, and nothing here appears.

@@ -144,6 +144,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         var group = _state.Settings.Groups.FirstOrDefault(g => g.Name == _group);
         Heading.Text = group?.Name ?? (_group is null ? Texts.T("Everything", "Tudo") : Texts.T("No group", "Sem grupo"));
         Summary.Text = $"{items.Count(i => i.Status is not ("closed" or "off"))} {Texts.T("open", "abertas")} · {items.Count(i => i.Status == "working")} {Texts.T("working", "trabalhando")}";
+        HideAll.IsVisible = _state.Items.Any(i => i is { Kind: "terminal", CanHide: true, Visible: true });
         GroupEdit.IsVisible = group is not null;
         GroupBrowser.IsVisible = group?.Browser is { Enabled: true };
     }
@@ -166,6 +167,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     }
 
     private void Say(string text) { (ToastText.Text, Toast.IsVisible) = (text, true); _toast.Stop(); _toast.Start(); }
+    private async void HideEverything(object? s, RoutedEventArgs e) => await Send(new() { Command = "hide-all" });
     private static Row RowOf(object? sender) => (Row)((Control)sender!).DataContext!;
 
     private async void MainAction(object? s, RoutedEventArgs e) => await Act(RowOf(s));

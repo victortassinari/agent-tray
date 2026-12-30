@@ -74,6 +74,7 @@
             </Button.Flyout>
           </Button>
           <TextBox x:Name="Search" DockPanel.Dock="Right" Classes="field search" Margin="0,0,14,0" VerticalAlignment="Center" TextChanged="SearchChanged" PlaceholderText="{local:T 'Search', 'Buscar'}" AutomationProperties.Name="{local:T 'Search', 'Buscar'}" />
+          <Button x:Name="HideAll" DockPanel.Dock="Right" Classes="small" Margin="0,0,8,0" Click="HideEverything" IsVisible="False" ToolTip.Tip="{local:T 'Hide all terminals', 'Esconder todos os terminais'}" AutomationProperties.Name="{local:T 'Hide all terminals', 'Esconder todos os terminais'}"><mi:MaterialIcon Kind="EyeOffOutline" /></Button>
           <Button x:Name="GroupBrowser" DockPanel.Dock="Right" Classes="small" Margin="0,0,8,0" Click="OpenGroupBrowser" ToolTip.Tip="{local:T 'Browser of this group', 'Navegador deste grupo'}" IsVisible="False"><mi:MaterialIcon Kind="Web" /></Button>
           <Button x:Name="GroupEdit" DockPanel.Dock="Right" Classes="small" Margin="0,0,4,0" Click="EditGroup" ToolTip.Tip="{local:T 'Edit group', 'Editar grupo'}" IsVisible="False"><mi:MaterialIcon Kind="PencilOutline" /></Button>
           <StackPanel VerticalAlignment="Center">

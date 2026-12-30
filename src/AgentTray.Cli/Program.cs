@@ -10,14 +10,14 @@ const string help = """
       atray start | quit                           starts it; ends it (hidden terminals are shown again)
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
-      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, theme, language, startup
+      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, open-hidden, trust-folders, theme, language, startup
       atray settings model <cli> <model>           the model of whatever does not choose one
       atray models [cli]                           the ones each CLI says it has
 
     Terminals
       atray list                                   agents and terminals, with their status
       atray open <folder> [--cli claude] [--name "My project"] [--group Work] [--model opus]
-                 [--permission safe|auto|full] [--resume <conversation>] [--hidden] [--startup]
+                 [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup]
                  [--account <claude-swap account>] [--host <SSH name; the folder is there>]
       atray recent                                 past conversations, to use with --resume
       atray show | hide | close <id>               the id is in `list`
@@ -65,6 +65,8 @@ string? Option(string name) { var i = Array.IndexOf(args, name); return i < 0 ? 
 bool? Switch(string name) => Option(name) is { } v ? OnOff(v) : null;
 string Needs(int i) => args.Length > i && !args[i].StartsWith("--") ? args[i] : throw new ArgumentException("Something is missing. See: atray help");
 // Not the code page of the console: whoever writes to a program writes UTF-8.
+// The output is taken before the console is left.
+static int Tell(nint window) { using var o = Console.OpenStandardOutput(); o.Write(Encoding.ASCII.GetBytes(window.ToString())); return 0; }
 static string Input() { using var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)); return r.ReadToEnd(); }
 string Words(int from) => args.Length > from && args[from] == "-" ? Input() : args.Length > from ? string.Join(' ', args.Skip(from)) : throw new ArgumentException("Something is missing. See: atray help");
 static bool OnOff(string v) => v.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException($"Use on or off, not {v}.") };
@@ -152,10 +154,10 @@ try
             });
         }
         case "open":
-            Known(2, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--startup", "--account", "--host");
+            Known(2, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--visible", "--startup", "--account", "--host");
             return Print(await Ask(new()
             {
-                Command = "open", Flag = args.Contains("--hidden"),
+                Command = "open", Flag = args.Contains("--hidden") || (!args.Contains("--visible") && (await State()).Settings.OpenHidden),
                 Session = new()
                 {
                     Folder = Option("--host") is null ? Path.GetFullPath(Needs(1)) : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
@@ -167,6 +169,7 @@ try
             var r = await Ask(new() { Command = "recent" });
             return Print(r, () => { foreach (var c in r.Recent!) Console.WriteLine($"{c.SessionId}  {c.At:yyyy-MM-dd HH:mm}  {c.Title}  ({c.Folder})"); });
         }
+        case "hide" when args.Contains("--all"): return Print(await Ask(new() { Command = "hide-all" }));
         case "show" or "hide" or "close" or "forget": return Print(await Ask(new() { Command = args[0], Id = Needs(1) }));
         case "attach":
         {
@@ -199,6 +202,8 @@ try
             return Print(r, () => { foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:yyyy-MM-dd HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}"); });
         }
         case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
+        case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1; // these three are used by Agent Tray itself
+        case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1; // used by Agent Tray itself
         case "models":
         {
@@ -268,6 +273,8 @@ try
                 case "courier-folder": s.CourierFolder = value.Length == 0 ? "" : Path.GetFullPath(value); break;
                 case "restore": s.RestoreSessions = OnOff(value); break;
                 case "restore-hidden": s.RestoreHidden = OnOff(value); break;
+                case "open-hidden": s.OpenHidden = OnOff(value); break;
+                case "trust-folders": s.TrustFolders = OnOff(value); break;
                 case "model":
                     if (args.Length < 4) throw new ArgumentException("Use: atray settings model <cli> <model>");
                     if (Clear(args[3]) is { } chosen) s.Models[Cli.Get(value).Id] = chosen; else s.Models.Remove(value);

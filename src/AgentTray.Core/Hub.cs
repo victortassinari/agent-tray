@@ -263,6 +263,26 @@ public sealed class Hub : IDisposable
         }
         finally { _opening.Release(); }
         Look();
+        if (_settings.TrustFolders && s is { Cli: "claude", Host: null }) _ = Task.Run(() => Trust(s.Id));
+    }
+
+    /// <summary>The question about the folder comes a few seconds after the program starts, and only where it was never answered.</summary>
+    private async Task Trust(string id)
+    {
+        try
+        {
+            for (var i = 0; i < 30; i++)
+            {
+                await Task.Delay(2000, _end.Token);
+                if (_terminals.Scan().FirstOrDefault(l => l.TrayId == id) is not { } live) continue;
+                if (live.Ready) return;
+                if (!Desktop.Current.Trust(_terminals.Find(id), live.Pid)) continue;
+                _store.Log($"trusted {live.Folder}");
+                return;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { _store.Log($"trust: {e.Message}"); }
     }
 
     // ---------------------------------------------------------------- agents
@@ -350,11 +370,12 @@ public sealed class Hub : IDisposable
     private ItemView Row(SavedSession s, LiveSession? l, bool saved)
     {
         var w = _terminals.Find(l?.TrayId ?? s.Id);
+        var shown = w != 0 || l is null ? w : _terminals.HostOf(l.Pid);
         return new()
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
             Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
-            Managed = w != 0, Visible = w != 0 ? Desktop.Current.IsWindowVisible(w) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
+            Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
 
@@ -392,6 +413,7 @@ public sealed class Hub : IDisposable
             case "state": Look(); return new() { State = View() };
             case "show": await Show(r.Id!); return new();
             case "hide": HideTerminal(r.Id!); return new();
+            case "hide-all": HideAll(); return new();
             case "close": Close(r.Id!); return new();
             case "open":
             {
@@ -591,7 +613,7 @@ public sealed class Hub : IDisposable
         }
         // Its window is looked for first: the CLI inside may still be starting.
         var w = WindowOf(id);
-        if (w == 0 && l is not null) w = Desktop.Current.HostOf(l.Pid);
+        if (w == 0 && l is not null) w = _terminals.HostOf(l.Pid);
         if (w != 0 && (l is not null || Starting(id))) { Desktop.Current.Show(w); return; }
         if (w != 0) Desktop.Current.Close(w); // the program has ended and Windows Terminal kept the window with its last words
         if (l is not null) throw new InvalidOperationException("This session has no window here: it runs inside another program.");
@@ -612,8 +634,25 @@ public sealed class Hub : IDisposable
 
     private void HideTerminal(string id)
     {
-        if (WindowOf(id) is var w and not 0) Desktop.Current.Hide(w);
-        else throw new InvalidOperationException("Only a terminal opened by Agent Tray can be hidden. Save it and reopen it from here.");
+        if (ShownIn(id) is var w and not 0) Desktop.Current.Hide(w);
+        else throw new InvalidOperationException("The window of this terminal cannot be hidden here. Keep it in Agent Tray, close it and open it from here.");
+    }
+
+    /// <summary>The window where it is: its own or, for one opened elsewhere, the one it shares with other tabs.</summary>
+    private nint ShownIn(string id)
+    {
+        if (WindowOf(id) is var w and not 0) return w;
+        LiveSession? l;
+        lock (_lock) l = _saved.FirstOrDefault(x => x.Id == id) is { } s ? LiveOf(s) : _live.FirstOrDefault(x => $"p{x.Pid}" == id);
+        return l is null ? 0 : _terminals.HostOf(l.Pid);
+    }
+
+    private void HideAll()
+    {
+        List<LiveSession> all;
+        lock (_lock) all = [.. _live];
+        foreach (var w in all.Select(l => _terminals.Find(l.TrayId ?? "-") is var own and not 0 ? own : _terminals.HostOf(l.Pid)).Where(w => w != 0).Distinct())
+            if (Desktop.Current.IsWindowVisible(w)) Desktop.Current.Hide(w);
     }
 
     private void Close(string id)
@@ -642,8 +681,8 @@ public sealed class Hub : IDisposable
         {
             foreach (var b in _inboxes.Values.Concat<Listener>(_routers.Values)) b.Dispose();
             if (_closing || !Desktop.Current.HasScreen) return;
-            foreach (var id in _live.Select(l => l.TrayId).OfType<string>())
-                if (_terminals.Find(id) is var w and not 0 && !Desktop.Current.IsWindowVisible(w)) Desktop.Current.Show(w);
+            foreach (var w in _live.Select(l => _terminals.Find(l.TrayId ?? "-") is var own and not 0 ? own : _terminals.HostOf(l.Pid)).Where(w => w != 0).Distinct())
+                if (!Desktop.Current.IsWindowVisible(w)) Desktop.Current.Show(w);
         }
         _browsers.ShowAll();
     }

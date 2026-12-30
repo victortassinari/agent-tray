@@ -19,7 +19,7 @@ public sealed class WindowTests
     private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(WindowTests));
 
     private static ItemView Item(string id, string kind, string name, string group, string cli, string? model, string status, string detail, string folder, bool visible = false, int memory = 0, bool browser = false, bool inbox = false, bool saved = true) =>
-        new() { Id = id, Kind = kind, Name = name, Group = group, Cli = cli, Model = model, Status = status, Detail = detail, Folder = folder, Saved = saved, Managed = saved, Visible = visible, MemoryMb = memory, HasBrowser = browser, HasInbox = inbox };
+        new() { Id = id, Kind = kind, Name = name, Group = group, Cli = cli, Model = model, Status = status, Detail = detail, Folder = folder, Saved = saved, Managed = saved, CanHide = true, Visible = visible, MemoryMb = memory, HasBrowser = browser, HasInbox = inbox };
 
     private static StateView State(string theme, string language) => new()
     {

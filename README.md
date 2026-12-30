@@ -11,7 +11,7 @@ folder of personal agents that only spend tokens when someone talks to them.
 ## What it does
 
 - **Finds your sessions.** Every agent terminal that is open shows up by name, with its state: working, ready or waiting for you.
-- **Hides terminals.** The window disappears and the session keeps running. One click brings it back.
+- **Hides terminals.** New ones start hidden, and any window can be hidden or shown with one click, or all of them at once. The session keeps running.
 - **Survives a restart.** The terminals that were open come back, each in its own conversation, even with several in the same folder.
 - **Several accounts, if you want.** With [claude-swap](https://github.com/realiti4/claude-swap), each terminal or agent has its account and returns to it.
 - **Other computers.** A terminal can run on a server through SSH, with the agent that is installed there.
@@ -54,7 +54,7 @@ agents and settings stay.
 | --- | --- | --- |
 | see everything | click on the icon | `atray list` |
 | open a terminal | Add, New terminal | `atray open ~/code/shop --name Shop --group Work` |
-| hide it, bring it back | the button on its card | `atray hide <id>`, `atray show <id>` |
+| hide it, bring it back | the button on its card | `atray hide <id>`, `atray show <id>`, `atray hide --all` |
 | resume an old conversation | Add, Resume a past conversation | `atray recent` |
 | create an agent | Add, New agent | `atray new-agent Home` |
 | create an agent and its WhatsApp group | the same, with the group name | `atray new-agent Home --new-group "Home"` |
@@ -78,7 +78,8 @@ More: [agents](docs/creating-agents.md), [WhatsApp and Telegram](docs/whatsapp.m
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Terminal used | Windows Terminal | Terminal | the one you have, over tmux |
-| Hide a terminal opened somewhere else | no | no | no |
+| Hide a terminal opened somewhere else | yes, with its other tabs | yes, with its other tabs | no |
+| Trust new folders without asking (off by default) | yes | no | yes |
 | Hide a browser | yes | yes | no |
 | Without a screen, on a server | no | no | yes, with `atray attach` |
 
