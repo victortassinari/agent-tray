@@ -16,11 +16,14 @@ public static partial class Remote
         var file = Path.Combine(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "config");
         try
         {
-            return !File.Exists(file) || Programs.Find("ssh") is null ? [] : File.ReadLines(file).Select(l => l.Trim()).Where(l => l.StartsWith("Host ", StringComparison.OrdinalIgnoreCase))
+            return !File.Exists(file) || Ssh is null ? [] : File.ReadLines(file).Select(l => l.Trim()).Where(l => l.StartsWith("Host ", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(l => l[5..].Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(h => h.IndexOfAny(['*', '?', '!', '"']) < 0 && Valid(h)).Distinct().ToList();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
+
+    /// <summary>The one of Windows first: the one that comes with Git may be ahead in PATH, and it does not use the keys of the Windows agent.</summary>
+    private static string? Ssh => Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe") is var own && OperatingSystem.IsWindows() && File.Exists(own) ? own : Programs.Find("ssh");
 
     private static string FileOf(Store store, string id, string extension) => store.PathOf("remote", $"{id}.{extension}");
 
@@ -28,7 +31,7 @@ public static partial class Remote
     public static (string Exe, List<string> Args) Prepare(Store store, SavedSession s, List<string> args)
     {
         if (!Valid(s.Host!)) throw new InvalidOperationException($"This computer name is not valid: {s.Host}");
-        var ssh = Programs.Find("ssh") ?? throw new InvalidOperationException("ssh was not found in PATH.");
+        var ssh = Ssh ?? throw new InvalidOperationException("ssh was not found in PATH.");
         var file = FileOf(store, s.Id, "conf");
         Store.WriteText(file, Config(Command(s, args)));
         Store.Write(FileOf(store, s.Id, "json"), s, FileJson.Default.SavedSession); // to recognize it if Agent Tray restarts
