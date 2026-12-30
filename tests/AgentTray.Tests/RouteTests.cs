@@ -191,6 +191,110 @@ public sealed class RouteTests : IDisposable
     }
 
     [Fact]
+    public async Task What_waited_together_is_typed_together_and_who_wrote_hears_once_that_it_arrived()
+    {
+        LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
+        var (live, typed, told, after) = (Now("working"), new List<string>(), new List<string>(), TimeSpan.FromMinutes(1));
+        var d = new Deliveries(_store)
+        {
+            Look = _ => live, Open = _ => Task.CompletedTask, Type = (_, line) => { typed.Add(line); live = Now("working"); }, ReceivedAfter = () => after,
+            Send = (x, text, _) => { lock (told) told.Add(x.Message.From + " " + text); return Task.FromResult(true); }, Step = TimeSpan.FromMilliseconds(10),
+        };
+        void Write(string id, string from = "phone/team") => d.Add("a1b2c3", new() { Id = id, Text = $"<{id}>", From = from, At = DateTimeOffset.Now });
+        foreach (var id in new[] { "m1", "m2", "m3" }) Write(id);
+        Write("n1", "phone/ana");
+        await Until(() => told.Count == 2);
+        Assert.Equal(["phone/ana " + Received.Busy, "phone/team " + Received.Busy], told.Order());
+        Assert.Empty(typed);
+        live = Now("idle");
+        await Until(() => typed.Count == 1);
+        Assert.True(typed[0].IndexOf("<m1>") < typed[0].IndexOf("<m2>") && typed[0].IndexOf("<m2>") < typed[0].IndexOf("<m3>"));
+        Assert.DoesNotContain("<n1>", typed[0]); // another conversation: its answer goes elsewhere
+        Assert.DoesNotContain(typed[0], char.IsControl);
+        Write("m4"); // still the same wait
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        Assert.Equal(2, told.Count);
+        await d.Reply(typed[0].Split(" reply ")[1][..6], "done");
+        Assert.Equal("phone/team done", told[^1]);
+        live = Now("idle");
+        await Until(() => typed.Count == 2);
+        live = Now("idle");
+        await Until(() => typed.Count == 3);
+        // Free for a while without an answer: that wait is over, and the next message starts another one.
+        live = Now("idle");
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        after = TimeSpan.FromMilliseconds(150);
+        Write("m5");
+        await Until(() => typed.Count == 4);
+        await Until(() => told[^1] == "phone/team " + Received.Slow);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(4, told.Count);
+    }
+
+    [Fact]
+    public async Task Too_much_for_one_time_goes_in_two_and_nobody_is_told_when_it_is_off()
+    {
+        LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
+        var (live, typed, told) = (Now("working"), new List<string>(), 0);
+        var d = new Deliveries(_store) { Look = _ => live, Open = _ => Task.CompletedTask, Type = (_, line) => { typed.Add(line); live = Now("working"); }, Send = (_, _, _) => { told++; return Task.FromResult(true); }, Step = TimeSpan.FromMilliseconds(10) };
+        foreach (var c in "abc") d.Add("a1b2c3", new() { Id = $"{c}", Text = new string(c, 2900), From = "phone/team", At = DateTimeOffset.Now });
+        live = Now("idle");
+        await Until(() => typed.Count == 1);
+        live = Now("idle");
+        await Until(() => typed.Count == 2);
+        Assert.Contains("bbb", typed[0]);
+        Assert.DoesNotContain("ccc", typed[0]);
+        Assert.Contains("ccc", typed[1]);
+        Assert.Equal(0, told);
+    }
+
+    [Fact]
+    public async Task An_agent_that_takes_long_says_once_that_the_message_arrived()
+    {
+        var (said, gate) = (new List<string>(), new TaskCompletionSource<string>());
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper" }))
+        {
+            Reply = (_, text, _) => { lock (said) said.Add(text); return Task.FromResult(true); }, ReceivedAfter = () => TimeSpan.FromMilliseconds(100), Pretend = _ => gate.Task,
+        };
+        a.Ask(new() { Id = "1", Text = "x", From = "phone/team", Reply = true, At = DateTimeOffset.Now });
+        await Until(() => said.Count == 1);
+        Assert.Equal(Received.Slow, said[0]);
+        a.Ask(new() { Id = "2", Text = "y", From = "phone/team", Reply = true, At = DateTimeOffset.Now }); // the same wait
+        a.Ask(new() { Id = "3", Text = "z", From = "phone/ana", Reply = true, At = DateTimeOffset.Now });
+        a.Ask(new() { Id = "4", Text = "news of a task", From = "phone/bia", Reply = true, Answers = "0", At = DateTimeOffset.Now });
+        a.Ask(new() { Id = "5", Text = "asked at the computer", At = DateTimeOffset.Now });
+        await Until(() => said.Count == 2);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal([Received.Slow, Received.Busy], said);
+        gate.SetResult("the answer");
+        await Until(() => a.Queued == 0 && said.Count == 6);
+        Assert.Equal(4, said.Count(x => x == "the answer")); // one for each time it worked, and nobody hears again that it arrived
+    }
+
+    [Fact]
+    public async Task An_answer_in_time_needs_no_notice_and_one_that_did_not_go_out_is_dropped()
+    {
+        var (said, off) = (new List<string>(), true);
+        var gate = new TaskCompletionSource<string>();
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper" }))
+        {
+            Reply = (_, text, _) => { if (off) throw new InvalidOperationException("off"); lock (said) said.Add(text); return Task.FromResult(true); },
+            RetryAfter = TimeSpan.FromMilliseconds(20), ReceivedAfter = () => TimeSpan.FromMilliseconds(50), Pretend = _ => gate.Task,
+        };
+        a.Ask(new() { Id = "1", Text = "x", From = "phone/team", Reply = true, At = DateTimeOffset.Now });
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        gate.SetResult("late");
+        await Until(() => a.Queued == 0);
+        off = false;
+        await Until(() => said.Count == 1);
+        a.ReceivedAfter = () => TimeSpan.FromSeconds(30);
+        a.Ask(new() { Id = "2", Text = "y", From = "phone/team", Reply = true, At = DateTimeOffset.Now });
+        await Until(() => said.Count == 2);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(["late", "late"], said);
+    }
+
+    [Fact]
     public void Each_cli_says_its_models()
     {
         Assert.Equal(["gpt-a"], Cli.CodexModels("""{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-b","visibility":"hide"}]}"""));

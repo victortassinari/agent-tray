@@ -11,6 +11,7 @@ const string help = """
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
       atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, open-hidden, trust-folders, theme, language, startup
+                                               received on | off | <seconds>: "I got it", said to who waits in a conversation
       atray settings approvals <account> <conversation>
                                                    where you are asked to approve what stopped, and answer; off turns it off
       atray settings model <cli> <model>           the model of whatever does not choose one
@@ -320,6 +321,7 @@ try
                 case "open-hidden": s.OpenHidden = OnOff(value); break;
                 case "trust-folders": s.TrustFolders = OnOff(value); break;
                 case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;
+                case "received": s.ReceivedAfter = value == "off" ? 0 : value == "on" ? new Settings().ReceivedAfter : int.TryParse(value, out var seconds) ? seconds : throw new ArgumentException("Use on, off or a number of seconds."); break;
                 case "model":
                     if (args.Length < 4) throw new ArgumentException("Use: atray settings model <cli> <model>");
                     if (Clear(args[3]) is { } chosen) s.Models[Cli.Get(value).Id] = chosen; else s.Models.Remove(value);

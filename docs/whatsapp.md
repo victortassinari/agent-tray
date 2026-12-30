@@ -39,7 +39,7 @@ atray list                                      # the id of the terminal
 atray route phone team terminal:a1b2c3
 ```
 
-- The message is typed in the terminal when it is free. While it works, the message waits.
+- The message is typed in the terminal when it is free. While it works, the message waits, and what waited together is typed together, in one turn.
 - If the terminal is closed, it opens hidden, in the same conversation.
 - If it is stopped at a question (an approval, "Trust this folder?"), nothing is typed: an Enter there would accept it. The message is kept, and the
   conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
@@ -49,6 +49,16 @@ atray route phone team terminal:a1b2c3
 - If that session already listens to the same conversation by itself, choose one of the two. Otherwise it gets each message twice.
 
 Other CLIs do not say when they are free, so they answer through an agent.
+
+## Knowing that the message arrived
+
+Agent Tray itself tells who wrote, without a model:
+
+- at once, when the agent or the terminal is busy and the message has to wait;
+- after a minute, when there is still no answer.
+
+It says it once for all that waits in that conversation, not once for each message. `atray settings received 120` changes the time, in seconds, and
+`atray settings received off` turns it off. It is also in Settings.
 
 ## Approving from the phone
 

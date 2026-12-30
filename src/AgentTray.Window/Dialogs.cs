@@ -429,7 +429,7 @@ public sealed class RecentDialog : FormDialog
 
 public sealed class SettingsDialog : FormDialog
 {
-    private readonly CheckBox _windows, _restore, _hidden, _new, _trust;
+    private readonly CheckBox _windows, _restore, _hidden, _new, _trust, _received;
     private readonly TextBox _agents, _courier;
     private readonly ComboBox _theme, _language;
     private readonly Dictionary<string, ComboBox> _models = [];
@@ -448,6 +448,8 @@ public sealed class SettingsDialog : FormDialog
         _language = Pick(Texts.T("Language (after reopening)", "Idioma (ao reabrir)"), [new("system", Texts.T("Same as the system", "Igual ao sistema")), new("en", "English"), new("pt", "Português")], x.Language);
         _agents = FolderField(Texts.T("Agents folder", "Pasta dos agentes"), x.AgentsFolder);
         _courier = FolderField(Texts.T("whatsapp-agent-courier folder (optional)", "Pasta do whatsapp-agent-courier (opcional)"), x.CourierFolder);
+        _received = Check(Texts.T("Tell who writes that the message arrived", "Avisar quem escreve que a mensagem chegou"), x.ReceivedAfter > 0);
+        Note(Texts.T("In WhatsApp and Telegram: at once when the agent or the terminal is busy, or after a minute without an answer. Once for each queue, and it uses no model.", "No WhatsApp e no Telegram: na hora, se o agente ou o terminal estiver ocupado, ou depois de um minuto sem resposta. Uma vez por fila, e não gasta modelo."));
         Heading(Texts.T("Default models", "Modelos padrão"));
         Note(Texts.T("For agents and new terminals that do not choose one.", "Para agentes e terminais novos que não escolhem um."));
         foreach (var c in State.Clis)
@@ -464,6 +466,8 @@ public sealed class SettingsDialog : FormDialog
         (x.RestoreSessions, x.RestoreHidden, x.Theme, x.Language) = (_restore.IsChecked == true, _hidden.IsChecked == true, ValueOf(_theme), ValueOf(_language));
         (x.OpenHidden, x.TrustFolders) = (_new.IsChecked == true, _trust.IsChecked == true);
         (x.AgentsFolder, x.CourierFolder) = (_agents.Text!.Trim(), _courier.Text!.Trim());
+        // A time chosen in the command line stays.
+        x.ReceivedAfter = _received.IsChecked != true ? 0 : x.ReceivedAfter > 0 ? x.ReceivedAfter : new Settings().ReceivedAfter;
         foreach (var (cli, m) in _models) if (OrNull(ValueOf(m)) is { } chosen) x.Models[cli] = chosen; else x.Models.Remove(cli);
         if (x.CourierFolder.Length > 0 && !File.Exists(Path.Combine(x.CourierFolder, "client", "courier.py"))) throw new ArgumentException(Texts.T("whatsapp-agent-courier is not in this folder.", "O whatsapp-agent-courier não está nessa pasta."));
         if (_windows.IsChecked != State.StartsWithWindows) await Send(new() { Command = "startup", Flag = _windows.IsChecked == true });

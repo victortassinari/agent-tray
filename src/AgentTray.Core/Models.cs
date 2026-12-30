@@ -26,6 +26,17 @@ public sealed class Settings
     public Dictionary<string, string> Models { get; set; } = [];
     /// <summary>Conversation where the owner is asked to approve what stopped. Null: nobody is told, and the question waits on the computer.</summary>
     public ApprovalConfig? Approvals { get; set; }
+    /// <summary>
+    /// Tells who wrote that the message arrived: at once when it has to wait, or after this many seconds without an answer. 0: never.
+    /// </summary>
+    public int ReceivedAfter { get; set; } = 60;
+}
+
+/// <summary>What Agent Tray says by itself, without a model, to who waits for an answer.</summary>
+internal static class Received
+{
+    public static string Busy => Texts.T("👀 Got it. I am finishing something else, and your message is next in line.", "👀 Recebi. Estou terminando outra coisa e a sua mensagem está na fila.");
+    public static string Slow => Texts.T("👀 Got it. I am working on it.", "👀 Recebi, estou avaliando.");
 }
 
 public sealed class ApprovalConfig
@@ -194,6 +205,8 @@ public sealed class Answer
     public string Text { get; set; } = "";
     public bool Voice { get; set; }
     public DateTimeOffset At { get; set; }
+    /// <summary>Only says that the message arrived: worth nothing once the answer is there.</summary>
+    public bool Receipt { get; set; }
 }
 
 public sealed class QueuedMessage
@@ -202,6 +215,8 @@ public sealed class QueuedMessage
     public bool Guest { get; set; }
     /// <summary>A run with it has begun. Still in the queue at startup, it means the run was cut in the middle.</summary>
     public bool Begun { get; set; }
+    /// <summary>Who wrote it knows that it arrived, by this message or by another of the same queue.</summary>
+    public bool Received { get; set; }
     public string Id { get; set; } = "";
     /// <summary>The message of the conversation that the answer quotes, when it is not this one.</summary>
     public string? Answers { get; set; }

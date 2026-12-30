@@ -13,6 +13,8 @@ public sealed class Delivery
     public bool Typed { get; set; }
     /// <summary>The person was already told that the terminal is stopped at a question.</summary>
     public bool Told { get; set; }
+    /// <summary>A message of a conversation that has no answer yet, while the terminal may still be giving it one.</summary>
+    public bool Owed { get; set; }
 
     /// <summary>A task: who gave it, as "agent:id" or "terminal:id", or empty for the person. Null for a message of a conversation.</summary>
     public string? By { get; set; }
@@ -65,6 +67,8 @@ internal sealed class Deliveries
     internal Func<LiveSession, string> Screen { get; init; } = _ => "";
     /// <summary>Tells whoever gave a task about it.</summary>
     internal Action<Delivery> Tell { get; init; } = _ => { };
+    /// <summary>How long someone waits before hearing that the message arrived. Zero: they are never told.</summary>
+    internal Func<TimeSpan> ReceivedAfter { get; init; } = () => TimeSpan.Zero;
     internal TimeSpan Step { get; init; } = TimeSpan.FromSeconds(2);
     internal TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(2);
 
@@ -89,7 +93,7 @@ internal sealed class Deliveries
             if (_state.Seen.Contains(m.Id)) return false;
             _state.Seen.Add(m.Id);
             if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
-            Put(new() { Terminal = terminal, Message = m });
+            Put(new() { Terminal = terminal, Message = m, Owed = true });
         }
         Wake();
         return true;
@@ -100,7 +104,7 @@ internal sealed class Deliveries
         d.Id = Store.NewId();
         _state.Items.Add(d);
         // The last ones stay, for an answer that comes late.
-        foreach (var old in _state.Items.Where(x => x is { Typed: true, Running: false, News: false }).SkipLast(100).ToList()) _state.Items.Remove(old);
+        foreach (var old in _state.Items.Where(x => x is { Typed: true, Running: false, News: false, Owed: false }).SkipLast(100).ToList()) _state.Items.Remove(old);
         Save();
         return d;
     }
@@ -151,7 +155,7 @@ internal sealed class Deliveries
 
     internal void Forget(string terminal) { lock (_lock) if (_state.Items.RemoveAll(d => d.Terminal == terminal) > 0) Save(); }
 
-    public void Wake() { lock (_lock) if (_loop.IsCompleted && _state.Items.Any(d => !d.Typed || d.Running || d.News)) _loop = System.Threading.Tasks.Task.Run(Work); }
+    public void Wake() { lock (_lock) if (_loop.IsCompleted && _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed)) _loop = System.Threading.Tasks.Task.Run(Work); }
 
     private static string Mark(Delivery d) => $"Task {d.Id}";
     /// <summary>What is looked for in the record of the CLI, to know which answer is to this one.</summary>
@@ -165,10 +169,30 @@ internal sealed class Deliveries
         if (d.Note) return $"[Agent Tray] {OneLine(d.Message.Text)} [end]";
         if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
         if (d.By is not null) return $"[Agent Tray] {Mark(d)} from {d.Message.From}, who works for the owner of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes back to them by itself.) [end]";
-        var text = new string(d.Message.Text.Where(c => !char.IsControl(c)).ToArray());
+        var text = Plain(d);
         if (text.Length > Longest) text = Agent.Short(text, Longest);
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
         return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. The message: {text} [end]";
+    }
+
+    private static string Plain(Delivery d) => new(d.Message.Text.Where(c => !char.IsControl(c)).ToArray());
+
+    /// <summary>What waited together goes together, in one turn. Each message keeps its own id and authority.</summary>
+    internal static string Line(List<Delivery> all, string atray)
+    {
+        if (all.Count == 1) return Line(all[0], atray);
+        var last = all[^1];
+        var where = last.Message.From[(last.Message.From.IndexOf('/') + 1)..];
+        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. {all.Count} messages waited while you worked. Read them all before you start: a later one may change an earlier one. For each one do only what its own `authority` allows. Send one answer to all with: {atray} reply {last.Id} \"your answer\" (or - to read a long one from standard input), or answer one alone with its own id. What you write here does not reach them. The messages, oldest first: {string.Join(" ", all.Select(d => $"({d.Id}) {Plain(d)}"))} [end]";
+    }
+
+    /// <summary>The next one and, when it is of a conversation, what comes right after it from the same place, while it fits.</summary>
+    private List<Delivery> Together(Delivery d)
+    {
+        if (d.By is not null) return [d];
+        var size = 0;
+        lock (_lock)
+            return [.. _state.Items.Where(x => x.Terminal == d.Terminal && !x.Typed).TakeWhile(x => x.By is null && x.Message.From == d.Message.From && ((size += Plain(x).Length + 10) <= Longest || x == d))];
     }
 
     /// <summary>Answers a message, in the account and the conversation it came from.</summary>
@@ -177,6 +201,8 @@ internal sealed class Deliveries
         Delivery d;
         lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
+        // Before it goes out, so that "I got it" does not come after the answer.
+        lock (_lock) { foreach (var x in _state.Items.Where(x => x.Typed && x.Terminal == d.Terminal && x.Message.From == d.Message.From)) x.Owed = false; Save(); }
         if (d.Message.Voice && text.Length <= 1000 && await Send(d, text, true)) return;
         foreach (var part in Courier.Split(text))
             if (!await Send(d, part, false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
@@ -197,13 +223,45 @@ internal sealed class Deliveries
                 // Until a task ends, nothing else is typed there: its answer would be mixed with another.
                 next = [.. _state.Items.Where(d => !d.Typed || d.Running).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
                 news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow))];
-                if (next.Count == 0 && !_state.Items.Any(d => d.News)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return; }
+                if (next.Count == 0 && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return; }
                 foreach (var d in news) d.News = false;
                 if (news.Count > 0) Save();
             }
             foreach (var d in news) await Safely(d, () => { Tell(d); return System.Threading.Tasks.Task.CompletedTask; });
+            await Receive();
             foreach (var d in next) await Safely(d, () => d.Typed ? Follow(d) : Hand(d));
             await System.Threading.Tasks.Task.Delay(next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5);
+        }
+    }
+
+    private readonly Dictionary<string, int> _rest = [];
+
+    /// <summary>
+    /// Tells a conversation that its message arrived: at once when the terminal is busy, or later when there is no answer. Once for all that is waiting
+    /// from there. A terminal that is free again owes nothing more, whether it answered or not.
+    /// </summary>
+    private async Task Receive()
+    {
+        List<Delivery> owed;
+        lock (_lock) owed = [.. _state.Items.Where(d => d.Owed)];
+        foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.First(), () => Receive(terminal.Key, [.. terminal]));
+    }
+
+    private async Task Receive(string terminal, List<Delivery> owed)
+    {
+        var live = Look(terminal);
+        // Seen free more than once: right after the typing it still is.
+        _rest[terminal] = live is { Ready: true, Status: "idle" } ? _rest.GetValueOrDefault(terminal) + 1 : 0;
+        if (live is null || _rest[terminal] >= 3) lock (_lock) { foreach (var d in owed.Where(d => d.Typed)) d.Owed = false; Save(); }
+        if (ReceivedAfter() is var after && after <= TimeSpan.Zero) return;
+        foreach (var talk in owed.Where(d => d.Owed).GroupBy(d => d.Message.From))
+        {
+            if (talk.All(d => d.Message.Received)) continue;
+            var told = talk.Any(d => d.Message.Received);
+            var busy = live is { Status: "working" or "waiting" } && talk.Any(d => !d.Typed);
+            if (!told && !busy && !talk.Any(d => DateTimeOffset.Now - d.Message.At > after)) continue;
+            lock (_lock) { foreach (var d in talk) d.Message.Received = true; Save(); }
+            if (!told) await Send(talk.Last(), busy ? Received.Busy : Received.Slow, false);
         }
     }
 
@@ -224,10 +282,17 @@ internal sealed class Deliveries
             // Claude Code writes that it is free; the others are seen twice, in case the screen was changing.
             if (live.Cli != "claude" && (_calm[d.Terminal] = _calm.GetValueOrDefault(d.Terminal) + 1) < 2) return;
             // Written down first: if it stops here, the message may be missing, but never typed twice.
-            lock (_lock) { (d.Typed, d.At, d.Question) = (true, DateTime.UtcNow, null); Save(); }
+            var all = Together(d);
+            lock (_lock)
+            {
+                foreach (var x in _state.Items.Where(x => x.Typed && x.Terminal == d.Terminal)) x.Owed = false; // it was free: those are over
+                foreach (var x in all) (x.Typed, x.At, x.Question) = (true, DateTime.UtcNow, null);
+                Save();
+            }
             _since.Remove(d.Terminal);
             _calm.Remove(d.Terminal);
-            try { Type(live, Line(d, Atray)); }
+            _rest.Remove(d.Terminal);
+            try { Type(live, Line(all, Atray)); }
             catch (Exception e) when (d.By is not null && !d.Note) { End(d, "closed", $"It could not be typed: {e.Message}"); throw; }
             await System.Threading.Tasks.Task.Delay(Step * 2); // until the terminal says that it is working
             return;
@@ -241,7 +306,7 @@ internal sealed class Deliveries
         }
         if (live is { Status: "working" }) { _since.Remove(d.Terminal); return; }
         if (Been(d.Terminal) <= (d.By is not null && live is { Status: "waiting" } ? Attention : Patience) || d.Told) return;
-        lock (_lock) { d.Told = true; Save(); }
+        lock (_lock) { d.Told = d.Message.Received = true; Save(); }
         if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
         else if (!d.Note) lock (_lock) { (d.Question, d.News) = (live is null ? "The terminal did not open." : Shown(live), true); Save(); }
     }

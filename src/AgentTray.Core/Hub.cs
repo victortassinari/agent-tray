@@ -59,6 +59,7 @@ public sealed partial class Hub : IDisposable
             Said = (l, typed, when) => _answers.To(l, typed, when),
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Tell = Tell,
+            ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter),
         };
         _approvals = new(store)
         {
@@ -346,6 +347,7 @@ public sealed partial class Hub : IDisposable
             foreach (var a in found.Values)
             {
                 a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, end) => _approvals.Ask(a.Config.Name, what, end);
+                a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
                 a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, null, text, voice) : Task.FromResult(false);
@@ -614,6 +616,7 @@ public sealed partial class Hub : IDisposable
                     if ((_settings.Approvals?.Account, _settings.Approvals?.Conversation) != (place.Account, place.Conversation) && !(await new Courier(n2.CourierFolder, _store).Conversations()).Any(c => c.Account == place.Account && c.Alias == place.Conversation))
                         throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
                 }
+                if (n2.ReceivedAfter is < 0 or > 3600) throw new ArgumentException("The time to say that a message arrived goes from 0 (never) to 3600 seconds.");
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
                 lock (_lock)
                 {

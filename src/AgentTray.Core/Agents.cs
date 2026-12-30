@@ -34,6 +34,10 @@ public sealed class Agent
     internal Func<string, CancellationToken, Task<string?>>? Approve { get; set; }
     /// <summary>The model of a CLI when the agent does not choose one.</summary>
     internal Func<string, string?> DefaultModel { get; set; } = _ => null;
+    /// <summary>How long someone waits before hearing that the message arrived. Zero: they are never told.</summary>
+    internal Func<TimeSpan> ReceivedAfter { get; set; } = () => TimeSpan.Zero;
+    /// <summary>For the tests: answers in place of the CLI.</summary>
+    internal Func<string, Task<string>>? Pretend { get; init; }
     /// <summary>How long until an answer that did not go out is tried again.</summary>
     internal TimeSpan RetryAfter { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -91,9 +95,31 @@ public sealed class Agent
             if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
             _state.Queue.Add(m);
             Save();
+            if (!_loop.IsCompleted) Receive(m, Received.Busy);
         }
         Wake();
         return true;
+    }
+
+    /// <summary>Tells a conversation that its message arrived: once for all that is waiting from there. Under the lock.</summary>
+    private void Receive(QueuedMessage m, string text)
+    {
+        // The news of a task come from a terminal: nobody in the conversation wrote them.
+        if (ReceivedAfter() <= TimeSpan.Zero || !m.Reply || m.Answers is not null || !_state.Queue.Contains(m)) return;
+        var mine = _state.Queue.Where(x => x.Reply && x.From == m.From && x.Answers is null).ToList();
+        var told = mine.Any(x => x.Received);
+        foreach (var x in mine) x.Received = true;
+        if (!told) _state.Answers.Add(new() { To = m, Text = text, At = DateTimeOffset.Now, Receipt = true });
+        Save();
+    }
+
+    private async Task ReceiveLater(QueuedMessage m, CancellationToken answered)
+    {
+        if (ReceivedAfter() is var after && after <= TimeSpan.Zero) return;
+        var left = after - (DateTimeOffset.Now - m.At);
+        try { await Task.Delay(left > TimeSpan.Zero ? left : TimeSpan.Zero, answered); } catch (OperationCanceledException) { return; }
+        lock (_lock) if (!answered.IsCancellationRequested) Receive(m, Received.Slow);
+        Wake();
     }
 
     /// <summary>Starts working on the queue, if there is one and nothing is running.</summary>
@@ -230,11 +256,13 @@ public sealed class Agent
             Note("in", prompt);
             string text;
             var failed = false;
+            using var answered = new CancellationTokenSource();
+            _ = ReceiveLater(batch.FirstOrDefault(m => m.Answers is null) ?? batch[0], answered.Token);
             try
             {
                 if (full) throw new OverLimit();
                 if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
-                var r = await Run(prompt, session, batch[0]);
+                var r = Pretend is null ? await Run(prompt, session, batch[0]) : new(await Pretend(prompt), null, true);
                 if (r.Error is not null && session is not null && !r.Started && !_stopped)
                 {
                     // The conversation no longer exists (deleted, expired): start another instead of failing forever.
@@ -254,8 +282,11 @@ public sealed class Agent
             else if (failed) answer = $"⚠️ {Short(answer, 400)}";
             lock (_lock)
             {
+                answered.Cancel();
                 stopped = _stopped;
                 _stopped = false;
+                // One that did not go out in time says nothing after the answer.
+                _state.Answers.RemoveAll(a => a.Receipt && batch.Contains(a.To));
                 _state.Queue.RemoveAll(batch.Contains);
                 // In the same write: a crash here neither repeats the work nor loses the answer.
                 if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now });
