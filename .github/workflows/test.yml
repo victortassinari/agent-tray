@@ -1,14 +1,39 @@
 name: test
-on: [push, pull_request]
+on:
+  push:
+    branches: ["**"]
+  pull_request:
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - run: dotnet build --nologo
       - run: dotnet run --project tests/AgentTray.Tests --no-build
+      - run: dotnet run --project tests/AgentTray.Window.Tests --no-build
+      - name: Package
+        if: runner.os != 'Windows'
+        run: scripts/package.sh ${{ runner.os == 'macOS' && 'osx-arm64' || 'linux-x64' }}
+      - name: Live test on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq xvfb xterm tmux imagemagick dbus-x11 >/dev/null
+          xvfb-run -s "-screen 0 1280x900x24" dbus-run-session python3 tests/smoke/smoke.py dist/agent-tray-linux-x64/agent-tray results
+      - name: Live test on macOS
+        if: runner.os == 'macOS'
+        run: python3 tests/smoke/smoke.py "dist/agent-tray-osx-arm64/Agent Tray.app/Contents/MacOS" results
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os != 'Windows'
+        with:
+          name: results-${{ matrix.os }}
+          path: results

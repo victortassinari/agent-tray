@@ -1,0 +1,100 @@
+"""Live test on macOS and Linux: opens real terminals, hides and shows them, pretends that the computer restarted and checks that each terminal
+comes back to its own conversation. Usage: smoke.py <folder with the programs> <folder for the results>"""
+import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time
+
+app, out = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
+mac = sys.platform == "darwin"
+out.mkdir(parents=True, exist_ok=True)
+base = pathlib.Path(tempfile.mkdtemp(prefix="agent-tray-", dir=os.environ.get("RUNNER_TEMP"))).resolve()
+home, shop, programs = base / "data", base / "my shop", base / "bin"
+for d in (home, shop, programs):
+    d.mkdir()
+subprocess.run(["cc", "-o", programs / "claude", pathlib.Path(__file__).with_name("claude.c")], check=True)
+(home / "settings.json").write_text(json.dumps({"agentsFolder": str(base / "agents"), "restoreHidden": False, "language": "en"}))
+# The program asks the shell of the person for PATH, so the stand-in goes where that is read.
+os.environ.update(AGENT_TRAY_HOME=str(home), PATH=f"{programs}:{os.environ['PATH']}")
+
+
+def atray(*args, ok=True):
+    r = subprocess.run([app / "atray", *args, "--json"], capture_output=True, text=True, timeout=120)
+    print("atray", *args, "->", r.stdout.strip()[:300], r.stderr.strip()[:300], flush=True)
+    answer = json.loads(r.stdout)
+    assert answer["ok"] or not ok, answer
+    return answer
+
+
+def terminals():
+    return {i["id"]: i for i in atray("list")["state"]["items"]}
+
+
+def until(what, test, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        if (r := test()):
+            return r
+        time.sleep(1.5)
+    raise SystemExit(f"FAILED: {what}")
+
+
+def picture(name):
+    subprocess.run(["screencapture", "-x", out / f"{name}.png"] if mac else ["import", "-window", "root", out / f"{name}.png"], check=False)
+
+
+def running():
+    text = subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout
+    return {int(l.split(None, 1)[0]): l.split(None, 1)[1] for l in text.splitlines() if str(programs / "claude") in l and ".agent-tray.sh" not in l}
+
+
+def conversations():
+    r = json.loads((home / "open.json").read_text()) if (home / "open.json").exists() else {"sessions": []}
+    return {s["name"]: s.get("sessionId") for s in r["sessions"]}
+
+
+try:
+    atray("start")
+    ids = {n: atray("open", str(shop), "--name", n)["id"] for n in ("first", "second")}
+    until("both terminals run", lambda: len(running()) == 2)
+    until("their windows are visible", lambda: all(terminals()[i].get("visible") for i in ids.values()))
+    picture("1 terminals")
+    before = until("the conversations are written down", lambda: (c := conversations()) and len(c) == 2 and all(c.values()) and c)
+    atray("hide", ids["first"])
+    until("the first is hidden", lambda: not terminals()[ids["first"]].get("visible"))
+    assert len(running()) == 2, "hiding ended the program"
+    picture("2 one hidden")
+    atray("show", ids["first"])
+    until("the first is back", lambda: terminals()[ids["first"]].get("visible"))
+
+    subprocess.Popen([app / "AgentTray.Window"], stdout=(out / "window.log").open("w"), stderr=subprocess.STDOUT)
+    time.sleep(12)
+    picture("3 window")
+
+    print("--- the computer goes off", flush=True)
+    subprocess.run(["pkill", "-9", "-f", str(app / "AgentTray")])
+    for pid in running():
+        os.kill(pid, signal.SIGKILL)
+    if mac:
+        subprocess.run(["pkill", "-9", "-x", "Terminal"])
+    else:
+        subprocess.run(["pkill", "-9", "-f", "tmux -L agent-tray-"])
+    until("everything ended", lambda: not running())
+    snapshot = json.loads((home / "open.json").read_text())
+    snapshot["boot"] -= 90_000
+    (home / "open.json").write_text(json.dumps(snapshot))
+
+    atray("start")
+    back = until("both terminals are back", lambda: len(r := running()) == 2 and r, 90)
+    print(before, back, flush=True)
+    for name, conversation in before.items():
+        assert any(f"--resume {conversation}" in a for a in back.values()), f"{name} did not come back to its conversation"
+    time.sleep(4)
+    picture("4 back")
+    for i in ids.values():
+        atray("close", i)
+    until("they close", lambda: not running())
+    atray("quit")
+    print("PASSED", flush=True)
+finally:
+    if (home / "agent-tray.log").exists():
+        shutil.copy(home / "agent-tray.log", out / "agent-tray.log")
+        print((home / "agent-tray.log").read_text())
+    subprocess.run(["pkill", "-9", "-f", str(app / "AgentTray")])
