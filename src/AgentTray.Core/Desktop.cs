@@ -11,7 +11,7 @@ public sealed record ProcDetails(List<string> Args, string Folder, string? TrayI
 /// <summary>What changes from one system to the other: processes, windows and starting with the computer. A window is a number that only its system understands.</summary>
 public abstract class Desktop
 {
-    public static Desktop Current { get; } = OperatingSystem.IsMacOS() ? new MacDesktop() : new WindowsDesktop();
+    public static Desktop Current { get; } = OperatingSystem.IsMacOS() ? new MacDesktop() : OperatingSystem.IsLinux() ? new LinuxDesktop() : new WindowsDesktop();
 
     public abstract Dictionary<int, ProcInfo> Processes();
     /// <summary>Null if it cannot be read.</summary>
@@ -38,6 +38,18 @@ public abstract class Desktop
     public abstract nint BrowserWindow(string profileArgument);
 
     public abstract bool StartsWithComputer { get; set; }
+
+    /// <summary>False on a server: there is nowhere to show a window.</summary>
+    public virtual bool HasScreen => true;
+    /// <summary>A terminal starts without a window, which comes with <see cref="Show"/>.</summary>
+    public virtual bool OpensHidden => false;
+    /// <summary>How to see a terminal inside the one where the person already is, or null where that does not exist.</summary>
+    public virtual (string Exe, List<string> Args)? AttachCommand(string id) => null;
+
+    /// <summary>What a terminal of macOS or Linux runs. A file, so that nothing needs escaping on the way. <paramref name="hold"/> keeps an error on the screen.</summary>
+    internal static string ShellScript(string id, string folder, string exe, List<string> args, bool hold = false) =>
+        $"#!/bin/sh\ncd {Remote.Quote(folder)} || exit 1\nexport AGENT_TRAY_ID={Remote.Quote(id)}\n{string.Join(' ', args.Prepend(exe).Select(Remote.Quote))}\n"
+        + (hold ? "code=$?\n[ $code -eq 0 ] || { printf '\\n[%s] Enter closes.\\n' \"$code\"; read -r _; }\nexit $code\n" : "exit $?\n");
 
     public static IEnumerable<int> Ancestors(int pid, Dictionary<int, ProcInfo> all)
     {

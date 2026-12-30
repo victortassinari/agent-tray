@@ -111,11 +111,16 @@ public sealed class Hub : IDisposable
                 if (now - since < TimeSpan.FromMinutes(1)) open.Add(old); else _goneSince.Remove(KeyOf(old));
             }
             var boot = Desktop.Current.BootTime();
-            if (Math.Abs(_open.Boot - boot) < 120 && open.Select(KeyOf).Order().SequenceEqual(_open.Sessions.Select(KeyOf).Order())) return;
-            _open = new() { Boot = boot, Sessions = open };
+            // Compared with what was written, not with the last list: both hold the same objects, which learn the id of their conversation later.
+            var print = Print(open);
+            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { _open.Sessions = open; return; }
+            (_open, _written) = (new() { Boot = boot, Sessions = open }, print);
             Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
         }
     }
+
+    private string? _written;
+    internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}").Order());
 
     private static string KeyOf(SavedSession s) => $"{s.Id}|{s.Cli}|{s.SessionId}|{s.Folder}".ToLowerInvariant();
     private static bool Same(SavedSession a, SavedSession b) => a.Id == b.Id || a.Cli == b.Cli && a.Host == b.Host && (a.SessionId is not null && a.SessionId == b.SessionId
@@ -517,6 +522,7 @@ public sealed class Hub : IDisposable
         lock (_lock)
         {
             foreach (var b in _inboxes.Values) b.Dispose();
+            if (_closing || !Desktop.Current.HasScreen) return;
             foreach (var id in _live.Select(l => l.TrayId).OfType<string>())
                 if (_terminals.Find(id) is var w and not 0 && !Desktop.Current.IsWindowVisible(w)) Desktop.Current.Show(w);
         }

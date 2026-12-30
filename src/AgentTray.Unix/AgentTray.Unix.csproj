@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The same name of the Windows one: only one of them goes into each package. -->
+    <AssemblyName>AgentTray</AssemblyName>
+    <RootNamespace>AgentTray</RootNamespace>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+    <Content Include="..\..\assets\*.png" Link="assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <ProjectReference Include="..\AgentTray.Core\AgentTray.Core.csproj" />
+  </ItemGroup>
+</Project>

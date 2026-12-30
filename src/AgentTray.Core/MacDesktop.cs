@@ -190,12 +190,6 @@ public sealed partial class MacDesktop : Desktop
         lock (_lock) _read = long.MinValue / 2;
     }
 
-    internal static string ShellScript(string id, string folder, string exe, List<string> args)
-    {
-        static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
-        return $"#!/bin/sh\ncd {Quote(folder)} || exit 1\nexport AGENT_TRAY_ID={Quote(id)}\n{string.Join(' ', args.Prepend(exe).Select(Quote))}\nexit $?\n";
-    }
-
     public override nint FindTerminal(string mark) => Windows().FirstOrDefault(w => w.Titles.Any(t => t.EndsWith(mark)))?.Id ?? 0;
 
     public override nint HostOf(int pid)

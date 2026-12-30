@@ -1,0 +1,242 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace AgentTray.Core;
+
+/// <summary>
+/// Linux: no program may hide the window of another on Wayland, so each terminal lives in a tmux of ours and a window is only a view of it. Hiding
+/// closes the view, showing opens another, and on a server without a screen <c>atray attach</c> does the same. A positive window is the id of the
+/// terminal; a negative one is the process id of a browser.
+/// </summary>
+public sealed partial class LinuxDesktop : Desktop
+{
+    [LibraryImport("libc")] private static partial long sysconf(int name);
+
+    // ---------------------------------------------------------------- processes
+
+    public override Dictionary<int, ProcInfo> Processes()
+    {
+        var r = new Dictionary<int, ProcInfo>(512);
+        foreach (var d in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(d), out var pid) || Stat(pid) is not { } s) continue;
+            var exe = s.Name;
+            // Node names its main thread, and Claude Code may run from a file named after its version: the name it was called by says more.
+            if ((exe.EndsWith("MainThread") || exe.Length > 0 && char.IsAsciiDigit(exe[0])) && Strings(pid, "cmdline") is [var first, ..]) exe = Path.GetFileName(first);
+            r[pid] = new(pid, s.Parent, exe);
+        }
+        return r;
+    }
+
+    public override ProcDetails? Details(int pid)
+    {
+        if (Stat(pid) is not { } s || Strings(pid, "cmdline") is not { Count: > 0 } args || Strings(pid, "environ") is not { } env) return null;
+        string? folder;
+        try { folder = new FileInfo($"/proc/{pid}/cwd").LinkTarget; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        if (folder is null) return null;
+        string? Get(string name) => env.FirstOrDefault(x => x.StartsWith(name)) is { } v ? v[name.Length..] : null;
+        return new(args, folder, Get("AGENT_TRAY_ID="), DateTimeOffset.FromUnixTimeMilliseconds(BootTime() * 1000 + s.Started * 1000 / Math.Max(sysconf(2), 1)).UtcDateTime, Get("CLAUDE_CONFIG_DIR="));
+    }
+
+    private static (string Name, int Parent, long Started)? Stat(int pid)
+    {
+        try { return ParseStat(File.ReadAllText($"/proc/{pid}/stat")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // it has just ended
+    }
+
+    /// <summary>The name is between parentheses, and may have some inside.</summary>
+    internal static (string Name, int Parent, long Started)? ParseStat(string text)
+    {
+        int a = text.IndexOf('('), b = text.LastIndexOf(')');
+        if (a < 0 || b < a) return null;
+        var f = text[(b + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return f.Length > 19 && int.TryParse(f[1], out var parent) && long.TryParse(f[19], out var started) ? (text[(a + 1)..b], parent, started) : null;
+    }
+
+    private static List<string>? Strings(int pid, string file)
+    {
+        try
+        {
+            var text = Encoding.UTF8.GetString(File.ReadAllBytes($"/proc/{pid}/{file}"));
+            return text.Length == 0 ? [] : [.. text.TrimEnd('\0').Split('\0')];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private long _boot;
+    public override long BootTime() => _boot != 0 ? _boot : _boot = File.ReadLines("/proc/stat").FirstOrDefault(l => l.StartsWith("btime ")) is { } l && long.TryParse(l[6..], out var t) ? t : 0;
+
+    // ---------------------------------------------------------------- terminals
+
+    /// <summary>A server of ours, apart from the tmux of the person.</summary>
+    private static string Socket => "agent-tray" + (Environment.GetEnvironmentVariable("AGENT_TRAY_HOME") is { Length: > 0 } h ? "-" + Store.KeyOf(h) : "");
+
+    public override bool HasScreen => Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is { Length: > 0 } || Environment.GetEnvironmentVariable("DISPLAY") is { Length: > 0 };
+    public override bool OpensHidden => true;
+
+    internal const string Config = """
+        set -g status off
+        set -g mouse on
+        set -g history-limit 50000
+        set -g default-terminal "tmux-256color"
+        set -ga terminal-overrides ",*:Tc"
+        set -g focus-events on
+        set -g set-titles on
+        set -g set-titles-string "#{@title}"
+        set -sg escape-time 10
+        set -s set-clipboard on
+        set -sq extended-keys on
+        # Every key belongs to the program inside, but one: Ctrl+] closes the view and leaves it running.
+        set -g prefix None
+        unbind -a
+        bind -n C-] detach-client
+
+        """;
+
+    private static ProcessStartInfo Start(string exe, IEnumerable<string> args)
+    {
+        var s = new ProcessStartInfo(exe, args) { UseShellExecute = false };
+        s.Environment.Remove("TMUX"); // it refuses to run inside another
+        return s;
+    }
+
+    private static string TmuxExe => Programs.Find("tmux") ?? throw new InvalidOperationException("tmux was not found. Install it with your package manager: it keeps the terminals open.");
+
+    private static (int Code, string Output, string Error) Tmux(params string[] args)
+    {
+        var s = Start(TmuxExe, ["-L", Socket, .. args]);
+        s.RedirectStandardOutput = s.RedirectStandardError = true;
+        using var p = Process.Start(s)!;
+        var error = p.StandardError.ReadToEndAsync();
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return (p.ExitCode, output, error.Result.Trim());
+    }
+
+    private readonly Lock _lock = new();
+    private Dictionary<string, bool> _open = [];
+    private long _read = long.MinValue / 2;
+
+    /// <summary>Terminals of ours, and whether someone is seeing each. The answer serves for a moment.</summary>
+    private Dictionary<string, bool> Open(bool fresh = false)
+    {
+        lock (_lock)
+        {
+            if (!fresh && Environment.TickCount64 - _read < 1000) return _open;
+            _open = Programs.Find("tmux") is null ? [] : ParseSessions(Tmux("list-sessions", "-F", "#{session_name} #{session_attached}").Output);
+            _read = Environment.TickCount64;
+            return _open;
+        }
+    }
+
+    internal static Dictionary<string, bool> ParseSessions(string text) => text.Split('\n').Select(l => l.Trim().Split(' ')).Where(f => f.Length == 2 && Store.IsId(f[0])).ToDictionary(f => f[0], f => f[1] != "0");
+
+    private void Forget() { lock (_lock) _read = long.MinValue / 2; }
+
+    internal static nint WindowOf(string id) => Convert.ToInt32(id, 16) + 1;
+    internal static string IdOf(nint window) => (window - 1).ToString("x6");
+
+    public override bool IsWindow(nint h) => h < 0 ? Stat((int)-h) is not null : Open().ContainsKey(IdOf(h));
+    public override bool IsWindowVisible(nint h) => h < 0 || Open().GetValueOrDefault(IdOf(h));
+
+    public override void Show(nint h)
+    {
+        if (h < 0)
+        {
+            // Asked again, the browser that has this profile opens a window in front.
+            if (Details((int)-h) is { } d) Process.Start(Start(d.Args[0], d.Args.Where(a => a.StartsWith("--user-data-dir="))))?.Dispose();
+            return;
+        }
+        var id = IdOf(h);
+        if (!HasScreen) throw new InvalidOperationException($"There is no screen here. See it with: atray attach {id}");
+        var (exe, before) = Emulator() ?? throw new InvalidOperationException("No terminal program was found. Set the TERMINAL variable to yours.");
+        Tmux("detach-client", "-s", "=" + id); // a window cannot be brought to the front everywhere, but a new one opens there
+        Process.Start(Start(exe, [.. before, TmuxExe, .. Attach(id)]))?.Dispose();
+        for (var i = 0; i < 50 && !Open(true).GetValueOrDefault(id); i++) Thread.Sleep(100);
+    }
+
+    public override void Hide(nint h)
+    {
+        if (h < 0) throw new InvalidOperationException("On Linux a browser cannot be hidden. Close its window: its logins stay.");
+        Tmux("detach-client", "-s", "=" + IdOf(h));
+        Forget();
+    }
+
+    public override void Close(nint h) { if (h > 0) { Tmux("kill-session", "-t", "=" + IdOf(h)); Forget(); } }
+
+    private static string[] Attach(string id) => ["-L", Socket, "attach-session", "-t", "=" + id];
+
+    public override (string Exe, List<string> Args)? AttachCommand(string id) => Open(true).ContainsKey(id) ? (TmuxExe, [.. Attach(id)]) : null;
+
+    /// <summary>How each terminal program is told what to run.</summary>
+    private static readonly (string Program, string[] Before)[] Emulators =
+    [
+        ("ptyxis", ["--new-window", "--"]), ("kgx", ["--"]), ("gnome-terminal", ["--"]), ("konsole", ["-e"]), ("xfce4-terminal", ["-x"]), ("mate-terminal", ["-x"]), ("tilix", ["-e"]),
+        ("kitty", []), ("ghostty", ["-e"]), ("alacritty", ["-e"]), ("foot", []), ("wezterm", ["start", "--"]), ("x-terminal-emulator", ["-e"]), ("xterm", ["-e"]),
+    ];
+
+    private static (string Exe, string[] Before)? Emulator()
+    {
+        if (Environment.GetEnvironmentVariable("TERMINAL") is { Length: > 0 } own && (Path.IsPathFullyQualified(own) && File.Exists(own) ? own : Programs.Find(own)) is { } chosen)
+            return (chosen, Emulators.FirstOrDefault(e => e.Program == Path.GetFileName(own)).Before ?? ["-e"]);
+        foreach (var (program, before) in Emulators) if (Programs.Find(program) is { } exe) return (exe, before);
+        return null;
+    }
+
+    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
+    {
+        var (script, config) = (store.PathOf("terminals", id + ".agent-tray.sh"), store.PathOf("terminals", "tmux.conf"));
+        Store.WriteText(script, ShellScript(id, folder, exe, args, hold: true));
+        Store.WriteText(config, Config);
+        var (code, _, error) = Tmux("-f", config, "new-session", "-d", "-s", id, "-x", "120", "-y", "32", "-c", folder, "/bin/sh", script);
+        if (code != 0) throw new InvalidOperationException($"tmux: {Agent.Short(error, 200)}");
+        Tmux("set-option", "-t", "=" + id + ":", "@title", title);
+        Forget();
+    }
+
+    public override nint FindTerminal(string mark) => mark.Trim('[', ']') is var id && Store.IsId(id) && Open().ContainsKey(id) ? WindowOf(id) : 0;
+
+    /// <summary>Terminals opened elsewhere are only listed.</summary>
+    public override nint HostOf(int pid) => 0;
+
+    // ---------------------------------------------------------------- browser
+
+    public override string? FindBrowser() => new[] { "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable" }.Select(Programs.Find).FirstOrDefault(f => f is not null);
+
+    public override nint BrowserWindow(string profileArgument) => -Processes().Values.Where(p => p.Exe.StartsWith("chrom") || p.Exe.StartsWith("msedge"))
+        .FirstOrDefault(p => Details(p.Pid)?.Args is { } a && a.Contains(profileArgument) && !a.Any(x => x.StartsWith("--type=")))?.Pid ?? 0;
+
+    // ---------------------------------------------------------------- starting with the computer
+
+    private static string Settings => Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x ? x : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+    private static string Entry => Path.Combine(Settings, "autostart", "agent-tray.desktop");
+    private static string Unit => Path.Combine(Settings, "systemd", "user", "agent-tray.service");
+    private static string Wanted => Path.Combine(Settings, "systemd", "user", "default.target.wants", "agent-tray.service");
+
+    /// <summary>With a screen it starts with the session of the person; on a server, with the machine.</summary>
+    public override bool StartsWithComputer
+    {
+        get => File.Exists(Entry) || File.Exists(Wanted);
+        set
+        {
+            File.Delete(Entry);
+            File.Delete(Wanted);
+            if (!value) return;
+            var exe = Path.Combine(AppContext.BaseDirectory, "AgentTray");
+            if (HasScreen)
+            {
+                Store.WriteText(Entry, $"[Desktop Entry]\nType=Application\nName=Agent Tray\nExec=\"{exe}\" --quiet\nIcon={Path.Combine(AppContext.BaseDirectory, "assets", "agent-tray.png")}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n");
+                return;
+            }
+            // Only the main process ends with the service: the terminals go on.
+            Store.WriteText(Unit, $"[Unit]\nDescription=Agent Tray\n\n[Service]\nExecStart=\"{exe}\" --quiet\nKillMode=process\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
+            Directory.CreateDirectory(Path.GetDirectoryName(Wanted)!);
+            File.CreateSymbolicLink(Wanted, Unit);
+            // Without it the services of a person only start when they sign in.
+            try { Process.Start(new ProcessStartInfo("loginctl", ["enable-linger"]) { UseShellExecute = false, RedirectStandardError = true })?.Dispose(); } catch (Win32Exception) { }
+        }
+    }
+}

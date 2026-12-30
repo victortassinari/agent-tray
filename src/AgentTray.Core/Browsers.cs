@@ -53,5 +53,5 @@ public sealed class Browsers(Store store)
         return h;
     }
 
-    public void ShowAll() { foreach (var h in _windows.Values.Where(Desktop.Current.IsWindow)) Desktop.Current.Show(h); }
+    public void ShowAll() { foreach (var h in _windows.Values.Where(h => Desktop.Current.IsWindow(h) && !Desktop.Current.IsWindowVisible(h))) Desktop.Current.Show(h); }
 }

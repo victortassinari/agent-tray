@@ -1,58 +1,233 @@
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using AgentTray.Core;
 
 const string help = """
-    atray: talks to the running Agent Tray.
+    atray: controls Agent Tray. Whatever the window does can be done here.
 
+    The program
+      atray start | quit                           starts it; ends it (hidden terminals are shown again)
+      atray status                                 what is open, and the accounts, computers and CLIs that can be used
+      atray settings                               shows them
+      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, theme, language, startup
+
+    Terminals
       atray list                                   agents and terminals, with their status
       atray open <folder> [--cli claude] [--name "My project"] [--group Work] [--model opus]
-                 [--permission safe|auto|full] [--resume <session id>] [--hidden] [--startup]
+                 [--permission safe|auto|full] [--resume <conversation>] [--hidden] [--startup]
                  [--account <claude-swap account>] [--host <SSH name; the folder is there>]
-      atray show|hide|close <id>                   a terminal, by the id in `list`
+      atray recent                                 past conversations, to use with --resume
+      atray show | hide | close <id>               the id is in `list`
+      atray attach <id>                            sees it in this terminal (Linux; Ctrl+] leaves it running)
+      atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off]
+      atray forget <id>                            takes it out of the list
+
+    Agents
+      atray new-agent <name> [the options of edit-agent]
+      atray edit-agent <agent> [--name N] [--about text] [--group G] [--cli C] [--model M] [--effort E] [--permission P]
+                       [--account A] [--timeout minutes] [--enabled on|off] [--browser on|off] [--browser-port N]
+                       [--conversation <courier conversation> --project <courier project>]
+      atray agent <agent>                          its settings and folder
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
-      atray stop|new <agent>                       stops what it is doing; starts another conversation
+      atray stop | new <agent>                     stops what it is doing; starts another conversation
       atray activity <agent>                       what it did lately
-      atray quit                                   ends Agent Tray; hidden terminals are shown again
-      atray browser <agent or group:Name> [--hide] opens the agent's own browser
+      atray browser <agent or group:Name> [--hide] its own browser
+
+    Groups
+      atray groups
+      atray group <name> [--rename N] [--color #7C4DFF] [--folder F]... [--browser on|off] [--remove]
+
+    --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running.
     """;
 
 Console.OutputEncoding = Encoding.UTF8;
+var json = args.Contains("--json");
+args = [.. args.Where(a => a != "--json")];
 if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(help); return 0; }
 
-string? Option(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
-string Needs(int i) => args.Length > i ? args[i] : throw new ArgumentException("Something is missing. See: atray help");
+string? Option(string name) { var i = Array.IndexOf(args, name); return i < 0 ? null : i + 1 < args.Length ? args[i + 1] : throw new ArgumentException($"{name} needs a value."); }
+bool? Switch(string name) => Option(name) is { } v ? OnOff(v) : null;
+string Needs(int i) => args.Length > i && !args[i].StartsWith("--") ? args[i] : throw new ArgumentException("Something is missing. See: atray help");
+static bool OnOff(string v) => v.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException($"Use on or off, not {v}.") };
+static string? Clear(string? v) => string.IsNullOrWhiteSpace(v) ? null : v;
+async Task<StateView> State() => (await Ask(new() { Command = "state" })).State!;
 
-try
+// An answer that is an error ends here, with its words.
+async Task<Response> Ask(Request q)
 {
-    var request = args[0] switch
-    {
-        "list" => new Request { Command = "state" },
-        "open" => new Request
-        {
-            Command = "open", Flag = args.Contains("--hidden"),
-            Session = new()
-            {
-                Folder = Option("--host") is null ? Path.GetFullPath(Needs(1)) : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "", Group = Option("--group") ?? "", Model = Option("--model"),
-                Permission = Option("--permission") ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"),
-            },
-        },
-        "show" or "hide" or "close" => new Request { Command = args[0], Id = Needs(1) },
-        "ask" => new Request { Command = "ask", Id = Needs(1), Text = Needs(2) == "-" ? Console.In.ReadToEnd() : string.Join(' ', args.Skip(2)) },
-        "stop" => new Request { Command = "stop", Id = Needs(1) },
-        "new" => new Request { Command = "new-conversation", Id = Needs(1) },
-        "activity" => new Request { Command = "agent", Id = Needs(1) },
-        "quit" => new Request { Command = "quit" },
-        "browser" => new Request { Command = "browser", Id = Needs(1), Flag = args.Contains("--hide") },
-        _ => throw new ArgumentException($"Unknown command: {args[0]}. See: atray help"),
-    };
-    var r = await Channel.Send(request);
-    if (!r.Ok) { Console.Error.WriteLine(r.Error); return 1; }
-    if (args[0] == "list")
-        foreach (var i in r.State!.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}");
-    else if (args[0] == "activity")
-        foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:dd/MM HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}");
+    var r = await Channel.Send(q);
+    return r.Ok ? r : throw new ArgumentException(r.Error);
+}
+
+int Print(Response r, Action? text = null)
+{
+    if (json) Console.WriteLine(JsonSerializer.Serialize(r, WireJson.Default.Response));
+    else if (text is not null) text();
     else Console.WriteLine(r.Id ?? "ok");
     return 0;
 }
-catch (TimeoutException) { Console.Error.WriteLine("Agent Tray is not running."); return 2; }
-catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { Console.Error.WriteLine(e.Message); return 1; }
+
+void Known(int from, params string[] names)
+{
+    foreach (var a in args.Skip(from).Where(a => a.StartsWith("--") && !names.Contains(a))) throw new ArgumentException($"Unknown option: {a}. See: atray help");
+}
+
+void List(StateView s)
+{
+    foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}");
+}
+
+string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--conversation", "--project"];
+
+void Change(AgentConfig c)
+{
+    Known(2, agentOptions);
+    c.Name = Option("--name") ?? c.Name;
+    c.Description = Option("--about") ?? c.Description;
+    c.Group = Option("--group") ?? c.Group;
+    c.Cli = Option("--cli") ?? c.Cli;
+    if (Option("--model") is { } model) c.Model = Clear(model);
+    if (Option("--effort") is { } effort) c.Effort = Clear(effort);
+    if (Option("--account") is { } account) c.Account = Clear(account);
+    c.Permission = Permission(Option("--permission")) ?? c.Permission;
+    if (Option("--timeout") is { } t) c.TimeoutMinutes = int.TryParse(t, out var m) && m > 0 ? m : throw new ArgumentException("--timeout is in minutes.");
+    c.Enabled = Switch("--enabled") ?? c.Enabled;
+    if (Switch("--browser") is { } on) (c.Browser ??= new()).Enabled = on;
+    if (Option("--browser-port") is { } port) (c.Browser ??= new()).Port = int.TryParse(port, out var p) ? p : throw new ArgumentException("--browser-port is a number.");
+    if (Option("--conversation") is { } talk) { if (Clear(talk) is null) c.Inbox = null; else (c.Inbox ??= new()).Conversation = talk; }
+    if (Option("--project") is { } project && c.Inbox is not null) c.Inbox.Project = project;
+}
+
+static string? Permission(string? p) => p is null or Permissions.Safe or Permissions.Auto or Permissions.Full ? p : throw new ArgumentException($"Unknown permission: {p}. Use safe, auto or full.");
+
+try
+{
+    switch (args[0])
+    {
+        case "start":
+        {
+            try { await Channel.Send(new() { Command = "state" }, 300); return Print(new()); } catch (TimeoutException) { }
+            var exe = Path.Combine(AppContext.BaseDirectory, "AgentTray" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            if (!File.Exists(exe)) throw new ArgumentException($"The program is not here: {exe}");
+            Process.Start(new ProcessStartInfo(exe, ["--quiet"]) { UseShellExecute = OperatingSystem.IsWindows() })?.Dispose();
+            await Channel.Send(new() { Command = "state" }, 20_000);
+            return Print(new());
+        }
+        case "list": { var s = await State(); return Print(new() { State = s }, () => List(s)); }
+        case "status":
+        {
+            var s = await State();
+            return Print(new() { State = s }, () =>
+            {
+                Console.WriteLine(TrayMenu.Summary(s).Tip.Replace("\n", " · "));
+                Console.WriteLine($"CLIs: {string.Join(", ", s.Clis)}\nAccounts: {string.Join(", ", s.Accounts)}\nComputers: {string.Join(", ", s.Hosts)}");
+                if (s.InboxProblem.Length > 0) Console.WriteLine($"Inbox: {s.InboxProblem}");
+                List(s);
+            });
+        }
+        case "open":
+            Known(2, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--startup", "--account", "--host");
+            return Print(await Ask(new()
+            {
+                Command = "open", Flag = args.Contains("--hidden"),
+                Session = new()
+                {
+                    Folder = Option("--host") is null ? Path.GetFullPath(Needs(1)) : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
+                    Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"),
+                },
+            }));
+        case "recent":
+        {
+            var r = await Ask(new() { Command = "recent" });
+            return Print(r, () => { foreach (var c in r.Recent!) Console.WriteLine($"{c.SessionId}  {c.At:yyyy-MM-dd HH:mm}  {c.Title}  ({c.Folder})"); });
+        }
+        case "show" or "hide" or "close" or "forget": return Print(await Ask(new() { Command = args[0], Id = Needs(1) }));
+        case "attach":
+        {
+            var (exe, how) = Desktop.Current.AttachCommand(Needs(1)) ?? throw new ArgumentException(OperatingSystem.IsLinux() ? "This terminal is not open." : "Only on Linux. Here, use: atray show " + args[1]);
+            using var p = Process.Start(new ProcessStartInfo(exe, how) { UseShellExecute = false })!;
+            Console.CancelKeyPress += (_, e) => e.Cancel = true; // Ctrl+C is for the program inside
+            p.WaitForExit();
+            return p.ExitCode;
+        }
+        case "edit":
+        {
+            Known(2, "--name", "--group", "--model", "--permission", "--startup");
+            var i = (await State()).Items.FirstOrDefault(x => x.Id == Needs(1) && x.Kind == "terminal") ?? throw new ArgumentException("There is no terminal with this id.");
+            return Print(await Ask(new()
+            {
+                Command = "save", Id = i.Id,
+                Session = new() { Name = Option("--name") ?? i.Name, Group = Option("--group") ?? i.Group, Model = Option("--model") is { } m ? Clear(m) : i.Model, Permission = Permission(Option("--permission")) ?? "", OpenAtStartup = Switch("--startup") ?? i.OpenAtStartup },
+            }));
+        }
+        case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); return Print(await Ask(new() { Command = "create-agent", Agent = c })); }
+        case "edit-agent": { var c = (await Ask(new() { Command = "agent", Id = Needs(1) })).Agent!; Change(c); return Print(await Ask(new() { Command = "save-agent", Id = args[1], Agent = c })); }
+        case "agent":
+        {
+            var r = await Ask(new() { Command = "agent", Id = Needs(1) });
+            return Print(r, () => Console.WriteLine($"{r.Id}\n{JsonSerializer.Serialize(r.Agent!, FileJson.Default.AgentConfig)}"));
+        }
+        case "activity":
+        {
+            var r = await Ask(new() { Command = "agent", Id = Needs(1) });
+            return Print(r, () => { foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:yyyy-MM-dd HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}"); });
+        }
+        case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Needs(2) == "-" ? Console.In.ReadToEnd() : string.Join(' ', args.Skip(2)) }));
+        case "stop": return Print(await Ask(new() { Command = "stop", Id = Needs(1) }));
+        case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
+        case "browser": return Print(await Ask(new() { Command = "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
+        case "quit": return Print(await Ask(new() { Command = "quit" }));
+        case "groups":
+        {
+            var s = await State();
+            return Print(new() { State = s }, () => { foreach (var g in s.Settings.Groups) Console.WriteLine($"{g.Name,-20} {g.Color}  {string.Join("  ", g.Folders)}"); });
+        }
+        case "group":
+        {
+            Known(2, "--rename", "--color", "--folder", "--browser", "--remove");
+            var name = Needs(1);
+            var s = (await State()).Settings;
+            var g = s.Groups.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (args.Contains("--remove")) { s.Groups.Remove(g ?? throw new ArgumentException($"There is no group called {name}.")); return Print(await Ask(new() { Command = "settings", Settings = s })); }
+            if (g is null) s.Groups.Add(g = new() { Name = name });
+            var old = g.Name;
+            g.Name = Clear(Option("--rename")) ?? g.Name;
+            g.Color = Option("--color") ?? g.Color;
+            var folders = args.Select((a, i) => a == "--folder" && i + 1 < args.Length ? args[i + 1] : null).OfType<string>().ToList();
+            if (folders.Count > 0) g.Folders = [.. folders.Where(f => f.Length > 0).Select(Path.GetFullPath)];
+            if (Switch("--browser") is { } on) (g.Browser ??= new()).Enabled = on;
+            return Print(await Ask(new() { Command = "settings", Settings = s, Text = old, Id = g.Name }));
+        }
+        case "settings":
+        {
+            var view = await State();
+            var s = view.Settings;
+            if (args.Length == 1) return Print(new() { State = view }, () => Console.WriteLine($"startup: {(view.StartsWithWindows ? "on" : "off")}\n{JsonSerializer.Serialize(s, FileJson.Default.Settings)}"));
+            var value = args.Length > 2 ? args[2] : throw new ArgumentException("Something is missing. See: atray help");
+            string One(params string[] of) => of.Contains(value) ? value : throw new ArgumentException($"Use {string.Join(", ", of)}.");
+            switch (args[1])
+            {
+                case "startup": return Print(await Ask(new() { Command = "startup", Flag = OnOff(value) }));
+                case "agents-folder": s.AgentsFolder = Path.GetFullPath(value); break;
+                case "courier-folder": s.CourierFolder = value.Length == 0 ? "" : Path.GetFullPath(value); break;
+                case "restore": s.RestoreSessions = OnOff(value); break;
+                case "restore-hidden": s.RestoreHidden = OnOff(value); break;
+                case "theme": s.Theme = One("system", "light", "dark"); break;
+                case "language": s.Language = One("system", "en", "pt"); break;
+                default: throw new ArgumentException($"Unknown setting: {args[1]}. See: atray help");
+            }
+            return Print(await Ask(new() { Command = "settings", Settings = s }));
+        }
+        default: throw new ArgumentException($"Unknown command: {args[0]}. See: atray help");
+    }
+}
+catch (TimeoutException) { return Fail("Agent Tray is not running. Start it with: atray start", 2); }
+catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) { return Fail(e.Message, 1); }
+
+int Fail(string message, int code)
+{
+    if (json) Console.WriteLine(JsonSerializer.Serialize(new Response { Ok = false, Error = message }, WireJson.Default.Response));
+    else Console.Error.WriteLine(message);
+    return code;
+}

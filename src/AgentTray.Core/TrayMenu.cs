@@ -59,6 +59,6 @@ public static class TrayMenu
     public static void OpenWindow(string? argument = null)
     {
         var exe = Path.Combine(AppContext.BaseDirectory, "AgentTray.Window" + (OperatingSystem.IsWindows() ? ".exe" : ""));
-        if (File.Exists(exe)) Process.Start(exe, argument is null ? [] : [argument])?.Dispose();
+        if (File.Exists(exe) && Desktop.Current.HasScreen) Process.Start(exe, argument is null ? [] : [argument])?.Dispose();
     }
 }

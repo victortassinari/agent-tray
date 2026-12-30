@@ -85,6 +85,15 @@ public sealed class ConversationTests : IDisposable
     }
 
     [Fact]
+    public void Learning_the_conversation_of_a_terminal_changes_what_is_written()
+    {
+        SavedSession s = new() { Id = "abc123", Cli = "claude", Folder = @"C:\code\shop" };
+        var before = Hub.Print([s]);
+        s.SessionId = A;
+        Assert.NotEqual(before, Hub.Print([s]));
+    }
+
+    [Fact]
     public void Knows_the_account_of_claude_swap()
     {
         Directory.CreateDirectory(Path.Combine(_home, ".claude-swap-backup"));
@@ -192,5 +201,24 @@ public sealed class MacTests
         Assert.Contains("cd '/Users/ana/it'\\''s here' ||", s);
         Assert.Contains("'/usr/local/bin/claude' '--name' '$(whoami) `id`'\n", s);
         Assert.Equal("abc123", MacDesktop.IdOfScript(["/bin/sh", "/x/abc123.agent-tray.sh"]));
+    }
+}
+
+public sealed class LinuxTests
+{
+    [Fact]
+    public void Reads_a_process_whose_name_has_parentheses_and_spaces()
+    {
+        var s = LinuxDesktop.ParseStat("4349 (my (odd) app) S 4348 4348 4348 34825 4348 4194304 59118 1322 0 0 10 5 0 0 20 0 12 0 1459636 1000 2000")!.Value;
+        Assert.Equal(("my (odd) app", 4348, 1459636L), s);
+        Assert.Null(LinuxDesktop.ParseStat("4349"));
+    }
+
+    [Fact]
+    public void Knows_its_terminals_and_who_is_seeing_them()
+    {
+        var s = LinuxDesktop.ParseSessions("5f52f7 1\n06a6ab 0\nmine 1\n");
+        Assert.Equal([("06a6ab", false), ("5f52f7", true)], s.Select(x => (x.Key, x.Value)).OrderBy(x => x.Key));
+        foreach (var id in new[] { "000000", "06a6ab", "ffffff" }) { Assert.True(LinuxDesktop.WindowOf(id) > 0); Assert.Equal(id, LinuxDesktop.IdOf(LinuxDesktop.WindowOf(id))); }
     }
 }

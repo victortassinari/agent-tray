@@ -140,12 +140,13 @@ public sealed class StoreTests : IDisposable
     public void The_deepest_folder_chooses_the_group()
     {
         var store = new Store(Path.Combine(_dir, "data"));
-        Store.Write(store.PathOf("settings.json"), new Settings { AgentsFolder = _dir, Groups = [new() { Name = "All", Folders = [@"C:\code"] }, new() { Name = "Shop", Folders = [@"C:\code\shop\"] }, new() { Name = "Star", Folders = [@"C:\code\api*"] }] }, FileJson.Default.Settings);
+        static string Here(string path) => OperatingSystem.IsWindows() ? path : path[2..].Replace('\\', '/');
+        Store.Write(store.PathOf("settings.json"), new Settings { AgentsFolder = _dir, Groups = [new() { Name = "All", Folders = [Here(@"C:\code")] }, new() { Name = "Shop", Folders = [Here(@"C:\code\shop\")] }, new() { Name = "Star", Folders = [Here(@"C:\code\api*")] }] }, FileJson.Default.Settings);
         using var hub = new Hub(store);
-        Assert.Equal("Shop", hub.GroupOf(@"c:\code\shop\web"));
-        Assert.Equal("All", hub.GroupOf(@"C:\code\shopping"));
-        Assert.Equal("Star", hub.GroupOf(@"C:\code\api-fix\src"));
-        Assert.Equal("", hub.GroupOf(@"C:\other"));
+        Assert.Equal("Shop", hub.GroupOf(Here(@"c:\code\shop\web")));
+        Assert.Equal("All", hub.GroupOf(Here(@"C:\code\shopping")));
+        Assert.Equal("Star", hub.GroupOf(Here(@"C:\code\api-fix\src")));
+        Assert.Equal("", hub.GroupOf(Here(@"C:\other")));
     }
 }
 
@@ -154,7 +155,9 @@ public sealed class NativeTests
     [Fact]
     public void Reads_the_folder_the_arguments_and_the_mark_of_a_process()
     {
-        var s = new ProcessStartInfo("cmd.exe", ["/d", "/c", "pause"]) { WorkingDirectory = Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+        var (exe, args) = OperatingSystem.IsWindows() ? ("cmd.exe", new[] { "/d", "/c", "pause" }) : ("/bin/sleep", ["30"]);
+        var folder = Path.GetTempPath().TrimEnd('\\', '/');
+        var s = new ProcessStartInfo(exe, args) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
         s.Environment["AGENT_TRAY_ID"] = "abc123";
         using var p = Process.Start(s)!;
         try
@@ -162,8 +165,8 @@ public sealed class NativeTests
             var d = Desktop.Current.Details(p.Id);
             for (var i = 0; d is null && i < 20; i++) { Thread.Sleep(50); d = Desktop.Current.Details(p.Id); }
             Assert.Equal("abc123", d!.TrayId);
-            Assert.Contains("pause", d.Args);
-            Assert.Equal(Path.GetTempPath().TrimEnd('\\'), d.Folder, true);
+            Assert.Contains(args[^1], d.Args);
+            Assert.EndsWith(folder, d.Folder, StringComparison.OrdinalIgnoreCase); // on macOS it is a link inside /private
             Assert.True(Desktop.Current.Processes()[p.Id].Parent == Environment.ProcessId);
         }
         finally { p.Kill(true); }

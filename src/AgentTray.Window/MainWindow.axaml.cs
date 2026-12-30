@@ -204,7 +204,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         m.ShowAt((Control)s!);
     }
 
-    private static void OpenFolder(string f) { if (Directory.Exists(f)) Process.Start(new ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : "explorer.exe") { ArgumentList = { f } })?.Dispose(); }
+    private static void OpenFolder(string f) { if (Directory.Exists(f)) Process.Start(new ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : OperatingSystem.IsLinux() ? "xdg-open" : "explorer.exe") { ArgumentList = { f } })?.Dispose(); }
 
     // ---------------------------------------------------------------- the agent panel
 

@@ -122,7 +122,8 @@ public sealed class Terminals(Store store)
         {
             if (Find(s.Id) is { } w and not 0)
             {
-                if (!visible) Desktop.Current.Hide(w);
+                if (!Desktop.Current.OpensHidden) { if (!visible) Desktop.Current.Hide(w); }
+                else if (visible && Desktop.Current.HasScreen) Desktop.Current.Show(w);
                 return w;
             }
             await Task.Delay(50);
