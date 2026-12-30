@@ -137,4 +137,52 @@ public sealed class WindowTests
         Assert.Equal("claude-something-9", (await d.Build()).Item1.Agent!.Model);
         d.Done("");
     });
+
+    private static T Named<T>(FormDialog d, string name) where T : Control => d.GetVisualDescendants().OfType<T>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
+
+    [Fact]
+    public Task Models_come_from_the_cli_and_the_default_is_saved() => On("dark", "en", async (w, s) =>
+    {
+        s.Settings.Models["codex"] = "gpt-old";
+        s.Settings.CourierFolder = "";
+        var d = new SettingsDialog(s);
+        _ = w.Dialog(d);
+        d.Send = q => Task.FromResult(new Response { State = s, Models = q.Command == "models" ? [q.Id + "-a", q.Id + "-b"] : null });
+        await Settle();
+        var claude = Named<ComboBox>(d, "Claude Code");
+        Assert.Equal(3, claude.ItemCount);
+        claude.SelectedIndex = 2;
+        Assert.Equal("gpt-old", Named<ComboBox>(d, "Codex").Text); // it is not on the list, and stays
+        await Settle();
+        Shot(w, "models-dark");
+        var models = (await d.Build()).Item1.Settings!.Models;
+        Assert.Equal(("claude-b", "gpt-old", 2), (models["claude"], models["codex"], models.Count));
+        d.Done("");
+    });
+
+    [Fact]
+    public Task A_terminal_can_answer_a_conversation_with_its_own_permission() => On("dark", "en", async (w, s) =>
+    {
+        var d = new RoutesDialog(s, Talks());
+        _ = w.Dialog(d);
+        await Settle();
+        var ana = Named<ComboBox>(d, "Ana");
+        ana.SelectedIndex = ana.ItemCount - 1;
+        await Settle();
+        Assert.DoesNotContain(d.GetVisualDescendants().OfType<ComboBox>(), c => Avalonia.Automation.AutomationProperties.GetName(c) == "Permission: Ana" && c.IsVisible);
+        Assert.Equal("terminal:d0e1f2", (await d.Build()).Item1.Route!.Agent);
+        d.Done("");
+    });
+
+    [Fact]
+    public Task The_whole_disk_needs_a_second_click() => On("dark", "en", async (w, s) =>
+    {
+        var d = new TerminalDialog(s, null);
+        _ = w.Dialog(d);
+        await Settle();
+        Named<TextBox>(d, "Folder").Text = Path.GetPathRoot(Path.GetTempPath());
+        await Assert.ThrowsAsync<ArgumentException>(d.Build);
+        Assert.Equal("open", (await d.Build()).Item1.Command);
+        d.Done("");
+    });
 }

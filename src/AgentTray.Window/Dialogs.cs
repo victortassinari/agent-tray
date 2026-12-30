@@ -119,13 +119,29 @@ public abstract class FormDialog : UserControl
     protected ComboBox GroupPick(string? value) => Pick(Texts.T("Group", "Grupo"), State.Settings.Groups.Select(g => new Choice(g.Name, g.Name)).Prepend(new("", Texts.T("Automatic, by folder", "Automático, pela pasta"))), value ?? "");
     protected ComboBox CliPick(string? value) => Pick("CLI", (State.Clis.Count > 0 ? State.Clis : ["claude"]).Union(value is null ? [] : [value]).Select(c => new Choice(c, Row.CliLabel(c))), value ?? "claude");
 
+    /// <summary>What the CLI says it has, asked when the dialog is already on the screen. Any other name can be typed.</summary>
     protected ComboBox ModelPick(ComboBox cli, string? value)
     {
-        IEnumerable<Choice> For(string c) => (c == "claude" ? new[] { "opus", "sonnet", "haiku", "fable" } : []).Select(m => new Choice(m, m)).Prepend(new("", Texts.T("Default of the CLI", "Padrão do CLI")));
-        var m = Pick(Texts.T("Model", "Modelo"), For(ValueOf(cli)), value ?? "", true);
-        cli.SelectionChanged += (_, _) => { var l = For(ValueOf(cli)).ToList(); m.ItemsSource = l; m.SelectedIndex = 0; m.Text = l[0].Label; };
+        Choice None(string c) => new("", State.Settings.Models.GetValueOrDefault(c) is { } m ? $"{Texts.T("Default", "Padrão")}: {m}" : Texts.T("Default of the CLI", "Padrão do CLI"));
+        var m = Pick(Texts.T("Model", "Modelo"), [None(ValueOf(cli))], value ?? "", true);
+        cli.SelectionChanged += (_, _) => { m.ItemsSource = new List<Choice> { None(ValueOf(cli)) }; m.SelectedIndex = 0; m.Text = None(ValueOf(cli)).Label; Fill(m, () => ValueOf(cli), None); };
+        Fill(m, () => ValueOf(cli), None);
         return m;
     }
+
+    protected void Fill(ComboBox m, Func<string> cli, Func<string, Choice> none) => Dispatcher.UIThread.Post(async () =>
+    {
+        var of = cli();
+        List<string> models;
+        try { models = (await Send(new() { Command = "models", Id = of })).Models ?? []; }
+        catch (Exception e) when (e is TimeoutException or IOException) { return; }
+        if (cli() != of) return; // another one was chosen meanwhile
+        var (chosen, text) = (ValueOf(m), m.Text);
+        var list = models.Select(x => new Choice(x, x)).Prepend(none(of)).ToList();
+        m.ItemsSource = list;
+        m.SelectedItem = list.FirstOrDefault(x => x.Value == chosen);
+        m.Text = text;
+    });
 
     /// <summary>Only for who uses claude-swap, and only for Claude Code.</summary>
     protected ComboBox AccountPick(ComboBox cli, string? value)
@@ -153,6 +169,7 @@ public sealed class TerminalDialog : FormDialog
     private readonly TextBox _folder, _name;
     private readonly ComboBox _cli, _model, _permission, _group, _account, _host;
     private readonly CheckBox _startup, _hidden;
+    private bool _warned;
 
     public TerminalDialog(StateView? s, string? group) : base(s, Texts.T("New terminal", "Novo terminal"), Texts.T("Open", "Abrir"))
     {
@@ -173,6 +190,12 @@ public sealed class TerminalDialog : FormDialog
     {
         var host = OrNull(ValueOf(_host));
         if (host is null && !Directory.Exists(_folder.Text!)) throw new ArgumentException(Texts.T("Choose a folder that exists.", "Escolha uma pasta que exista."));
+        // The CLI will ask whether to trust it, and a yes there would be for the whole disk.
+        if (host is null && !_warned && Path.GetPathRoot(Path.GetFullPath(_folder.Text!)) == Path.GetFullPath(_folder.Text!))
+        {
+            _warned = true;
+            throw new ArgumentException(Texts.T("This is the whole disk. Choose the folder of the project, or press Open again if that is what you want.", "Isto é o disco inteiro. Escolha a pasta do projeto, ou clique em Abrir de novo se for isso mesmo."));
+        }
         return Task.FromResult((new Request
         {
             Command = "open", Flag = _hidden.IsChecked == true,
@@ -275,8 +298,9 @@ public sealed class RoutesDialog : FormDialog
 
     public RoutesDialog(StateView? s, List<ConversationView> conversations) : base(s, Texts.T("Conversations", "Conversas"), Texts.T("Save", "Salvar"), 620)
     {
-        Note(Texts.T("Choose the agent of each conversation. What arrives there wakes it, even with its terminal closed, and the answer goes back to the same place.", "Escolha o agente de cada conversa. O que chegar lá o acorda, mesmo com o terminal fechado, e a resposta volta para o mesmo lugar."));
+        Note(Texts.T("Choose the agent of each conversation. What arrives there wakes it, and the answer goes back to the same place. A Claude Code terminal can be chosen too: the message is typed in it when it is free, and it is opened if it is closed.", "Escolha o agente de cada conversa. O que chegar lá o acorda, e a resposta volta para o mesmo lugar. Um terminal do Claude Code também pode ser escolhido: a mensagem é digitada nele quando estiver livre, e ele é aberto se estiver fechado."));
         var agents = State.Items.Where(i => i.Kind == "agent").Select(i => new Choice(i.Id, i.Name)).ToList();
+        var terminals = State.Items.Where(i => i is { Kind: "terminal", Saved: true, Cli: "claude", Host: null }).Select(i => new Choice("terminal:" + i.Id, $"{i.Name} ({Texts.T("terminal", "terminal")})")).ToList();
         foreach (var account in conversations.GroupBy(c => c.Account))
         {
             var f = account.First();
@@ -291,8 +315,12 @@ public sealed class RoutesDialog : FormDialog
                 } };
                 limit.SelectedIndex = c.Permission switch { Permissions.Auto => 1, Permissions.Safe => 2, _ => 0 };
                 AutomationProperties.SetName(limit, $"{Texts.T("Permission", "Permissão")}: {name}");
-                var choices = agents.Prepend(new("", Texts.T("Nobody", "Ninguém"))).ToList();
+                var choices = agents.Concat(c.Kind == "others" ? [] : terminals).Prepend(new("", Texts.T("Nobody", "Ninguém"))).ToList();
                 var agent = new ComboBox { ItemsSource = choices, Classes = { "field" }, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = choices.FirstOrDefault(a => a.Value == c.Agent) ?? choices[0] };
+                // A terminal keeps the permission it was opened with.
+                void Look() { limit.IsVisible = c.Kind != "others" && !ValueOf(agent).StartsWith("terminal:"); if (!limit.IsVisible) limit.SelectedIndex = 0; }
+                agent.SelectionChanged += (_, _) => Look();
+                Look();
                 Field(name, agent, c.Kind == "others" ? Texts.T("Strangers included. Only an agent for customer service, which touches nothing on this computer.", "Inclui desconhecidos. Só um agente de atendimento, que não toca em nada deste computador.") : null, limit);
                 _lines.Add((c, agent, limit));
             }
@@ -387,6 +415,7 @@ public sealed class SettingsDialog : FormDialog
     private readonly CheckBox _windows, _restore, _hidden;
     private readonly TextBox _agents, _courier;
     private readonly ComboBox _theme, _language;
+    private readonly Dictionary<string, ComboBox> _models = [];
 
     public SettingsDialog(StateView? s) : base(s, Texts.T("Settings", "Configurações"), Texts.T("Save", "Salvar"), 520)
     {
@@ -399,6 +428,14 @@ public sealed class SettingsDialog : FormDialog
         _language = Pick(Texts.T("Language (after reopening)", "Idioma (ao reabrir)"), [new("system", Texts.T("Same as the system", "Igual ao sistema")), new("en", "English"), new("pt", "Português")], x.Language);
         _agents = FolderField(Texts.T("Agents folder", "Pasta dos agentes"), x.AgentsFolder);
         _courier = FolderField(Texts.T("whatsapp-agent-courier folder (optional)", "Pasta do whatsapp-agent-courier (opcional)"), x.CourierFolder);
+        Heading(Texts.T("Default models", "Modelos padrão"));
+        Note(Texts.T("For agents and new terminals that do not choose one.", "Para agentes e terminais novos que não escolhem um."));
+        foreach (var c in State.Clis)
+        {
+            Choice None(string _) => new("", Texts.T("Default of the CLI", "Padrão do CLI"));
+            var m = _models[c] = Pick(Row.CliLabel(c), [None(c)], x.Models.GetValueOrDefault(c) ?? "", true);
+            Fill(m, () => c, None);
+        }
     }
 
     protected internal override async Task<(Request, string)> Build()
@@ -406,6 +443,7 @@ public sealed class SettingsDialog : FormDialog
         var x = (await Send(new() { Command = "state" })).State!.Settings;
         (x.RestoreSessions, x.RestoreHidden, x.Theme, x.Language) = (_restore.IsChecked == true, _hidden.IsChecked == true, ValueOf(_theme), ValueOf(_language));
         (x.AgentsFolder, x.CourierFolder) = (_agents.Text!.Trim(), _courier.Text!.Trim());
+        foreach (var (cli, m) in _models) if (OrNull(ValueOf(m)) is { } chosen) x.Models[cli] = chosen; else x.Models.Remove(cli);
         if (x.CourierFolder.Length > 0 && !File.Exists(Path.Combine(x.CourierFolder, "client", "courier.py"))) throw new ArgumentException(Texts.T("whatsapp-agent-courier is not in this folder.", "O whatsapp-agent-courier não está nessa pasta."));
         if (_windows.IsChecked != State.StartsWithWindows) await Send(new() { Command = "startup", Flag = _windows.IsChecked == true });
         App.UseTheme(x.Theme);

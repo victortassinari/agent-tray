@@ -18,15 +18,21 @@ public sealed class Agent
     private readonly LinkedList<ActivityEntry> _activity = [];
     private Process? _running;
     private bool _stopped;
+    private string? _runningFrom;
     private Task _loop = Task.CompletedTask;
+    private Task _sending = Task.CompletedTask;
 
     public string Folder { get; }
     public string Id { get; }
     public AgentConfig Config { get; private set; } = new();
     public string? Problem { get; private set; }
     public string Doing { get; private set; } = "";
-    /// <summary>Sends an answer back to where the message came from.</summary>
-    public Func<QueuedMessage, string, bool, Task>? Reply { get; set; }
+    /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
+    public Func<QueuedMessage, string, bool, Task<bool>>? Reply { get; set; }
+    /// <summary>The model of a CLI when the agent does not choose one.</summary>
+    internal Func<string, string?> DefaultModel { get; set; } = _ => null;
+    /// <summary>How long until an answer that did not go out is tried again.</summary>
+    internal TimeSpan RetryAfter { get; set; } = TimeSpan.FromSeconds(10);
 
     public Agent(Store store, string folder)
     {
@@ -79,7 +85,58 @@ public sealed class Agent
     public void Wake()
     {
         lock (_lock)
+        {
             if (_loop.IsCompleted && _state.Queue.Count > 0 && Config.Enabled && Problem is null) _loop = Task.Run(Work);
+            if (_sending.IsCompleted && _state.Answers.Count > 0 && Reply is not null) _sending = Task.Run(Send);
+        }
+    }
+
+    /// <summary>Leaves an answer to be sent, without waiting for it.</summary>
+    internal void Say(QueuedMessage to, string text, bool voice = false)
+    {
+        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now }); Save(); }
+        Wake();
+    }
+
+    /// <summary>One at a time and in order. What was already sent of a long answer is not sent again.</summary>
+    private async Task Send()
+    {
+        var wait = RetryAfter;
+        while (true)
+        {
+            Answer a;
+            lock (_lock)
+            {
+                if (_state.Answers.Count == 0) { _sending = Task.CompletedTask; return; }
+                a = _state.Answers[0];
+            }
+            var voice = a.Voice && a.Text.Length <= 1000;
+            var part = voice ? a.Text : Courier.Split(a.Text).FirstOrDefault() ?? "";
+            try
+            {
+                var sent = part.Length == 0 || await Reply!(a.To, part, voice);
+                if (!sent && !voice) Note("error", $"The answer was refused by the courier: {Short(a.Text, 200)}");
+                lock (_lock)
+                {
+                    if (voice && !sent) a.Voice = false; // the same answer, in writing
+                    else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) _state.Answers.Remove(a);
+                    Save();
+                }
+                wait = RetryAfter;
+            }
+            catch (Exception e)
+            {
+                if (DateTimeOffset.Now - a.At > TimeSpan.FromDays(1))
+                {
+                    Note("error", $"The answer was not sent in a day: {e.Message}");
+                    lock (_lock) { _state.Answers.Remove(a); Save(); }
+                    continue;
+                }
+                if (wait == RetryAfter) Note("error", $"The answer was not sent yet, it will be tried again: {e.Message}");
+                await Task.Delay(wait);
+                wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, TimeSpan.FromMinutes(10).Ticks));
+            }
+        }
     }
 
     /// <summary>The next message starts another conversation: the one of a route, or all of them.</summary>
@@ -88,7 +145,7 @@ public sealed class Agent
         lock (_lock)
         {
             if (from is not { Length: > 0 }) _state.SessionId = null;
-            if (from is null) _state.Sessions.Clear(); else _state.Sessions.Remove(from);
+            if (from is null) _state.Sessions.Clear(); else { _state.Sessions.Remove(from); _state.Sessions.Remove(from + TalkOnly); }
             Save();
         }
         Note("info", "New conversation");
@@ -117,15 +174,16 @@ public sealed class Agent
         if (_state.Day != today) (_state.Day, _state.Tokens, _state.Messages) = (today, 0, []);
     }
 
-    /// <summary>Stops what is running and forgets the queue.</summary>
-    public bool Stop()
+    /// <summary>Stops what is running and forgets the queue: all of it, or only what came from one conversation.</summary>
+    public bool Stop(string? from = null)
     {
         lock (_lock)
         {
-            var had = _running is not null || _state.Queue.Count > 0;
-            _state.Queue.Clear();
+            var mine = _running is not null && (from is null || _runningFrom == from);
+            var had = _state.Queue.RemoveAll(m => from is null || m.From == from) > 0 || mine;
             Save();
-            _stopped = _running is not null;
+            if (!mine) return had;
+            _stopped = true;
             try { _running?.Kill(true); } catch (InvalidOperationException) { /* ended by itself */ }
             return had;
         }
@@ -137,14 +195,18 @@ public sealed class Agent
         {
             List<QueuedMessage> batch;
             string? session;
+            var full = false;
             bool cut;
             lock (_lock)
             {
+                if (_state.Queue.RemoveAll(m => m.Guest && !Serves) > 0) Save(); // it stopped serving other people meanwhile
                 if (_state.Queue.Count == 0 || !Config.Enabled) { _loop = Task.CompletedTask; return; }
                 // What arrived together is answered together: one run instead of several.
                 var head = _state.Queue[0];
                 batch = _state.Queue.TakeWhile(m => m.Reply == head.Reply && m.From == head.From && m.Permission == head.Permission).ToList();
-                session = head.From.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(head.From);
+                var key = SessionKey(head);
+                session = key.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(key);
+                if (Serves) { NewDay(); full = _state.Tokens >= Config.Service!.TokensPerDay; }
                 cut = batch.Any(m => m.Begun);
                 foreach (var m in batch) m.Begun = true;
                 Save();
@@ -155,6 +217,7 @@ public sealed class Agent
             var failed = false;
             try
             {
+                if (full) throw new OverLimit();
                 if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
                 var r = await Run(prompt, session, batch[0]);
                 if (r.Error is not null && session is not null && !r.Started && !_stopped)
@@ -166,30 +229,43 @@ public sealed class Agent
                 failed = r.Error is not null;
                 text = r.Error ?? r.Text;
             }
+            catch (OverLimit) { text = LimitText; }
             catch (Exception e) { failed = true; text = e.Message; }
             bool stopped;
+            var reply = batch[0].Reply && text.Trim() is { Length: > 0 } t && t != "[silent]";
+            var answer = text.Trim();
+            // A customer does not read what went wrong here.
+            if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
+            else if (failed) answer = $"⚠️ {Short(answer, 400)}";
             lock (_lock)
             {
                 stopped = _stopped;
                 _stopped = false;
                 _state.Queue.RemoveAll(batch.Contains);
+                // In the same write: a crash here neither repeats the work nor loses the answer.
+                if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now });
                 _state.LastRun = DateTimeOffset.Now;
                 _state.Runs++;
                 Save();
             }
             if (stopped) { Note("info", "Stopped"); continue; }
             Note(failed ? "error" : "out", text);
-            if (batch[0].Reply && Reply is not null && text.Trim() is { Length: > 0 } answer && answer != "[silent]")
-                try
-                {
-                    // A customer does not read what went wrong here.
-                    if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
-                    else if (failed) answer = $"⚠️ {Short(answer, 400)}";
-                    await Reply(batch[0], answer, !failed && batch.Any(m => m.Voice));
-                }
-                catch (Exception e) { Note("error", $"The answer was not sent: {e.Message}"); }
+            Wake();
         }
     }
+
+    private sealed class OverLimit : Exception;
+
+    private const string TalkOnly = "|talk";
+    /// <summary>
+    /// Someone who may only read, or a conversation limited to that, gets an agent that only talks. "Safe" for the person of this computer is something
+    /// else: files can still be read, and their contents would go out in the answer.
+    /// </summary>
+    private bool OnlyTalks(string? permission) => Serves || permission == Permissions.Safe;
+    /// <summary>Apart from the one that works: what a tool showed there is not for whoever only talks.</summary>
+    private string SessionKey(QueuedMessage m) => !Serves && m.Permission == Permissions.Safe ? m.From + TalkOnly : m.From;
+    internal string LimitText => Config.Service is { LimitText.Length: > 0 } s ? s.LimitText
+        : Texts.T("That is all I can answer today. A person will see your message.", "Por hoje não consigo responder mais. Uma pessoa vai ver a sua mensagem.");
 
     private readonly record struct Outcome(string Text, string? Error, bool Started);
 
@@ -198,25 +274,33 @@ public sealed class Agent
     {
         var cli = Cli.Get(Config.Cli);
         var config = Config;
-        if (Config.McpConfig is { Length: > 0 } mcp && Serves && !Path.IsPathFullyQualified(mcp)) (config = Config.Copy()).McpConfig = Path.Combine(Folder, mcp);
+        if (string.IsNullOrWhiteSpace(config.Model) && DefaultModel(config.Cli) is { Length: > 0 } model) (config = config.Copy()).Model = model;
+        if (Config.McpConfig is { Length: > 0 } mcp && Serves && !Path.IsPathFullyQualified(mcp)) (config = config.Copy()).McpConfig = Path.Combine(Folder, mcp);
         if (permission is not null && Permissions.Rank(permission) < Permissions.Rank(Config.Permission)) (config = config.Copy()).Permission = permission;
-        var c = !Serves ? cli.Run(config, prompt, session)
+        if (OnlyTalks(permission) && cli.PersonalRules is { } file) throw new InvalidOperationException(Personal(cli, file));
+        // The tools of an agent for other people were chosen for them. The ones of any other agent are of its owner.
+        if (!Serves && OnlyTalks(permission)) (config = config.Copy()).McpConfig = null;
+        var c = !OnlyTalks(permission) ? cli.Run(config, prompt, session)
             : cli.RunService(config, File.Exists(Path.Combine(Folder, "AGENTS.md")) ? Store.ReadShared(Path.Combine(Folder, "AGENTS.md")) : Config.Description, prompt, session)
-                ?? throw new InvalidOperationException($"{cli.Label} cannot serve other people: it was not proven that it stays away from the computer. Use Claude Code, Codex or opencode.");
+                ?? throw new InvalidOperationException($"{cli.Label} cannot only talk: it was not proven that it stays away from the computer. For someone who may only read, or for other people, use Claude Code, Codex or opencode.");
         return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
     }
+
+    internal static string Personal(Cli cli, string file) => $"{cli.Label} always reads {file}, so other people could see what you wrote there. Empty that file, or use Claude Code for this agent.";
 
     private async Task<Outcome> Run(string prompt, string? session, QueuedMessage from)
     {
         var cli = Cli.Get(Config.Cli);
-        var serves = Serves;
+        var talks = OnlyTalks(from.Permission);
         var c = Command(prompt, session, from.Permission);
         using var p = new Process { StartInfo = StartInfo(c, Folder) };
         foreach (var (k, v) in c.Environment ?? []) p.StartInfo.Environment[k] = v;
         p.StartInfo.Environment["AGENT_TRAY_AGENT"] = Id;
         // A session that started this program does not pass its identity on to the agent.
         foreach (var k in p.StartInfo.Environment.Keys.Where(k => k.StartsWith("CLAUDECODE") || k.StartsWith("CLAUDE_CODE_S")).ToList()) p.StartInfo.Environment.Remove(k);
-        lock (_lock) { p.Start(); _running = p; }
+        lock (_lock) { p.Start(); (_running, _runningFrom) = (p, from.From); }
+        long spent = 0;
+        var size = prompt.Length;
         Doing = "";
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(Math.Clamp(Config.TimeoutMinutes, 1, 24 * 60)));
         using var _ = limit.Token.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
@@ -239,7 +323,7 @@ public sealed class Agent
                 try
                 {
                     using var j = JsonDocument.Parse(line);
-                    if (serves && cli.Escaped(j.RootElement))
+                    if (talks && cli.Escaped(j.RootElement))
                     {
                         try { p.Kill(true); } catch (InvalidOperationException) { }
                         return new("", "Stopped: it had a tool that an agent for other people cannot have.", true);
@@ -247,8 +331,9 @@ public sealed class Agent
                     e = cli.Read(j.RootElement);
                 }
                 catch (JsonException) { continue; }
-                if (e.SessionId is not null) Remember(e.SessionId, from.From);
-                if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; }
+                if (e.SessionId is not null) Remember(e.SessionId, SessionKey(from));
+                if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; }
+                size += e.Text?.Length ?? 0;
                 if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; started = true; }
                 if (e.Tool is not null) { Doing = e.Tool; started = true; Note("tool", e.Tool); }
                 if (e.Final is not null) { final = e.Final; error = null; }
@@ -261,7 +346,16 @@ public sealed class Agent
             if (error is null && p.ExitCode != 0 && text.Length == 0) error = Short((await errors).Trim() is { Length: > 0 } s ? s : $"exit code {p.ExitCode}", 400);
             return new(text.Trim(), error, started);
         }
-        finally { lock (_lock) _running = null; Doing = ""; }
+        finally
+        {
+            lock (_lock)
+            {
+                (_running, _runningFrom) = (null, null);
+                // Killed before saying what it spent: a guess from above, or a limit would be free to go around.
+                if (Serves && spent == 0) { NewDay(); _state.Tokens += size / 3 + 5000; Save(); }
+            }
+            Doing = "";
+        }
     }
 
     internal static ProcessStartInfo StartInfo(RunCommand c, string folder)

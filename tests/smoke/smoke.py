@@ -9,8 +9,10 @@ base = pathlib.Path(tempfile.mkdtemp(prefix="agent-tray-", dir=os.environ.get("R
 home, shop, programs = base / "data", base / "my shop", base / "bin"
 for d in (home, shop, programs):
     d.mkdir()
+(base / "courier" / "client").mkdir(parents=True)
+shutil.copy(pathlib.Path(__file__).with_name("courier.py"), base / "courier" / "client" / "courier.py")
 subprocess.run(["cc", "-o", programs / "claude", pathlib.Path(__file__).with_name("claude.c")], check=True)
-(home / "settings.json").write_text(json.dumps({"agentsFolder": str(base / "agents"), "restoreHidden": False, "language": "en"}))
+(home / "settings.json").write_text(json.dumps({"agentsFolder": str(base / "agents"), "courierFolder": str(base / "courier"), "restoreHidden": False, "language": "en"}))
 # The program asks the shell of the person for PATH, so the stand-in goes where that is read.
 os.environ.update(AGENT_TRAY_HOME=str(home), PATH=f"{programs}:{os.environ['PATH']}")
 
@@ -63,6 +65,18 @@ try:
     picture("2 one hidden")
     atray("show", ids["first"])
     until("the first is back", lambda: terminals()[ids["first"]].get("visible"))
+
+    atray("route", "bot", "team", "terminal:" + ids["second"])
+    text = "is it \"ready\"? ção; $HOME `x` " + "long " * 60
+    (home / "courier").mkdir(exist_ok=True)
+    (home / "courier" / "1.tmp").write_text(json.dumps({"id": "m1", "authority": "owner", "conversation": "team", "text": text, "for": None}, ensure_ascii=False), encoding="utf-8")
+    (home / "courier" / "1.tmp").rename(home / "courier" / "1.in")
+    typed = pathlib.Path.home() / ".claude" / f"typed-{before['second']}.txt"
+    line = until("the message is typed in its terminal", lambda: typed.exists() and typed.read_text(encoding="utf-8"))
+    assert text.replace('"', '\\"') in line and line.count("\n") == 1, line
+    atray("reply", line.split(" reply ")[1][:6], "it is")
+    assert json.loads((home / "courier" / "sent.txt").read_text())[-1] == "it is"
+    atray("route", "bot", "team", "--remove")
 
     subprocess.Popen([app / "AgentTray.Window"], stdout=(out / "window.log").open("w"), stderr=subprocess.STDOUT)
     time.sleep(12)

@@ -60,11 +60,46 @@ public abstract class Cli
     /// read a file. Null where that was not proven.
     /// </summary>
     public virtual RunCommand? RunService(AgentConfig a, string rules, string prompt, string? sessionId) => null;
+    /// <summary>A file with instructions of the person that this CLI always reads, and that would show in what it says to others. Null when there is none.</summary>
+    public virtual string? PersonalRules => null;
+    protected static string? Written(string folder, params string[] names) => names.Select(n => Path.Combine(folder, n)).FirstOrDefault(f => File.Exists(f) && Store.ReadShared(f).Trim().Length > 0);
+    protected static string Home(params string[] parts) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. parts]);
+
     /// <summary>In service, a line that shows it reached something it should not. The run ends there and nothing is answered.</summary>
     public virtual bool Escaped(JsonElement line) => false;
     /// <summary>Arguments for a person's terminal. <paramref name="fork"/> opens a copy, so as not to fight with an agent that uses the session.</summary>
     public abstract List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false);
     public abstract RunEvent Read(JsonElement line);
+
+    /// <summary>The models it says it has, as <c>--model</c> takes them. Empty when it cannot say.</summary>
+    public virtual Task<List<string>> Models() => Task.FromResult<List<string>>([]);
+
+    protected async Task<string> Ask(params string[] args)
+    {
+        using var p = new System.Diagnostics.Process { StartInfo = Agent.StartInfo(new(Exe, [.. args], null), Path.GetTempPath()) };
+        p.Start();
+        p.StandardInput.Close();
+        _ = p.StandardError.ReadToEndAsync();
+        var output = p.StandardOutput.ReadToEndAsync();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        try { await p.WaitForExitAsync(limit.Token); } catch (OperationCanceledException) { p.Kill(true); return ""; }
+        return await output;
+    }
+
+    internal static List<string> CodexModels(string json)
+    {
+        using var j = JsonDocument.Parse(json);
+        return [.. j.RootElement.GetProperty("models").EnumerateArray().Where(m => Str(m, "visibility") != "hide").Select(m => Str(m, "slug")).OfType<string>()];
+    }
+    internal static List<string> GrokModels(string text) => [.. text.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("- ") || l.StartsWith("* ")).Select(l => l[2..].Split(' ')[0])];
+    internal static List<string> AntigravityModels(string text) => [.. text.Split('\n').Where(l => l.Contains('\t')).Select(l => l.Split('\t')[0].Trim())];
+    /// <summary>Its models are the ones of its settings file.</summary>
+    internal static List<string> QwenModels(string json)
+    {
+        using var j = JsonDocument.Parse(json, new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        return !j.RootElement.TryGetProperty("modelProviders", out var p) || p.ValueKind != JsonValueKind.Object ? []
+            : [.. p.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Array).SelectMany(x => x.Value.EnumerateArray()).Select(m => Str(m, "id")).OfType<string>().Distinct()];
+    }
 
     /// <summary>Is this command line a session with a person in front of it?</summary>
     public bool IsTerminal(IReadOnlyList<string> args) => !args.Skip(1).Any(a => Headless.Contains(a.Split('=')[0]));
@@ -108,7 +143,7 @@ public abstract class Cli
                 var result = Str(e, "result");
                 var failed = e.TryGetProperty("is_error", out var x) && x.ValueKind == JsonValueKind.True;
                 var tokens = e.TryGetProperty("usage", out var u) ? Sum(u, "input_tokens", "output_tokens", "cache_creation_input_tokens") : 0;
-                return failed ? new(session, Error: result ?? Str(e, "subtype") ?? "error", Tokens: tokens) : new(session, Final: result ?? "", Tokens: tokens);
+                return failed ? new(session, Error: result ?? Str(e, "error", "message") ?? Str(e, "subtype") ?? "error", Tokens: tokens) : new(session, Final: result ?? "", Tokens: tokens);
             default:
                 return new(session);
         }
@@ -119,6 +154,8 @@ public abstract class Cli
         public override string Id => "claude";
         public override string Label => "Claude Code";
         protected override string[] Headless => ["-p", "--print", "mcp", "daemon", "agents", "attach", "logs", "--bg", "--background", "update", "doctor", "plugin"];
+        /// <summary>It has no list, but these names always mean the newest of each.</summary>
+        public override Task<List<string>> Models() => Task.FromResult<List<string>>(["opus", "sonnet", "haiku", "fable"]);
 
         public override RunCommand Run(AgentConfig a, string prompt, string? sessionId)
         {
@@ -180,7 +217,8 @@ public abstract class Cli
     {
         public override string Id => "codex";
         public override string Label => "Codex";
-        protected override string[] Headless => ["exec", "e", "mcp", "mcp-server", "app-server", "login", "logout", "update", "sandbox"];
+        protected override string[] Headless => ["exec", "e", "mcp", "mcp-server", "app-server", "login", "logout", "update", "sandbox", "debug"];
+        public override async Task<List<string>> Models() => CodexModels(await Ask("debug", "models"));
 
         public override RunCommand Run(AgentConfig a, string prompt, string? sessionId)
         {
@@ -203,6 +241,8 @@ public abstract class Cli
             if (permission == Permissions.Full) r.Add("--dangerously-bypass-approvals-and-sandbox");
             return r;
         }
+
+        public override string? PersonalRules => Written(Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } h ? h : Home(".codex"), "AGENTS.override.md", "AGENTS.md");
 
         private static readonly string[] Off =
         [
@@ -246,6 +286,7 @@ public abstract class Cli
         public override string Id => "opencode";
         public override string Label => "opencode";
         protected override string[] Headless => ["run", "serve", "web", "acp", "mcp", "auth", "stats", "upgrade", "models"];
+        public override async Task<List<string>> Models() => [.. (await Ask("models")).Split('\n').Select(l => l.Trim()).Where(l => l.Contains('/') && !l.Contains(' '))];
 
         public override RunCommand Run(AgentConfig a, string prompt, string? sessionId)
         {
@@ -271,8 +312,10 @@ public abstract class Cli
             List<string> r = ["run", "--standalone", "--format", "json"];
             Add(r, "--session", sessionId);
             Add(r, "--model", a.Model);
-            return new(Exe, r, prompt, new() { ["OPENCODE_CONFIG_CONTENT"] = """{"permission":{"*":"deny"}}""" });
+            return new(Exe, r, prompt, new() { ["OPENCODE_CONFIG_CONTENT"] = """{"permission":{"*":"deny"}}""", ["OPENCODE_DISABLE_CLAUDE_CODE"] = "1" });
         }
+
+        public override string? PersonalRules => Written(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } h ? Path.Combine(h, "opencode") : Home(".config", "opencode"), "AGENTS.md");
 
         /// <summary>It may ask for a tool that does not exist, and hear no. One that worked is another matter.</summary>
         public override bool Escaped(JsonElement e) => Str(e, "type") == "tool_use" && Str(e, "part", "state", "status") == "completed";
@@ -291,7 +334,8 @@ public abstract class Cli
     {
         public override string Id => "grok";
         public override string Label => "Grok";
-        protected override string[] Headless => ["-p", "--single", "--prompt-file", "--prompt-json", "agent", "agent-host", "leader", "worker", "mcp", "update", "login"];
+        protected override string[] Headless => ["-p", "--single", "--prompt-file", "--prompt-json", "agent", "agent-host", "leader", "worker", "mcp", "update", "login", "models"];
+        public override async Task<List<string>> Models() => GrokModels(await Ask("models"));
 
         public override RunCommand Run(AgentConfig a, string prompt, string? sessionId)
         {
@@ -330,6 +374,11 @@ public abstract class Cli
         public override string Id => "qwen";
         public override string Label => "Qwen Code";
         protected override string[] Headless => ["-p", "--prompt", "-o", "--output-format", "mcp", "serve", "sessions", "agents", "extensions"];
+        public override Task<List<string>> Models()
+        {
+            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".qwen", "settings.json");
+            return Task.FromResult(File.Exists(file) ? QwenModels(Store.ReadShared(file)) : []);
+        }
 
         public override RunCommand Run(AgentConfig a, string prompt, string? sessionId)
         {
@@ -365,6 +414,7 @@ public abstract class Cli
         public override string Id => "agy";
         public override string Label => "Antigravity";
         protected override string[] Headless => ["-p", "--print", "--prompt", "acp", "mcp", "mic-serve", "--hub", "models", "update", "login"];
+        public override async Task<List<string>> Models() => AntigravityModels(await Ask("models"));
 
         public override RunCommand Run(AgentConfig a, string prompt, string? sessionId)
         {

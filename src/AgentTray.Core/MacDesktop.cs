@@ -173,6 +173,16 @@ public sealed partial class MacDesktop : Desktop
             ? "Allow Agent Tray to control Terminal in System Settings, Privacy & Security, Automation." : $"Terminal: {Agent.Short(errors.Result.Trim(), 200)}");
     }
 
+    public override void Type(nint h, int pid, string line)
+    {
+        if (h <= 0) h = HostOf(pid);
+        if (h <= 0) throw new InvalidOperationException("The window of the terminal was not found.");
+        void Do(string text) => Script("on run argv\ntell application \"Terminal\" to do script (item 1 of argv) in selected tab of window id " + h + "\nend run", false, text);
+        Do(line);
+        Thread.Sleep(500);
+        Do(""); // the Enter that came with the text may have been taken as part of it
+    }
+
     private void OnWindow(nint id, string action)
     {
         Script($"tell application \"Terminal\"\n{action.Replace("@", $"window id {id}")}\nend tell");
@@ -187,7 +197,15 @@ public sealed partial class MacDesktop : Desktop
     public override bool IsWindowVisible(nint h) => h < 0 ? OnApp(h, "String(!a.isHidden)") == "true" : Windows().Any(w => w.Id == h && w.Visible);
     public override void Hide(nint h) { if (h < 0) OnApp(h, "a.hide; ''"); else OnWindow(h, "set visible of @ to false"); }
     public override void Show(nint h) { if (h < 0) OnApp(h, "a.unhide; a.activateWithOptions(2); ''"); else OnWindow(h, "set visible of @ to true\nset miniaturized of @ to false\nset index of @ to 1\nactivate"); }
-    public override void Close(nint h) { if (h > 0) OnWindow(h, "close @"); }
+    public override void Close(nint h)
+    {
+        if (h <= 0) return;
+        // With a program inside, Terminal would ask before closing, and nobody may be looking.
+        foreach (var tty in Windows(true).FirstOrDefault(w => w.Id == h)?.Ttys ?? [])
+            Process.Start("/usr/bin/pkill", ["-HUP", "-t", tty.Replace("/dev/", "")])?.WaitForExit(5000);
+        Thread.Sleep(500);
+        OnWindow(h, "close @ saving no");
+    }
 
     public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
     {

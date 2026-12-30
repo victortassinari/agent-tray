@@ -167,6 +167,15 @@ public sealed partial class LinuxDesktop : Desktop
 
     public override void Close(nint h) { if (h > 0) { Tmux("kill-session", "-t", "=" + IdOf(h)); Forget(); } }
 
+    public override void Type(nint h, int pid, string line)
+    {
+        if (h <= 0) throw new InvalidOperationException("Only a terminal opened by Agent Tray can receive messages here.");
+        var id = $"={IdOf(h)}:";
+        if (Tmux("send-keys", "-t", id, "-l", "--", line) is { Code: not 0 } r) throw new InvalidOperationException($"tmux: {Agent.Short(r.Error, 200)}");
+        Thread.Sleep(500); // an Enter that comes along with the text would be part of it
+        Tmux("send-keys", "-t", id, "Enter");
+    }
+
     private static string[] Attach(string id) => ["-L", Socket, "attach-session", "-t", "=" + id];
 
     public override (string Exe, List<string> Args)? AttachCommand(string id) => Open(true).ContainsKey(id) ? (TmuxExe, [.. Attach(id)]) : null;

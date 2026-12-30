@@ -1,15 +1,15 @@
 # Agents
 
-An agent is a folder inside your agents folder (`%USERPROFILE%\agents`, or the one in Settings):
+An agent is a folder inside your agents folder (`agents`, in your user folder, or the one in Settings):
 
 ```text
-agents\
-  home\
+agents/
+  home/
     agent.json          name, group, CLI, model, permission, WhatsApp, browser
     AGENTS.md           its rules, read by every CLI
     CLAUDE.md           points Claude Code to AGENTS.md
-    .claude\skills\     skills for Claude Code
-    .agents\skills\     skills for the other CLIs
+    .claude/skills/     skills for Claude Code
+    .agents/skills/     skills for the other CLIs
 ```
 
 Create one with **Add, New agent**, or write the folder by hand: it shows up in up to 10 seconds, and so do later changes.
@@ -39,7 +39,9 @@ Create one with **Add, New agent**, or write the folder by hand: it shows up in 
 | `permission` | see below |
 | `mcpConfig` | Claude Code only: loads just the servers in this file, which saves tokens |
 | `extraArgs` | more options for the CLI |
-| `inbox` | the WhatsApp conversation it answers: [whatsapp.md](whatsapp.md) |
+| `account` | a claude-swap account, `folder` for the one mapped to the folder, or empty for the active one |
+| `inbox` | its own WhatsApp conversation: [whatsapp.md](whatsapp.md) |
+| `service` | [customer service](#customer-service) |
 | `browser.port` | lets a program control this browser, for example the Playwright MCP |
 
 ## How it runs
@@ -63,6 +65,27 @@ There is nobody at the screen to approve anything, so each level says what happe
 | `full` | everything runs. Only for an agent that nobody else can talk to |
 
 The exact behavior belongs to each CLI. In particular, for Qwen Code `safe` is its default mode.
+
+## Customer service
+
+An agent for people you do not know. It uses the CLI you already have, without an API key:
+
+```bash
+atray new-agent "Front desk" --cli claude --model haiku --service on --messages-per-day 40 --tokens-per-day 500000
+```
+
+Write in its `AGENTS.md` what it knows and how it should talk. What it gets:
+
+- **Only words.** The CLI runs without files, commands, browser, plugins or your personal settings, whatever `permission` says. If a tool that should
+  not be there shows up, the run is stopped and nothing is answered.
+- **Separate conversations.** Nobody sees what another person wrote.
+- **Limits.** Messages a day for each person, and tokens a day for everyone. Over the limit, it says so once and stays quiet until the next day.
+- **Only the tools you give it**, and only with Claude Code: the servers in the file of `mcpConfig`. Anyone who writes to it can make it use them, so
+  they must be safe for a stranger, like a search of your catalog.
+
+It works with Claude Code, Codex and opencode, which were tested by asking them, as a customer, to read a file. The others are refused. It is a simple
+protection, by turning the tools of the CLI off, and not a separate machine: do not put secrets in `AGENTS.md`, since a clever customer may get it to
+repeat them.
 
 ## A browser of its own
 

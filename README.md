@@ -2,80 +2,85 @@
 
 [Português](README.pt-BR.md)
 
-One icon next to the clock for all your coding agents. Agent Tray keeps the terminals of Claude Code, Codex, opencode, Grok, Antigravity and Qwen Code
-at hand, hides them without stopping them, brings them back after a restart, and gives you a folder of personal agents that only spend tokens when
-someone talks to them.
+One icon next to the clock for all your coding agents, on Windows, macOS and Linux. Agent Tray keeps the terminals of Claude Code, Codex, opencode,
+Grok, Antigravity and Qwen Code at hand, hides them without stopping them, brings each one back to its own conversation after a restart, and gives you a
+folder of personal agents that only spend tokens when someone talks to them.
 
 ![Agent Tray showing two agents and four terminals, in groups](docs/images/window-dark.png)
-
-Works on **Windows 10 and 11**. A macOS version is [planned](#roadmap).
 
 ## What it does
 
 - **Finds your sessions.** Every agent terminal that is open shows up by name, with its state: working, ready or waiting for you.
 - **Hides terminals.** The window disappears and the session keeps running. One click brings it back.
-- **Survives a restart.** After the computer restarts, the terminals that were open come back, each resuming its own conversation.
-- **Groups.** Put sessions in groups like Personal or Work, by hand or by folder. Each group is a submenu of the icon.
+- **Survives a restart.** The terminals that were open come back, each in its own conversation, even with several in the same folder.
+- **Several accounts, if you want.** With [claude-swap](https://github.com/realiti4/claude-swap), each terminal or agent has its account and returns to it.
+- **Other computers.** A terminal can run on a server through SSH, with the agent that is installed there.
 - **Agents.** Each agent is a folder with its own rules, skills, model and permissions. It has no process while it waits: a request wakes it up, it
-  resumes the same conversation, answers and goes back to sleep.
-- **WhatsApp.** With [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), an agent answers a WhatsApp conversation.
-  Waiting costs no tokens.
-- **Browsers of their own.** An agent or a group can have a separate Chrome or Edge profile, opened from the icon.
-- **Light.** What stays running is a small program without a UI framework: around 15 MB of private memory and about 0.3% of one CPU core on the
-  computer where it was measured. The window is another program, which only exists while it is open.
+  resumes its conversation, answers and goes back to sleep.
+- **WhatsApp and Telegram.** With [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), you choose which agent, or which
+  open Claude Code terminal, answers each group or person. Waiting costs no tokens.
+- **Customer service.** An agent can talk to strangers without touching your computer: no files, no commands, a separate conversation for each person
+  and daily limits.
+- **Groups and browsers.** Put sessions in groups like Personal or Work. An agent or a group can have a separate Chrome or Edge profile.
+- **Models.** Choose a default model for each CLI, from the list the CLI itself gives, and another one for any agent.
+- **Fits a phone.** The window adapts to a small screen, for when you reach your computer by remote access.
+- **All of it from the command line.** What the window does, `atray` does too.
 
 ## Install
 
-You need Windows 10 or 11, [Windows Terminal](https://aka.ms/terminal), the
-[.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) and at least one of the agents.
-
-1. Download the zip from [Releases](https://github.com/victortassinari/agent-tray/releases) and extract it.
-2. In the extracted folder, run:
+**Windows 10 and 11.** You need [Windows Terminal](https://aka.ms/terminal) and the
+[.NET 10 Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Download the zip from
+[Releases](https://github.com/victortassinari/agent-tray/releases), extract it and, in that folder, run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-It installs for your user only, without administrator rights, and starts with Windows (`-NoStartup` turns that off). The programs are not signed, so
-Windows may show a warning. To build it yourself, clone the repository and run the same script: with the .NET 10 SDK, it compiles first.
+**macOS 12 or later, and Linux.** Nothing else is needed on macOS; Linux needs `tmux`.
 
-To remove it: `scripts\install.ps1 -Uninstall`. Your agents and settings stay.
+```bash
+curl -fsSL https://raw.githubusercontent.com/victortassinari/agent-tray/main/scripts/install.sh | bash
+```
+
+It installs for your user only and starts with the computer. The programs are not signed by a registered developer. On macOS, the first time, allow
+Agent Tray to control Terminal: that is how it opens, hides and shows the windows.
+
+To remove it: on Windows, `scripts\install.ps1 -Uninstall`; on the others, `atray settings startup off`, `atray quit`, and delete the program. Your
+agents and settings stay.
 
 ## Use
 
-| You want to | Do this |
-| --- | --- |
-| see everything | left click on the icon |
-| go straight to a session | right click on the icon, pick the group and the session |
-| add a terminal | Add, New terminal |
-| keep a session you opened elsewhere | the pin on its card |
-| bring back an old Claude Code conversation | Add, Resume a past conversation |
-| create an agent | Add, New agent |
+| You want to | In the window | In a terminal |
+| --- | --- | --- |
+| see everything | click on the icon | `atray list` |
+| open a terminal | Add, New terminal | `atray open ~/code/shop --name Shop --group Work` |
+| hide it, bring it back | the button on its card | `atray hide <id>`, `atray show <id>` |
+| resume an old conversation | Add, Resume a past conversation | `atray recent` |
+| create an agent | Add, New agent | `atray new-agent Home` |
+| create an agent and its WhatsApp group | the same, with the group name | `atray new-agent Home --new-group "Home"` |
+| choose who answers a conversation | Conversations | `atray route <account> <conversation> <agent>` |
+| choose the default model of a CLI | Settings | `atray settings model <cli> <model>` |
 
-Sessions opened outside Agent Tray can be shown but not hidden: Windows Terminal may have other tabs in the same window. Keep them with the pin and they
-will be reopened from here next time.
+`atray help` lists the rest, and `--json` makes the answers easy to read for a program or an agent.
 
-From a terminal, or from inside an agent, `atray` does the same:
-
-```powershell
-atray list
-atray open C:\code\shop --name "Shop" --group Work --hidden
-atray ask home "What is on my calendar today?"
-```
-
-More in [docs/creating-agents.md](docs/creating-agents.md), [docs/whatsapp.md](docs/whatsapp.md) and [docs/reference.md](docs/reference.md).
+More: [agents](docs/creating-agents.md), [WhatsApp and Telegram](docs/whatsapp.md), [how it works on each system](docs/reference.md).
 
 ## Which agents work
 
-| | Terminals | Agents without a terminal | Name and live state |
+| | Terminals, back to the same conversation | Agents | Customer service | Live state |
+| --- | --- | --- | --- | --- |
+| Claude Code | yes | yes | yes | yes |
+| Codex, opencode | yes | yes | yes | only that it is open |
+| Grok, Qwen Code, Antigravity | yes | yes | no | only that it is open |
+
+## What each system allows
+
+| | Windows | macOS | Linux |
 | --- | --- | --- | --- |
-| Claude Code | yes | yes | yes |
-| Codex, opencode, Grok, Qwen Code, Antigravity | yes | yes | only that it is open |
-
-## Roadmap
-
-- macOS, with the same window on both systems.
-- Live state for the other agents.
+| Terminal used | Windows Terminal | Terminal | the one you have, over tmux |
+| Hide a terminal opened somewhere else | no | no | no |
+| Hide a browser | yes | yes | no |
+| Without a screen, on a server | no | no | yes, with `atray attach` |
 
 ## Contributing
 

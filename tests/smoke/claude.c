@@ -23,5 +23,9 @@ int main(int argc, char **argv) {
     f = fopen(path, "w"); if (!f) return 1;
     fprintf(f, "{\"sessionId\":\"%s\",\"status\":\"idle\"}", id); fclose(f);
     printf("CONVERSATION %s\n", id); fflush(stdout);
+    // What is typed here is written down, a line for each Enter.
+    char line[8192];
+    snprintf(path, sizeof path, "%s/.claude/typed-%s.txt", home, id);
+    while (fgets(line, sizeof line, stdin)) if (line[0] != '\n' && (f = fopen(path, "a"))) { fputs(line, f); fclose(f); }
     for (;;) sleep(60);
 }

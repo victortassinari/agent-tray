@@ -29,8 +29,8 @@ if ($Uninstall) {
     return
 }
 
-if (-not (dotnet --list-runtimes 2>$null | Select-String 'Microsoft.WindowsDesktop.App 10\.')) {
-    throw 'Install the .NET 10 Desktop Runtime first: https://dotnet.microsoft.com/download/dotnet/10.0'
+if (-not (dotnet --list-runtimes 2>$null | Select-String 'Microsoft.NETCore.App 10\.')) {
+    throw 'Install the .NET 10 Runtime first: https://dotnet.microsoft.com/download/dotnet/10.0'
 }
 $from = Split-Path $PSScriptRoot
 if (-not (Test-Path (Join-Path $from 'AgentTray.exe'))) {
@@ -38,6 +38,7 @@ if (-not (Test-Path (Join-Path $from 'AgentTray.exe'))) {
     & (Join-Path $PSScriptRoot 'publish.ps1') -Output $from
 }
 Stop-Tray
+if (Test-Path $target) { Remove-Item $target -Recurse -Force } # the program only: your data is in another folder
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item "$from\*" $target -Recurse -Force
 

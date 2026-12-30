@@ -28,6 +28,8 @@ public abstract class Desktop
 
     /// <summary>Opens a terminal window running the program, with the mark in the title.</summary>
     public abstract void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args);
+    /// <summary>Types a line in the terminal and presses Enter. <paramref name="window"/> may be 0 for one opened elsewhere.</summary>
+    public abstract void Type(nint window, int pid, string line);
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
     public abstract nint FindTerminal(string mark);
     /// <summary>The terminal window where this process runs, or 0.</summary>
@@ -92,6 +94,16 @@ public sealed class WindowsDesktop : Desktop
             if (a.AsSpan().IndexOfAny("&|<>^%!\"\r\n;") >= 0) throw new InvalidOperationException("An argument has a character that is not allowed.");
         parts.AddRange(args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
         return string.Join(' ', parts);
+    }
+
+    /// <summary>A program can only be attached to one console, so another one of ours does it.</summary>
+    public override void Type(nint window, int pid, string line)
+    {
+        using var p = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "atray.exe"), ["type", pid.ToString()]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, StandardInputEncoding = new System.Text.UTF8Encoding(false) })!;
+        p.StandardInput.Write(line);
+        p.StandardInput.Close();
+        if (!p.WaitForExit(30_000)) { p.Kill(); throw new InvalidOperationException("The terminal did not take the text."); }
+        if (p.ExitCode != 0) throw new InvalidOperationException("The text could not be typed in the terminal.");
     }
 
     public override nint FindTerminal(string mark) => Native.Windows(TerminalClass).FirstOrDefault(x => x.Title.EndsWith(mark))?.Handle ?? 0;

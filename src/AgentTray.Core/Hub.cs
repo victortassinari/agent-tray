@@ -21,6 +21,8 @@ public sealed class Hub : IDisposable
     private readonly Dictionary<string, Router> _routers = [];
     private List<LiveSession> _live = [];
     private OpenSnapshot _open;
+    private readonly Deliveries _deliveries;
+    private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
     private bool _restoring = true;
     private bool _closing;
 
@@ -35,6 +37,19 @@ public sealed class Hub : IDisposable
         _settings = Store.Read(SettingsFile, FileJson.Default.Settings);
         _saved = Store.Read(SavedFile, FileJson.Default.ListSavedSession);
         _open = Store.Read(OpenFile, FileJson.Default.OpenSnapshot);
+        _deliveries = new(store)
+        {
+            Look = id => { lock (_lock) { _live = _terminals.Scan(); return _saved.FirstOrDefault(s => s.Id == id) is { } s ? LiveOf(s) : null; } },
+            Open = async id =>
+            {
+                SavedSession? s;
+                lock (_lock) s = _saved.FirstOrDefault(x => x.Id == id);
+                if (s is null) { _deliveries!.Forget(id); return; }
+                if (!_restoring) await OpenTerminal(s, false, fresh: s.SessionId is null);
+            },
+            Type = (l, text) => Desktop.Current.Type(_terminals.Find(l.TrayId ?? ""), l.Pid, text),
+            Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice),
+        };
     }
 
     private string SettingsFile => _store.PathOf("settings.json");
@@ -48,6 +63,7 @@ public sealed class Hub : IDisposable
         _live = _terminals.Scan();
         _ = Task.Run(Restore);
         _ = Task.Run(Watch);
+        _deliveries.Wake();
     }
 
     // ---------------------------------------------------------------- watching
@@ -272,16 +288,24 @@ public sealed class Hub : IDisposable
             foreach (var (account, router) in _routers.ToList())
                 if (!accounts.Contains(account) || !router.Key.StartsWith(courier.Folder + "|")) { router.Dispose(); _routers.Remove(account); }
             foreach (var account in accounts.Where(x => !_routers.ContainsKey(x)))
-                (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); })).Start();
+                (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
+                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); })).Start();
             foreach (var a in found.Values)
             {
-                a.Reply = (m, text, voice) => m.From.IndexOf('/') is > 0 and var i ? courier.Say(a.Config.Name, a.Id, m.From[(i + 1)..], text, voice)
-                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, text, voice) : Task.CompletedTask;
+                a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
+                a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Id, text, voice)
+                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, null, text, voice) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)).Start();
                 a.Wake(); // what was in the queue when the computer went off
             }
         }
         Changed?.Invoke();
+    }
+
+    private SavedSession? TerminalOf(string route)
+    {
+        if (!route.StartsWith(Deliveries.Prefix)) return null;
+        lock (_lock) return _saved.FirstOrDefault(s => s.Id == route[Deliveries.Prefix.Length..]);
     }
 
     private bool Listens(Agent a) => a.Config.Enabled && a.Problem is null && a.Config.Inbox is { Conversation.Length: > 0, Project.Length: > 0 }
@@ -329,7 +353,7 @@ public sealed class Hub : IDisposable
         return new()
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
-            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenAtStartup = s.OpenAtStartup,
+            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
             Managed = w != 0, Visible = w != 0 ? Desktop.Current.IsWindowVisible(w) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
@@ -352,7 +376,7 @@ public sealed class Hub : IDisposable
         try
         {
             var response = await Do(r);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -379,6 +403,7 @@ public sealed class Hub : IDisposable
                 if (s.Account is not null && (s.Cli != "claude" || !Accounts.Valid(s.Account))) throw new ArgumentException($"This account cannot be used here: {s.Account}");
                 s.Folder = s.Host is null ? Path.GetFullPath(s.Folder) : s.Folder.Trim().TrimEnd('/') is { Length: > 0 } there ? there : "~";
                 s.Permission = Permissions.Clean(s.Permission);
+                if (s is { Host: null, SessionId: null }) s.Model ??= _settings.Models.GetValueOrDefault(s.Cli);
                 if (s.Name.Length == 0) s.Name = s.Host is null || s.Folder != "~" ? Path.GetFileName(s.Folder) : s.Host;
                 // Saved first: a terminal that takes long to open is not lost.
                 lock (_lock) { _saved.Add(s); SaveSaved(); }
@@ -402,7 +427,24 @@ public sealed class Hub : IDisposable
                     SaveSaved();
                 }
                 return new();
-            case "forget": lock (_lock) { _saved.RemoveAll(s => s.Id == r.Id); SaveSaved(); } return new();
+            case "forget":
+                lock (_lock)
+                {
+                    if (_settings.Routes.Any(x => x.Agent == Deliveries.Prefix + r.Id)) throw new ArgumentException("It answers a conversation. Take that away first.");
+                    _saved.RemoveAll(s => s.Id == r.Id);
+                    SaveSaved();
+                }
+                _deliveries.Forget(r.Id!);
+                return new();
+            case "reply": await _deliveries.Reply(r.Id!, r.Text ?? ""); return new();
+            case "models":
+            {
+                var cli = Cli.Get(r.Id!);
+                lock (_lock) if (_models.TryGetValue(cli.Id, out var known) && DateTime.UtcNow - known.At < TimeSpan.FromMinutes(10)) return new() { Models = known.List };
+                var list = cli.Find() is null ? [] : await cli.Models();
+                lock (_lock) if (list.Count > 0) _models[cli.Id] = (DateTime.UtcNow, list);
+                return new() { Models = list };
+            }
             case "ask":
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
                 AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = r.Text, At = DateTimeOffset.Now });
@@ -439,12 +481,29 @@ public sealed class Hub : IDisposable
                 if (n.Account.Length == 0) throw new ArgumentException("Which account?");
                 if (n.Agent.Length > 0)
                 {
-                    var to = AgentOf(n.Agent);
-                    n.Agent = to.Id;
-                    if (n.Conversation.Length == 0 && !to.Serves) throw new ArgumentException("Whoever is not in your list can only reach an agent for other people. Turn that on in the agent first.");
+                    if (n.Agent.StartsWith(Deliveries.Prefix))
+                    {
+                        var t = TerminalOf(n.Agent) ?? throw new ArgumentException("There is no terminal with this id. One opened elsewhere has to be kept in Agent Tray first.");
+                        if (t.Cli != "claude" || t.Host is not null) throw new ArgumentException("Only a Claude Code terminal of this computer can receive messages: the others do not say when they are free. Use an agent.");
+                        if (n.Conversation.Length == 0) throw new ArgumentException("Whoever is not in your list can only reach an agent for other people.");
+                        if (n.Permission is not null) throw new ArgumentException("A terminal keeps the permission it was opened with. To limit a conversation, use an agent.");
+                    }
+                    else
+                    {
+                        var to = AgentOf(n.Agent);
+                        n.Agent = to.Id;
+                        if (n.Conversation.Length == 0 && !to.Serves) throw new ArgumentException("Whoever is not in your list can only reach an agent for other people. Turn that on in the agent first.");
+                    }
                     lock (_lock)
                         if (n.Conversation.Length > 0 && _agents.Values.FirstOrDefault(x => x.Config.Inbox?.Conversation == n.Conversation) is { } own)
                             throw new ArgumentException($"This conversation already belongs to {own.Config.Name}.");
+                }
+                // A name that does not exist would wait forever. With the courier off there is no way to know, and the route is kept.
+                if (n.Agent.Length > 0 && n.Conversation.Length > 0)
+                {
+                    List<ConversationView>? known = null;
+                    try { known = await new Courier(_settings.CourierFolder, _store).Conversations(); } catch (InvalidOperationException e) { _store.Log($"route: {e.Message}"); }
+                    if (known is not null && !known.Any(c => c.Account == n.Account && c.Alias == n.Conversation)) throw new ArgumentException($"There is no conversation {n.Conversation} in the account {n.Account}. See: atray routes");
                 }
                 n.Permission = n.Permission is null ? null : Permissions.Clean(n.Permission);
                 lock (_lock)
@@ -493,6 +552,7 @@ public sealed class Hub : IDisposable
         if (c.Service is { Enabled: true } s)
         {
             if (c.Cli is not ("claude" or "codex" or "opencode")) throw new ArgumentException("Only Claude Code, Codex and opencode can serve other people.");
+            if (Cli.Get(c.Cli) is { PersonalRules: { } file } cli) throw new ArgumentException(Agent.Personal(cli, file));
             (s.MessagesPerDay, s.TokensPerDay, c.Permission) = (Math.Clamp(s.MessagesPerDay, 1, 10_000), Math.Max(s.TokensPerDay, 1000), Permissions.Safe);
         }
         return c;

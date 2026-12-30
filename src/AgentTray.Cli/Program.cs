@@ -11,6 +11,8 @@ const string help = """
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
       atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, theme, language, startup
+      atray settings model <cli> <model>           the model of whatever does not choose one
+      atray models [cli]                           the ones each CLI says it has
 
     Terminals
       atray list                                   agents and terminals, with their status
@@ -41,6 +43,9 @@ const string help = """
       atray routes                                 every conversation, and the agent that answers it
       atray route <account> <conversation> <agent> [--permission safe|auto|full]
                                                    what arrives there wakes the agent; the permission may only take freedom away
+      atray route <account> <conversation> terminal:<id>
+                                                   typed in that Claude Code terminal, open or not; what it answers goes back with:
+      atray reply <message> <text>                 the message says its own id; the text may come from standard input, with -
       atray route <account> --others <agent>       whoever is in no other route; only an agent with --service on
       atray route <account> <conversation or --others> --remove
 
@@ -59,6 +64,9 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLi
 string? Option(string name) { var i = Array.IndexOf(args, name); return i < 0 ? null : i + 1 < args.Length ? args[i + 1] : throw new ArgumentException($"{name} needs a value."); }
 bool? Switch(string name) => Option(name) is { } v ? OnOff(v) : null;
 string Needs(int i) => args.Length > i && !args[i].StartsWith("--") ? args[i] : throw new ArgumentException("Something is missing. See: atray help");
+// Not the code page of the console: whoever writes to a program writes UTF-8.
+static string Input() { using var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)); return r.ReadToEnd(); }
+string Words(int from) => args.Length > from && args[from] == "-" ? Input() : args.Length > from ? string.Join(' ', args.Skip(from)) : throw new ArgumentException("Something is missing. See: atray help");
 static bool OnOff(string v) => v.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException($"Use on or off, not {v}.") };
 static string? Clear(string? v) => string.IsNullOrWhiteSpace(v) ? null : v;
 async Task<StateView> State() => (await Ask(new() { Command = "state" })).State!;
@@ -190,7 +198,20 @@ try
             var r = await Ask(new() { Command = "agent", Id = Needs(1) });
             return Print(r, () => { foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:yyyy-MM-dd HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}"); });
         }
-        case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Needs(2) == "-" ? Console.In.ReadToEnd() : string.Join(' ', args.Skip(2)) }));
+        case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
+        case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1; // used by Agent Tray itself
+        case "models":
+        {
+            var clis = args.Length > 1 ? [args[1]] : (await State()).Clis;
+            var all = new List<string>();
+            foreach (var c in clis)
+            {
+                var r = await Ask(new() { Command = "models", Id = c });
+                all.AddRange(r.Models!.Select(m => clis.Count > 1 ? $"{c,-9} {m}" : m));
+            }
+            return Print(new() { Models = all }, () => { foreach (var m in all) Console.WriteLine(m); });
+        }
+        case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Words(2) }));
         case "stop": return Print(await Ask(new() { Command = "stop", Id = Needs(1) }));
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
         case "browser": return Print(await Ask(new() { Command = "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
@@ -247,6 +268,10 @@ try
                 case "courier-folder": s.CourierFolder = value.Length == 0 ? "" : Path.GetFullPath(value); break;
                 case "restore": s.RestoreSessions = OnOff(value); break;
                 case "restore-hidden": s.RestoreHidden = OnOff(value); break;
+                case "model":
+                    if (args.Length < 4) throw new ArgumentException("Use: atray settings model <cli> <model>");
+                    if (Clear(args[3]) is { } chosen) s.Models[Cli.Get(value).Id] = chosen; else s.Models.Remove(value);
+                    break;
                 case "theme": s.Theme = One("system", "light", "dark"); break;
                 case "language": s.Language = One("system", "en", "pt"); break;
                 default: throw new ArgumentException($"Unknown setting: {args[1]}. See: atray help");

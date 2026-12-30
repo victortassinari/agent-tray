@@ -29,6 +29,43 @@ public static partial class Native
     [LibraryImport("ntdll")] private static unsafe partial int NtQueryInformationProcess(nint h, int kind, void* info, int size, out int written);
     [LibraryImport("shell32", StringMarshalling = StringMarshalling.Utf16)] private static unsafe partial char** CommandLineToArgvW(string line, out int count);
     [LibraryImport("kernel32")] private static partial nint LocalFree(nint p);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool FreeConsole();
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool AttachConsole(int pid);
+    [LibraryImport("kernel32", StringMarshalling = StringMarshalling.Utf16)] private static partial nint CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool WriteConsoleInputW(nint h, KeyRecord* keys, int count, out int written);
+
+    [StructLayout(LayoutKind.Explicit, Size = 20)]
+    private struct KeyRecord
+    {
+        [FieldOffset(0)] public ushort Type;
+        [FieldOffset(4)] public int Down;
+        [FieldOffset(8)] public ushort Repeat;
+        [FieldOffset(10)] public ushort Key;
+        [FieldOffset(14)] public ushort Char;
+    }
+
+    /// <summary>Types in the console of another program. This program leaves its own console for good.</summary>
+    public static unsafe bool Type(int pid, string line)
+    {
+        FreeConsole();
+        if (!AttachConsole(pid)) return false;
+        var h = CreateFileW("CONIN$", 0xC0000000, 3, 0, 3, 0, 0);
+        if (h == -1) return false;
+        bool Press(char c, ushort key)
+        {
+            var keys = stackalloc KeyRecord[2];
+            keys[0] = new() { Type = 1, Down = 1, Repeat = 1, Key = key, Char = c };
+            keys[1] = keys[0] with { Down = 0 };
+            return WriteConsoleInputW(h, keys, 2, out var n) && n == 2;
+        }
+        for (var i = 0; i < line.Length; i++)
+        {
+            if (!Press(line[i], 0)) return false;
+            if (i % 64 == 63) Thread.Sleep(10);
+        }
+        Thread.Sleep(500); // an Enter that comes along with the text would be part of it
+        return Press('\r', 13);
+    }
 
     public static unsafe Dictionary<int, ProcInfo> Processes()
     {

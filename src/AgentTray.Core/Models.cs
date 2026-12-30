@@ -18,15 +18,18 @@ public sealed class Settings
     public List<GroupConfig> Groups { get; set; } = [];
     /// <summary>Which agent answers each WhatsApp or Telegram conversation.</summary>
     public List<RouteConfig> Routes { get; set; } = [];
+    /// <summary>For each CLI, the model of whatever does not choose one.</summary>
+    public Dictionary<string, string> Models { get; set; } = [];
 }
 
-/// <summary>What arrives in a conversation wakes an agent.</summary>
+/// <summary>What arrives in a conversation wakes an agent, or is typed in a terminal.</summary>
 public sealed class RouteConfig
 {
     /// <summary>Account of the courier.</summary>
     public string Account { get; set; } = "";
     /// <summary>Alias in the courier. Empty: whoever writes to this account and is in no other route.</summary>
     public string Conversation { get; set; } = "";
+    /// <summary>Id of the agent, or "terminal:" and the id of a terminal.</summary>
     public string Agent { get; set; } = "";
     /// <summary>The most it may do for this conversation. Null: what the agent may.</summary>
     public string? Permission { get; set; }
@@ -160,13 +163,26 @@ public sealed class AgentState
     public long Tokens { get; set; }
     public Dictionary<string, int> Messages { get; set; } = [];
     public List<QueuedMessage> Queue { get; set; } = [];
+    /// <summary>Written, and not sent yet: an answer that cost a run is not lost because the courier was off.</summary>
+    public List<Answer> Answers { get; set; } = [];
     public List<string> Seen { get; set; } = [];
     public DateTimeOffset? LastRun { get; set; }
     public int Runs { get; set; }
 }
 
+public sealed class Answer
+{
+    public QueuedMessage To { get; set; } = new();
+    /// <summary>What is left to send of it.</summary>
+    public string Text { get; set; } = "";
+    public bool Voice { get; set; }
+    public DateTimeOffset At { get; set; }
+}
+
 public sealed class QueuedMessage
 {
+    /// <summary>From someone who is not in the list of people: only an agent for other people may have it.</summary>
+    public bool Guest { get; set; }
     /// <summary>A run with it has begun. Still in the queue at startup, it means the run was cut in the middle.</summary>
     public bool Begun { get; set; }
     public string Id { get; set; } = "";
@@ -256,6 +272,7 @@ public sealed class Response
     public List<ActivityEntry>? Activity { get; set; }
     public List<RecentSession>? Recent { get; set; }
     public List<ConversationView>? Conversations { get; set; }
+    public List<string>? Models { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,
@@ -266,6 +283,7 @@ public sealed class Response
 [JsonSerializable(typeof(OpenSnapshot))]
 [JsonSerializable(typeof(AgentConfig))]
 [JsonSerializable(typeof(AgentState))]
+[JsonSerializable(typeof(DeliveryState))]
 public sealed partial class FileJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
