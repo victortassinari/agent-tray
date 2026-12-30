@@ -42,13 +42,42 @@ atray route phone team terminal:a1b2c3
 - The message is typed in the terminal when it is free. While it works, the message waits.
 - If the terminal is closed, it opens hidden, in the same conversation.
 - If it is stopped at a question (an approval, "Trust this folder?"), nothing is typed: an Enter there would accept it. The message is kept, and the
-  conversation is told that the terminal needs you.
+  conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
 - The session answers with `atray reply`. Allow it once, so that a hidden terminal does not stop to ask: `"allow": ["Bash(atray reply:*)"]` in the
   permissions of the project.
 - Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with.
 - If that session already listens to the same conversation by itself, choose one of the two. Otherwise it gets each message twice.
 
 Other CLIs do not say when they are free, so they answer through an agent.
+
+## Approving from the phone
+
+Choose one conversation where Agent Tray asks you, in **Conversations** or with:
+
+```bash
+atray settings approvals phone home    # account, conversation; `atray settings approvals off` turns it off
+```
+
+When something stops for an approval, a message arrives there with what it wants to do and a short name, like `kfm7`:
+
+- Answer `approve kfm7` or `deny kfm7`, or quote the message with yes or no. Also in Portuguese: `aprovar`, `negar`, `sim`, `não`. A loose "yes", without the
+  name and without quoting, approves nothing and goes to the agent of the conversation as any other message.
+- **Only `owner` decides.** People with `execute` or `read` get a refusal, and the request goes on waiting. Voice messages do not count.
+- A name is good for one answer, to that request. It approves that one time: never "do not ask again".
+
+What asks:
+
+- **Claude Code terminals**, for permissions and "Trust this folder?", 30 seconds after they stop, so that you can answer at the computer first. Before pressing
+  Enter, Agent Tray reads the screen again: if the question changed or was already answered, nothing is pressed and you are told. Other questions (a choice, a
+  plan) only send a warning.
+- **Claude Code agents** with permission `safe` or `auto`. Without this, whatever needs approval is refused at once; with it, the agent waits for you for up to 30
+  minutes, within its own time limit. What the `auto` reviewer blocks by itself stays blocked. An agent that is only talking (`read`, or a customer service agent)
+  never asks.
+
+What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. If the request does not fit the terminal, from the phone it can only be
+denied. Everybody in that conversation reads the requests.
+
+Not on macOS terminals, which only warn, nor in the terminals of other CLIs or of another computer.
 
 ## Whoever is not in the list
 

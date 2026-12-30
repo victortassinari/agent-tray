@@ -29,6 +29,8 @@ public sealed class Agent
     public string Doing { get; private set; } = "";
     /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
     public Func<QueuedMessage, string, bool, Task<bool>>? Reply { get; set; }
+    /// <summary>Asks the owner about something it needs approval for. Null when it may, or why not. Not set: whatever needs approval is refused.</summary>
+    internal Func<string, CancellationToken, Task<string?>>? Approve { get; set; }
     /// <summary>The model of a CLI when the agent does not choose one.</summary>
     internal Func<string, string?> DefaultModel { get; set; } = _ => null;
     /// <summary>How long until an answer that did not go out is tried again.</summary>
@@ -283,6 +285,7 @@ public sealed class Agent
         var c = !OnlyTalks(permission) ? cli.Run(config, prompt, session)
             : cli.RunService(config, File.Exists(Path.Combine(Folder, "AGENTS.md")) ? Store.ReadShared(Path.Combine(Folder, "AGENTS.md")) : Config.Description, prompt, session)
                 ?? throw new InvalidOperationException($"{cli.Label} cannot only talk: it was not proven that it stays away from the computer. For someone who may only read, or for other people, use Claude Code, Codex or opencode.");
+        if (Approve is not null && !OnlyTalks(permission) && config.Permission != Permissions.Full) c = cli.Asking(c) ?? c;
         return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
     }
 
@@ -303,6 +306,7 @@ public sealed class Agent
         var size = prompt.Length;
         Doing = "";
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(Math.Clamp(Config.TimeoutMinutes, 1, 24 * 60)));
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         using var _ = limit.Token.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
         try
         {
@@ -310,12 +314,13 @@ public sealed class Agent
             // On its own task: a CLI may print before reading everything, and both pipes would fill up.
             var write = Task.Run(async () =>
             {
-                try { if (c.Stdin is not null) await p.StandardInput.WriteAsync(c.Stdin); p.StandardInput.Close(); }
+                try { if (c.Stdin is not null) await p.StandardInput.WriteAsync(c.Stdin); if (c.Asks) await p.StandardInput.FlushAsync(); else p.StandardInput.Close(); }
                 catch (IOException) { /* it ended without reading; the exit code tells */ }
             });
             string last = "", final = "";
             string? error = null;
             var started = false;
+            var questions = new Questions(this, p.StandardInput, write, ended.Token);
             while (await p.StandardOutput.ReadLineAsync() is { } line)
             {
                 if (line.Length == 0 || line[0] != '{') continue;
@@ -323,6 +328,7 @@ public sealed class Agent
                 try
                 {
                     using var j = JsonDocument.Parse(line);
+                    if (c.Asks && questions.Take(j.RootElement)) { started = true; continue; }
                     if (talks && cli.Escaped(j.RootElement))
                     {
                         try { p.Kill(true); } catch (InvalidOperationException) { }
@@ -338,6 +344,7 @@ public sealed class Agent
                 if (e.Tool is not null) { Doing = e.Tool; started = true; Note("tool", e.Tool); }
                 if (e.Final is not null) { final = e.Final; error = null; }
                 if (e.Error is not null) error = e.Error;
+                if (c.Asks && (e.Final ?? e.Error) is not null) await questions.Answered();
             }
             await write;
             await p.WaitForExitAsync();
@@ -348,6 +355,7 @@ public sealed class Agent
         }
         finally
         {
+            ended.Cancel(); // nobody waits for the approvals of a run that ended
             lock (_lock)
             {
                 (_running, _runningFrom) = (null, null);

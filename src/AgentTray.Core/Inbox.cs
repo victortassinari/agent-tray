@@ -45,6 +45,16 @@ public sealed class Courier(string folder, Store store)
         return r.Code == 1 || voice ? false : throw new InvalidOperationException(why);
     }
 
+    /// <summary>Asks for an approval, or answers about one. False when the text itself was refused. It throws when it did not go out.</summary>
+    internal async Task<bool> Notify(string project, string? to, string? answers, string text, bool urgent)
+    {
+        var where = answers is not null ? new[] { "--reply-to", answers } : ["--to", to!];
+        var r = await Run(Client(["--agent", Approvals.Signature, "--project", project, "notify", .. where, .. urgent ? new[] { "--urgent" } : [], "--", text]), TimeSpan.FromMinutes(2));
+        if (r.Code is 0 or 3) return true;
+        if (r.Error.StartsWith("REFUSED")) return false;
+        throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.");
+    }
+
     /// <summary>Every conversation of every account, and one line for whoever is in none.</summary>
     public async Task<List<ConversationView>> Conversations()
     {
@@ -101,7 +111,9 @@ public sealed class Courier(string folder, Store store)
 }
 
 /// <summary>What one line of the courier asks for.</summary>
-internal readonly record struct Incoming(string Conversation, string? Authority, string? Command, string? For, QueuedMessage Message)
+/// <param name="Project">With <paramref name="For"/>, the project of who it answers.</param>
+/// <param name="Words">What the person wrote.</param>
+internal readonly record struct Incoming(string Account, string Conversation, string? Authority, string? Command, string? For, string? Project, string Words, QueuedMessage Message)
 {
     /// <summary>It answers, or calls by name, another program.</summary>
     public bool IsFor(string? agent) => For is null || For.Equals(agent, StringComparison.OrdinalIgnoreCase);
@@ -119,7 +131,8 @@ internal readonly record struct Incoming(string Conversation, string? Authority,
         var authority = Get("authority") is "owner" or "execute" or "read" or "guest" ? Get("authority") : null;
         var text = (Get("text") ?? "").Trim().ToLowerInvariant();
         var command = authority is "owner" or "execute" && text is "/stop" or "/new" or "/status" ? text : null;
-        return new(conversation, authority, command, e.TryGetProperty("for", out var f) && f.ValueKind == JsonValueKind.Object && f.TryGetProperty("agent", out var a) && a.GetString() is { Length: > 0 } to && to != "*" ? to : null, new()
+        var to = e.TryGetProperty("for", out var f) && f.ValueKind == JsonValueKind.Object && f.TryGetProperty("agent", out var a) && a.GetString() is { Length: > 0 } name && name != "*" ? name : null;
+        return new(Get("account") ?? "", conversation, authority, command, to, to is not null && f.TryGetProperty("project", out var j2) ? j2.GetString() : null, Get("text") ?? "", new()
         {
             Id = id, Text = line, Reply = true, Voice = Get("reply_with") == "voice", At = DateTimeOffset.Now,
             Guest = authority == "guest", Permission = authority is "read" or "guest" ? Permissions.Safe : null, // whoever may only read cannot make the agent act
@@ -137,6 +150,9 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
     public string? Problem { get; private set; }
     /// <summary>What this was started with, to notice a change in the settings.</summary>
     public string Key => key;
+
+    /// <summary>Takes the answers to what waits for approval, before any agent sees them.</summary>
+    internal Func<Incoming, bool>? Approval { get; init; }
 
     protected abstract string[] Arguments { get; }
     internal abstract Task Receive(string line);
@@ -203,6 +219,7 @@ public sealed class Inbox(Agent agent, Courier courier, Store store) : Listener(
 
     internal override Task Receive(string line)
     {
+        if (Incoming.Read(line) is { } x && Approval?.Invoke(x) == true) return Task.CompletedTask;
         if (Incoming.Read(line) is { Authority: "owner" or "execute" or "read" } m && m.Conversation == agent.Config.Inbox!.Conversation) Give(agent, m);
         return Task.CompletedTask;
     }
@@ -228,6 +245,7 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
 
     internal override Task Receive(string line)
     {
+        if (Incoming.Read(line) is { } x && Approval?.Invoke(x) == true) return Task.CompletedTask;
         if (Incoming.Read(line) is not { } m || Choose(account, routes(), m, id => find(id)?.Config.Name ?? terminal(id)?.Name) is not { } route) return Task.CompletedTask;
         m.Message.From = $"{account}/{m.Conversation}";
         if (terminal(route.Agent) is { } t)

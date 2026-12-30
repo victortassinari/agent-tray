@@ -24,6 +24,16 @@ public sealed class Settings
     public List<RouteConfig> Routes { get; set; } = [];
     /// <summary>For each CLI, the model of whatever does not choose one.</summary>
     public Dictionary<string, string> Models { get; set; } = [];
+    /// <summary>Conversation where the owner is asked to approve what stopped. Null: nobody is told, and the question waits on the computer.</summary>
+    public ApprovalConfig? Approvals { get; set; }
+}
+
+public sealed class ApprovalConfig
+{
+    /// <summary>Account of the courier.</summary>
+    public string Account { get; set; } = "";
+    /// <summary>Alias in the courier.</summary>
+    public string Conversation { get; set; } = "";
 }
 
 /// <summary>What arrives in a conversation wakes an agent, or is typed in a terminal.</summary>

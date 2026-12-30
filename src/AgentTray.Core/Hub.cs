@@ -22,6 +22,7 @@ public sealed class Hub : IDisposable
     private List<LiveSession> _live = [];
     private OpenSnapshot _open;
     private readonly Deliveries _deliveries;
+    private readonly Approvals _approvals;
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
     private bool _restoring = true;
     private bool _closing;
@@ -50,7 +51,18 @@ public sealed class Hub : IDisposable
             Type = (l, text) => Desktop.Current.Type(_terminals.Find(l.TrayId ?? ""), l.Pid, text),
             Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice),
         };
+        _approvals = new(store)
+        {
+            Where = () => _settings.Approvals,
+            Send = (project, answers, text, urgent) => new Courier(_settings.CourierFolder, _store).Notify(project, _settings.Approvals?.Conversation, answers, text, urgent),
+            NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
+            Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
+            Look = Again,
+            Press = (l, print, yes) => Desktop.Current.Answer(_terminals.Find(l.TrayId ?? ""), l.Pid, print, yes),
+        };
     }
+
+    private LiveSession? Again(LiveSession l) { lock (_lock) return (_live = _terminals.Scan()).FirstOrDefault(x => x.Pid == l.Pid && x.Started == l.Started); }
 
     private string SettingsFile => _store.PathOf("settings.json");
     private string SavedFile => _store.PathOf("sessions.json");
@@ -107,8 +119,15 @@ public sealed class Hub : IDisposable
             foreach (var s in _saved)
                 if (LiveOf(s)?.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
         }
+        if (!_closing) _ = Task.Run(() => Approve(live));
         if (!_restoring && !_closing) Remember();
         if (changed) Changed?.Invoke();
+    }
+
+    private async Task Approve(List<LiveSession> live)
+    {
+        try { await _approvals.Watch(live); }
+        catch (Exception e) { _store.Log($"approvals: {e}"); }
     }
 
     /// <summary>
@@ -305,17 +324,19 @@ public sealed class Hub : IDisposable
                 if (!found.TryGetValue(id, out var a) || !Listens(a) || box.Key != Inbox.KeyOf(a, _settings.CourierFolder)) { box.Dispose(); _inboxes.Remove(id); }
             var courier = new Courier(_settings.CourierFolder, _store);
             var accounts = courier.Installed ? _settings.Routes.Where(r => r.Agent.Length > 0).Select(r => r.Account).ToHashSet() : [];
+            if (courier.Installed && _settings.Approvals is { } approvals) accounts.Add(approvals.Account);
             foreach (var (account, router) in _routers.ToList())
                 if (!accounts.Contains(account) || !router.Key.StartsWith(courier.Folder + "|")) { router.Dispose(); _routers.Remove(account); }
             foreach (var account in accounts.Where(x => !_routers.ContainsKey(x)))
                 (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
-                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); })).Start();
+                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take }).Start();
             foreach (var a in found.Values)
             {
+                a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, end) => _approvals.Ask(a.Config.Name, what, end);
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
                 a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Id, text, voice)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, null, text, voice) : Task.FromResult(false);
-                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)).Start();
+                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store) { Approval = _approvals.Take }).Start();
                 a.Wake(); // what was in the queue when the computer went off
             }
         }
@@ -542,6 +563,12 @@ public sealed class Hub : IDisposable
             case "settings":
                 var n2 = r.Settings ?? throw new ArgumentException("settings");
                 if (!Path.IsPathFullyQualified(n2.AgentsFolder)) throw new ArgumentException("The agents folder needs a full path.");
+                if (n2.Approvals is { } place)
+                {
+                    if (place.Account.Length == 0 || place.Conversation.Length == 0) throw new ArgumentException("Approvals need an account and a conversation.");
+                    if ((_settings.Approvals?.Account, _settings.Approvals?.Conversation) != (place.Account, place.Conversation) && !(await new Courier(n2.CourierFolder, _store).Conversations()).Any(c => c.Account == place.Account && c.Alias == place.Conversation))
+                        throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
+                }
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
                 lock (_lock)
                 {

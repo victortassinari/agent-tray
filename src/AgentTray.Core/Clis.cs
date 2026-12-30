@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace AgentTray.Core;
 
@@ -39,7 +40,11 @@ public static class Programs
 /// <summary>What one line of a CLI's output means.</summary>
 public readonly record struct RunEvent(string? SessionId = null, string? Text = null, string? Final = null, string? Tool = null, string? Error = null, long Tokens = 0);
 
-public sealed record RunCommand(string Exe, List<string> Args, string? Stdin, Dictionary<string, string>? Environment = null);
+public sealed record RunCommand(string Exe, List<string> Args, string? Stdin, Dictionary<string, string>? Environment = null)
+{
+    /// <summary>It asks for approval in its output and takes the answer in its input, which stays open until the end.</summary>
+    public bool Asks { get; init; }
+}
 
 /// <summary>
 /// One coding CLI: how to run it without a screen, how to open it in a terminal and how to read what it prints. The formats were captured from
@@ -60,6 +65,8 @@ public abstract class Cli
     /// read a file. Null where that was not proven.
     /// </summary>
     public virtual RunCommand? RunService(AgentConfig a, string rules, string prompt, string? sessionId) => null;
+    /// <summary>The same run, asking for approval instead of refusing by itself. Null for the ones that cannot.</summary>
+    public virtual RunCommand? Asking(RunCommand c) => null;
     /// <summary>A file with instructions of the person that this CLI always reads, and that would show in what it says to others. Null when there is none.</summary>
     public virtual string? PersonalRules => null;
     protected static string? Written(string folder, params string[] names) => names.Select(n => Path.Combine(folder, n)).FirstOrDefault(f => File.Exists(f) && Store.ReadShared(f).Trim().Length > 0);
@@ -168,6 +175,12 @@ public abstract class Cli
             if (!string.IsNullOrWhiteSpace(a.McpConfig)) { r.Add("--strict-mcp-config"); r.Add("--mcp-config=" + a.McpConfig); }
             r.AddRange(a.ExtraArgs);
             return new(Exe, r, prompt);
+        }
+
+        public override RunCommand Asking(RunCommand c)
+        {
+            List<string> r = ["-p", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", .. c.Args.Skip(1).Select(a => a == "dontAsk" ? "manual" : a)];
+            return c with { Args = r, Asks = true, Stdin = new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = c.Stdin } }.ToJsonString() + "\n" };
         }
 
         public override RunCommand RunService(AgentConfig a, string rules, string prompt, string? sessionId)

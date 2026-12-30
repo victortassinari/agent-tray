@@ -183,6 +183,15 @@ public sealed partial class LinuxDesktop : Desktop
         return TrustQuestion.Answer(() => Tmux("capture-pane", "-p", "-t", id).Output, down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"));
     }
 
+    public override string Screen(nint h, int pid) => h <= 0 ? "" : Tmux("capture-pane", "-p", "-t", $"={IdOf(h)}:").Output;
+
+    public override bool Answer(nint h, int pid, string print, bool yes)
+    {
+        if (h <= 0) return false;
+        var id = $"={IdOf(h)}:";
+        return ScreenQuestion.Answer(() => Screen(h, pid), down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"), print, yes);
+    }
+
     private static string[] Attach(string id) => ["-L", Socket, "attach-session", "-t", "=" + id];
 
     public override (string Exe, List<string> Args)? AttachCommand(string id) => Open(true).ContainsKey(id) ? (TmuxExe, [.. Attach(id)]) : null;

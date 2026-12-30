@@ -295,6 +295,8 @@ public sealed class AgentDialog : FormDialog
 public sealed class RoutesDialog : FormDialog
 {
     private readonly List<(ConversationView View, ComboBox Agent, ComboBox Limit)> _lines = [];
+    private readonly ComboBox? _approvals;
+    private readonly string _approvalsBefore;
 
     public RoutesDialog(StateView? s, List<ConversationView> conversations) : base(s, Texts.T("Conversations", "Conversas"), Texts.T("Save", "Salvar"), 620)
     {
@@ -325,15 +327,30 @@ public sealed class RoutesDialog : FormDialog
                 _lines.Add((c, agent, limit));
             }
         }
-        if (conversations.Count == 0) Note(Texts.T("The courier has no account yet.", "O courier ainda não tem nenhuma conta."));
+        _approvalsBefore = State.Settings.Approvals is { } now ? $"{now.Account}/{now.Conversation}" : "";
+        if (conversations.Count == 0) { Note(Texts.T("The courier has no account yet.", "O courier ainda não tem nenhuma conta.")); return; }
+        Heading(Texts.T("Approvals", "Aprovações"));
+        var places = conversations.Where(c => c.Alias.Length > 0).Select(c => new Choice($"{c.Account}/{c.Alias}", $"{(c.Label.Length > 0 ? c.Label : c.Alias)} ({c.Account})")).Prepend(new("", Texts.T("Do not ask", "Não perguntar"))).ToList();
+        // One that is gone stays chosen until the person changes it.
+        if (_approvalsBefore.Length > 0 && !places.Any(p => p.Value == _approvalsBefore)) places.Add(new(_approvalsBefore, _approvalsBefore));
+        _approvals = Pick(Texts.T("Where to ask me", "Onde me perguntar"), places, _approvalsBefore);
+        Note(Texts.T("When an agent or a Claude Code terminal stops for an approval, the request goes there, and only the owner can answer it.", "Quando um agente ou um terminal do Claude Code parar para pedir aprovação, o pedido vai para lá, e só o dono pode responder."));
     }
 
     protected internal override async Task<(Request, string)> Build()
     {
         var changed = _lines.Select(l => (Old: l.View, New: new RouteConfig { Account = l.View.Account, Conversation = l.View.Alias, Agent = ValueOf(l.Agent), Permission = OrNull(ValueOf(l.Limit)) }))
             .Where(x => x.New.Agent != x.Old.Agent || x.New.Agent.Length > 0 && x.New.Permission != x.Old.Permission).Select(x => new Request { Command = "route", Route = x.New }).ToList();
-        foreach (var r in changed.SkipLast(1))
+        var approvals = _approvals is null ? _approvalsBefore : ValueOf(_approvals);
+        foreach (var r in approvals == _approvalsBefore ? changed.SkipLast(1) : changed)
             if (await Send(r) is { Ok: false } a) throw new ArgumentException(a.Error);
+        if (approvals != _approvalsBefore)
+        {
+            // After the routes, which are settings too.
+            var x = (await Send(new() { Command = "state" })).State!.Settings;
+            x.Approvals = approvals.Split('/', 2) is [var account, var conversation] ? new() { Account = account, Conversation = conversation } : null;
+            return (new() { Command = "settings", Settings = x }, Texts.T("Saved", "Salvo"));
+        }
         return (changed.LastOrDefault() ?? new() { Command = "state" }, Texts.T("Saved", "Salvo"));
     }
 }

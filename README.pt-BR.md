@@ -18,7 +18,7 @@ de agentes pessoais, que só gastam tokens quando alguém fala com eles.
 - **Agentes.** Cada agente é uma pasta com regras, skills, modelo e permissões próprias. Enquanto espera, não há processo: um pedido o acorda, ele retoma
   a conversa, responde e volta a dormir.
 - **WhatsApp e Telegram.** Com o [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), você escolhe qual agente, ou qual
-  terminal aberto do Claude Code, responde cada grupo ou pessoa. Esperar não gasta tokens.
+  terminal aberto do Claude Code, responde cada grupo ou pessoa. Esperar não gasta tokens. O que parar pedindo aprovação pode perguntar a você por lá, e você aprova ou nega por mensagem.
 - **Atendimento.** Um agente pode falar com desconhecidos sem tocar no seu computador: sem arquivos, sem comandos, uma conversa separada para cada pessoa
   e limites por dia.
 - **Grupos e navegadores.** Separe as sessões em grupos, como Pessoal ou Trabalho. Um agente ou um grupo pode ter um perfil separado do Chrome ou Edge.

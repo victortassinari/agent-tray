@@ -32,6 +32,10 @@ public abstract class Desktop
     public abstract void Type(nint window, int pid, string line);
     /// <summary>Says yes if Claude Code is asking whether to trust the folder. False: it is not asking, or this system cannot tell.</summary>
     public virtual bool Trust(nint window, int pid) => false;
+    /// <summary>What the terminal shows now, or nothing where this system cannot tell.</summary>
+    public virtual string Screen(nint window, int pid) => "";
+    /// <summary>Answers the question with this print, if it is still the one on the screen. True when it went away.</summary>
+    public virtual bool Answer(nint window, int pid, string print, bool yes) => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
     public abstract nint FindTerminal(string mark);
     /// <summary>The terminal window where this process runs, or 0.</summary>
@@ -99,13 +103,30 @@ public sealed class WindowsDesktop : Desktop
     }
 
     /// <summary>A program can only be attached to one console, so another one of ours does it.</summary>
-    private static Process Helper(string what, int pid) => Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "atray.exe"), [what, pid.ToString()])
-        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(false) })!;
+    private static Process Helper(string what, int pid, params string[] more) => Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "atray.exe"), [what, pid.ToString(), .. more])
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(false), StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
 
     public override bool Trust(nint window, int pid)
     {
         using var p = Helper("trust", pid);
         if (p.WaitForExit(10_000)) return p.ExitCode == 0;
+        p.Kill();
+        return false;
+    }
+
+    public override string Screen(nint window, int pid)
+    {
+        using var p = Helper("screen", pid);
+        var text = p.StandardOutput.ReadToEndAsync();
+        if (p.WaitForExit(10_000)) return p.ExitCode == 0 ? text.Result : "";
+        p.Kill();
+        return "";
+    }
+
+    public override bool Answer(nint window, int pid, string print, bool yes)
+    {
+        using var p = Helper("answer", pid, print, yes ? "yes" : "no");
+        if (p.WaitForExit(20_000)) return p.ExitCode == 0;
         p.Kill();
         return false;
     }

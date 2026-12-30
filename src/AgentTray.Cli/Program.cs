@@ -11,6 +11,8 @@ const string help = """
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
       atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, open-hidden, trust-folders, theme, language, startup
+      atray settings approvals <account> <conversation>
+                                                   where you are asked to approve what stopped, and answer; off turns it off
       atray settings model <cli> <model>           the model of whatever does not choose one
       atray models [cli]                           the ones each CLI says it has
 
@@ -67,6 +69,7 @@ string Needs(int i) => args.Length > i && !args[i].StartsWith("--") ? args[i] : 
 // Not the code page of the console: whoever writes to a program writes UTF-8.
 // The output is taken before the console is left.
 static int Tell(nint window) { using var o = Console.OpenStandardOutput(); o.Write(Encoding.ASCII.GetBytes(window.ToString())); return 0; }
+static int PrintText(string? text) { if (text is null) return 1; using var o = Console.OpenStandardOutput(); o.Write(Encoding.UTF8.GetBytes(text)); return 0; }
 static string Input() { using var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)); return r.ReadToEnd(); }
 string Words(int from) => args.Length > from && args[from] == "-" ? Input() : args.Length > from ? string.Join(' ', args.Skip(from)) : throw new ArgumentException("Something is missing. See: atray help");
 static bool OnOff(string v) => v.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException($"Use on or off, not {v}.") };
@@ -205,6 +208,8 @@ try
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1; // these three are used by Agent Tray itself
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1; // used by Agent Tray itself
+        case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1; // and these two
+        case "answer": return OperatingSystem.IsWindows() && Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes") ? 0 : 1;
         case "models":
         {
             var clis = args.Length > 1 ? [args[1]] : (await State()).Clis;
@@ -275,6 +280,7 @@ try
                 case "restore-hidden": s.RestoreHidden = OnOff(value); break;
                 case "open-hidden": s.OpenHidden = OnOff(value); break;
                 case "trust-folders": s.TrustFolders = OnOff(value); break;
+                case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;
                 case "model":
                     if (args.Length < 4) throw new ArgumentException("Use: atray settings model <cli> <model>");
                     if (Clear(args[3]) is { } chosen) s.Models[Cli.Get(value).Id] = chosen; else s.Models.Remove(value);

@@ -18,7 +18,7 @@ folder of personal agents that only spend tokens when someone talks to them.
 - **Agents.** Each agent is a folder with its own rules, skills, model and permissions. It has no process while it waits: a request wakes it up, it
   resumes its conversation, answers and goes back to sleep.
 - **WhatsApp and Telegram.** With [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), you choose which agent, or which
-  open Claude Code terminal, answers each group or person. Waiting costs no tokens.
+  open Claude Code terminal, answers each group or person. Waiting costs no tokens. What stops for an approval can ask you there, and you approve or deny by message.
 - **Customer service.** An agent can talk to strangers without touching your computer: no files, no commands, a separate conversation for each person
   and daily limits.
 - **Groups and browsers.** Put sessions in groups like Personal or Work. An agent or a group can have a separate Chrome or Edge profile.
@@ -80,6 +80,7 @@ More: [agents](docs/creating-agents.md), [WhatsApp and Telegram](docs/whatsapp.m
 | Terminal used | Windows Terminal | Terminal | the one you have, over tmux |
 | Hide a terminal opened somewhere else | yes, with its other tabs | yes, with its other tabs | no |
 | Trust new folders without asking (off by default) | yes | no | yes |
+| Approve what a terminal asks by message (off by default) | yes | only warns | yes |
 | Hide a browser | yes | yes | no |
 | Without a screen, on a server | no | no | yes, with `atray attach` |
 

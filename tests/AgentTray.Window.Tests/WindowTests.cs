@@ -142,6 +142,25 @@ public sealed class WindowTests
         d.Done("");
     });
 
+    [Fact]
+    public Task Where_to_ask_for_approval_is_chosen_with_the_conversations() => On("dark", "en", async (w, s) =>
+    {
+        var d = new RoutesDialog(s, Talks());
+        _ = w.Dialog(d);
+        d.Send = _ => Task.FromResult(new Response { State = s });
+        await Settle();
+        var place = Named<ComboBox>(d, "Where to ask me");
+        place.BringIntoView();
+        await Settle();
+        Shot(w, "approvals-dark");
+        Assert.Equal(4, place.ItemCount); // nobody, and the three with a name
+        place.SelectedIndex = 1;
+        var r = (await d.Build()).Item1;
+        Assert.Equal(("settings", "phone", "home"), (r.Command, r.Settings!.Approvals!.Account, r.Settings.Approvals.Conversation));
+        s.Settings.Approvals = null;
+        d.Done("");
+    });
+
     private static T Named<T>(FormDialog d, string name) where T : Control => d.GetVisualDescendants().OfType<T>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
 
     [Fact]

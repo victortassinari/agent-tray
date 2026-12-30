@@ -123,7 +123,7 @@ internal sealed class Deliveries
                     else if (!d.Told && DateTime.UtcNow - began > Patience)
                     {
                         lock (_lock) { d.Told = true; Save(); }
-                        await Send(d, Texts.T("⏸️ The terminal is stopped at a question that has to be answered on the computer. Your message is kept.", "⏸️ O terminal está parado numa pergunta que precisa ser respondida no computador. A sua mensagem está guardada."), false);
+                        await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
                     }
                 }
                 catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"terminal {d.Terminal}: {e.Message}"); }

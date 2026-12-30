@@ -19,6 +19,8 @@ public sealed class LiveSession
     /// <summary>Set when it runs on another computer: what is here is only the ssh.</summary>
     public SavedSession? Remote { get; init; }
     public string Status { get; set; } = "idle";
+    /// <summary>When it got to this status, as the CLI writes it. 0 when it did not say.</summary>
+    public long StatusAt { get; set; }
     /// <summary>The CLI itself said its status, so it is safe to type when it is idle.</summary>
     public bool Ready { get; set; }
 }
@@ -104,6 +106,7 @@ public sealed class Terminals(Store store)
             s.SessionId = Get("sessionId") ?? s.SessionId;
             s.Name = Get("nameSource") == "derived" ? null : Get("name");
             s.Status = Get("status") switch { "busy" => "working", "waiting" => "waiting", _ => "idle" };
+            s.StatusAt = j.RootElement.TryGetProperty("statusUpdatedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var ms) ? ms : 0;
             s.Ready = Get("status") is not null;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { /* being written: next round */ }

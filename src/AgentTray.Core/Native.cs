@@ -47,25 +47,36 @@ public static partial class Native
     }
 
     /// <summary>Answers yes to the question about trusting the folder, if that is what the console of the program shows.</summary>
-    public static unsafe bool Trust(int pid)
+    public static bool Trust(int pid) => Attach(pid) is var (input, output) && TrustQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13));
+
+    /// <summary>What the console of the program shows, or null.</summary>
+    public static string? Screen(int pid) => Attach(pid) is var (_, output) ? Screen(output) : null;
+
+    /// <summary>Answers the question with this print, if it is the one on the console of the program.</summary>
+    public static bool Answer(int pid, string print, bool yes) =>
+        Attach(pid) is var (input, output) && ScreenQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), print, yes);
+
+    /// <summary>The console of another program. This program leaves its own for good.</summary>
+    private static (nint Input, nint Output)? Attach(int pid)
     {
         FreeConsole();
-        if (!AttachConsole(pid)) return false;
+        if (!AttachConsole(pid)) return null;
         nint input = CreateFileW("CONIN$", 0xC0000000, 3, 0, 3, 0, 0), output = CreateFileW("CONOUT$", 0xC0000000, 3, 0, 3, 0, 0);
-        if (input == -1 || output == -1) return false;
-        return TrustQuestion.Answer(Screen, down => Press(input, '\0', (ushort)(down ? 40 : 38)), () => Press(input, '\r', 13));
+        return input == -1 || output == -1 ? null : (input, output);
+    }
 
-        string Screen()
-        {
-            var info = stackalloc short[11]; // size, cursor, attributes, visible part (left, top, right, bottom), largest
-            if (!GetConsoleScreenBufferInfo(output, info)) return "";
-            var text = new System.Text.StringBuilder();
-            var line = new char[Math.Max((int)info[0], 1)];
-            for (var y = info[6]; y <= info[8]; y++)
-                fixed (char* c = line)
-                    if (ReadConsoleOutputCharacterW(output, c, line.Length, (uint)(ushort)y << 16, out var n)) text.Append(c, n).Append('\n');
-            return text.ToString();
-        }
+    private static void Arrow(nint input, bool down) => Press(input, '\0', (ushort)(down ? 40 : 38));
+
+    private static unsafe string Screen(nint output)
+    {
+        var info = stackalloc short[11]; // size, cursor, attributes, visible part (left, top, right, bottom), largest
+        if (!GetConsoleScreenBufferInfo(output, info)) return "";
+        var text = new System.Text.StringBuilder();
+        var line = new char[Math.Max((int)info[0], 1)];
+        for (var y = info[6]; y <= info[8]; y++)
+            fixed (char* c = line)
+                if (ReadConsoleOutputCharacterW(output, c, line.Length, (uint)(ushort)y << 16, out var n)) text.Append(c, n).Append('\n');
+        return text.ToString();
     }
 
     private static unsafe bool Press(nint input, char c, ushort key)
