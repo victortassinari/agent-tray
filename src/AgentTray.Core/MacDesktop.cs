@@ -173,6 +173,8 @@ public sealed partial class MacDesktop : Desktop
             ? "Allow Agent Tray to control Terminal in System Settings, Privacy & Security, Automation." : $"Terminal: {Agent.Short(errors.Result.Trim(), 200)}");
     }
 
+    public override bool ReadsScreen => false;
+
     public override void Type(nint h, int pid, string line)
     {
         if (h <= 0) h = HostOf(pid);
@@ -223,11 +225,11 @@ public sealed partial class MacDesktop : Desktop
             .Where(f => f.Length == 3 && ttys.Contains(f[1]) && !f[2].EndsWith("login")).Select(f => f[0])];
     }
 
-    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
+    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args, Dictionary<string, string>? environment = null)
     {
         // A file, and not a line typed into the shell: nothing to escape in AppleScript, and its name tells the session apart.
         var file = store.PathOf("terminals", id + ".agent-tray.sh");
-        Store.WriteText(file, ShellScript(id, folder, exe, args));
+        Store.WriteText(file, ShellScript(id, folder, exe, args, environment: environment));
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Script("""
             on run argv

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace AgentTray.Core;
 
 /// <summary>Everything the resident knows and does. The menu, the window and the command line only talk to it.</summary>
-public sealed class Hub : IDisposable
+public sealed partial class Hub : IDisposable
 {
     private readonly Store _store;
     private readonly Terminals _terminals;
@@ -23,6 +23,7 @@ public sealed class Hub : IDisposable
     private OpenSnapshot _open;
     private readonly Deliveries _deliveries;
     private readonly Approvals _approvals;
+    private readonly Answers _answers = new();
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
     private bool _restoring = true;
     private bool _closing;
@@ -40,16 +41,24 @@ public sealed class Hub : IDisposable
         _open = Store.Read(OpenFile, FileJson.Default.OpenSnapshot);
         _deliveries = new(store)
         {
-            Look = id => { lock (_lock) { _live = _terminals.Scan(); return _saved.FirstOrDefault(s => s.Id == id) is { } s ? LiveOf(s) : null; } },
+            Look = id =>
+            {
+                LiveSession? l;
+                lock (_lock) { _live = _terminals.Scan(); l = LiveBy(id); }
+                return l is null ? null : _terminals.WithStatus(l);
+            },
             Open = async id =>
             {
                 SavedSession? s;
                 lock (_lock) s = _saved.FirstOrDefault(x => x.Id == id);
                 if (s is null) { _deliveries!.Forget(id); return; }
-                if (!_restoring) await OpenTerminal(s, false, fresh: s.SessionId is null);
+                if (!_restoring && !Starting(id)) await OpenTerminal(s, false, fresh: s.SessionId is null);
             },
             Type = (l, text) => Desktop.Current.Type(_terminals.Find(l.TrayId ?? ""), l.Pid, text),
             Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice),
+            Said = (l, typed, when) => _answers.To(l, typed, when),
+            Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
+            Tell = Tell,
         };
         _approvals = new(store)
         {
@@ -183,7 +192,7 @@ public sealed class Hub : IDisposable
     /// <summary>A reopened terminal keeps the freedom the person gave it, no more.</summary>
     internal static string PermissionOf(List<string> args)
     {
-        if (args.Any(a => a is "--dangerously-skip-permissions" or "--dangerously-bypass-approvals-and-sandbox" or "--always-approve" or "--yolo" or "-y")) return Permissions.Full;
+        if (args.Any(a => a is "--dangerously-skip-permissions" or "--dangerously-bypass-approvals-and-sandbox" or "--always-approve" or "--yolo" or "-y" or "danger-full-access" or "--sandbox=danger-full-access")) return Permissions.Full;
         for (var i = 0; i < args.Count - 1; i++)
             if (args[i] is "--permission-mode" or "--approval-mode" or "--mode")
                 return args[i + 1] is "bypassPermissions" or "yolo" ? Permissions.Full : args[i + 1] == "auto" ? Permissions.Auto : Permissions.Safe;
@@ -270,14 +279,18 @@ public sealed class Hub : IDisposable
                 // What runs there cannot be seen, so the id of the conversation is given from here.
                 var known = s.Cli == "claude";
                 if (known && s.SessionId is null) { s.SessionId = Guid.NewGuid().ToString(); lock (_lock) if (_saved.Contains(s)) SaveSaved(); }
-                await _terminals.Open(s, Cli.Get(s.Cli).Open(known ? null : s.SessionId, !known && !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission)), visible);
+                var args = Cli.Get(s.Cli).Open(known ? null : s.SessionId, !known && !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission));
+                if (s.OpenedBy is not null) args.AddRange(Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)).Args);
+                await _terminals.Open(s, args, visible);
             }
             else
             {
                 if (s.Cli == "claude" && !fresh && !Recent.Exists(s.Folder, s.SessionId)) (fresh, fork, s.SessionId) = (true, false, null);
                 var args = Cli.Get(s.Cli).Open(s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork);
                 if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
-                await _terminals.Open(s, args, visible);
+                Dictionary<string, string> environment = [];
+                if (s.OpenedBy is not null) { (var exactly, environment) = Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)); args.AddRange(exactly); }
+                await _terminals.Open(s, args, visible, environment);
             }
         }
         finally { _opening.Release(); }
@@ -334,7 +347,7 @@ public sealed class Hub : IDisposable
             {
                 a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, end) => _approvals.Ask(a.Config.Name, what, end);
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
-                a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Id, text, voice)
+                a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, null, text, voice) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store) { Approval = _approvals.Take }).Start();
                 a.Wake(); // what was in the queue when the computer went off
@@ -395,7 +408,7 @@ public sealed class Hub : IDisposable
         return new()
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
-            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
+            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
             Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
@@ -413,12 +426,14 @@ public sealed class Hub : IDisposable
 
     // ---------------------------------------------------------------- commands
 
-    public async Task<Response> Handle(Request r)
+    public async Task<Response> Handle(Request r, int caller = 0)
     {
         try
         {
-            var response = await Do(r);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models")) Changed?.Invoke();
+            var by = CallerOf(r, caller);
+            if (by is not null) Allow(by, r);
+            var response = await Do(r, by);
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "task" or "peek")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -427,7 +442,7 @@ public sealed class Hub : IDisposable
         }
     }
 
-    private async Task<Response> Do(Request r)
+    private async Task<Response> Do(Request r, Caller? by)
     {
         switch (r.Command)
         {
@@ -441,6 +456,14 @@ public sealed class Hub : IDisposable
                 var s = r.Session ?? throw new ArgumentException("session");
                 _ = Cli.Get(s.Cli);
                 s.Id = Store.NewId();
+                s.OpenedBy = by?.Who;
+                if (by is not null)
+                {
+                    if (s.Group.Length == 0) s.Group = by.Group;
+                    if (s.Host is { Length: > 0 } && s.Cli == "opencode" && s.Permission != Permissions.Full) throw new ArgumentException("opencode on another computer cannot be told what to ask for.");
+                    _ = Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)); // refused before anything opens
+                    lock (_lock) if (_saved.Count(x => x.OpenedBy == by.Who && LiveOf(x) is not null) >= MostOpen) throw new InvalidOperationException($"You already have {MostOpen} terminals open. Close one with: atray close <id>");
+                }
                 (s.Account, s.Host) = (string.IsNullOrWhiteSpace(s.Account) ? null : s.Account.Trim(), string.IsNullOrWhiteSpace(s.Host) ? null : s.Host.Trim());
                 if (s.Host is not null && !Remote.Valid(s.Host)) throw new ArgumentException($"This computer name is not valid: {s.Host}");
                 if (s.Account is not null && (s.Cli != "claude" || !Accounts.Valid(s.Account))) throw new ArgumentException($"This account cannot be used here: {s.Account}");
@@ -479,6 +502,28 @@ public sealed class Hub : IDisposable
                 }
                 _deliveries.Forget(r.Id!);
                 return new();
+            case "send":
+            {
+                var (s, l) = Target(r.Id!);
+                if (s.Host is not null) throw new ArgumentException("A terminal on another computer cannot say when it is free.");
+                if (s.Cli != "claude" && !Desktop.Current.ReadsScreen) throw new ArgumentException("On this system, only a Claude Code terminal can say when it is free.");
+                if (by?.Who == "terminal:" + s.Id) throw new ArgumentException("This is the terminal where you are.");
+                if (l is null && s.Id != r.Id) throw new ArgumentException("This session has already ended.");
+                return new() { Id = _deliveries.Give(r.Id!, r.Text ?? "", by?.Who ?? "", by?.Name ?? "", by?.About) };
+            }
+            case "task":
+            {
+                if (_deliveries.Task(r.Id!, by?.Who ?? "", r.Flag) is { } t) return new() { Task = t };
+                var (s, l) = Target(r.Id!);
+                if (r.Flag) throw new ArgumentException("Nothing was sent to this terminal.");
+                return new() { Task = new() { Terminal = r.Id!, State = "done", Answer = _answers.Last(s.Cli, l?.SessionId ?? s.SessionId, null, l?.ConfigFolder) ?? throw new ArgumentException("What it said last could not be read. See its screen with: atray peek " + r.Id) } };
+            }
+            case "peek":
+            {
+                var l = Target(r.Id!).Live ?? throw new ArgumentException("This terminal is not open.");
+                if (l.Remote is null && l.Cli != "claude") _terminals.WithStatus(l);
+                return new() { Screen = Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) is { Length: > 0 } text ? text : throw new InvalidOperationException("Its screen cannot be read here. See it with: atray show " + r.Id) };
+            }
             case "reply": await _deliveries.Reply(r.Id!, r.Text ?? ""); return new();
             case "models":
             {
@@ -684,7 +729,11 @@ public sealed class Hub : IDisposable
 
     private void Close(string id)
     {
-        if (WindowOf(id) is var w and not 0) { Desktop.Current.Show(w); Desktop.Current.Close(w); } // visible, in case the terminal asks something
+        if (WindowOf(id) is var w and not 0)
+        {
+            if (Desktop.Current.HasScreen) Desktop.Current.Show(w); // in case the terminal asks something
+            Desktop.Current.Close(w);
+        }
         else throw new InvalidOperationException("Close this one in its own window.");
     }
 

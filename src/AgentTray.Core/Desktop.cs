@@ -27,11 +27,13 @@ public abstract class Desktop
     public abstract void Close(nint h);
 
     /// <summary>Opens a terminal window running the program, with the mark in the title.</summary>
-    public abstract void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args);
+    public abstract void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args, Dictionary<string, string>? environment = null);
     /// <summary>Types a line in the terminal and presses Enter. <paramref name="window"/> may be 0 for one opened elsewhere.</summary>
     public abstract void Type(nint window, int pid, string line);
     /// <summary>Says yes if Claude Code is asking whether to trust the folder. False: it is not asking, or this system cannot tell.</summary>
     public virtual bool Trust(nint window, int pid) => false;
+    /// <summary>Whether <see cref="Screen"/> works here.</summary>
+    public virtual bool ReadsScreen => true;
     /// <summary>What the terminal shows now, or nothing where this system cannot tell.</summary>
     public virtual string Screen(nint window, int pid) => "";
     /// <summary>Answers the question with this print, if it is still the one on the screen. True when it went away.</summary>
@@ -57,8 +59,8 @@ public abstract class Desktop
     public virtual (string Exe, List<string> Args)? AttachCommand(string id) => null;
 
     /// <summary>What a terminal of macOS or Linux runs. A file, so that nothing needs escaping on the way. <paramref name="hold"/> keeps an error on the screen.</summary>
-    internal static string ShellScript(string id, string folder, string exe, List<string> args, bool hold = false) =>
-        $"#!/bin/sh\ncd {Remote.Quote(folder)} || exit 1\nexport AGENT_TRAY_ID={Remote.Quote(id)}\n{string.Join(' ', args.Prepend(exe).Select(Remote.Quote))}\n"
+    internal static string ShellScript(string id, string folder, string exe, List<string> args, bool hold = false, Dictionary<string, string>? environment = null) =>
+        $"#!/bin/sh\ncd {Remote.Quote(folder)} || exit 1\nunset AGENT_TRAY_AGENT\nexport AGENT_TRAY_ID={Remote.Quote(id)}\n{string.Concat((environment ?? []).Select(v => $"export {v.Key}={Remote.Quote(v.Value)}\n"))}{string.Join(' ', args.Prepend(exe).Select(Remote.Quote))}\n"
         + (hold ? "code=$?\n[ $code -eq 0 ] || { printf '\\n[%s] Enter closes.\\n' \"$code\"; read -r _; }\nexit $code\n" : "exit $?\n");
 
     public static IEnumerable<int> Ancestors(int pid, Dictionary<int, ProcInfo> all)
@@ -82,20 +84,24 @@ public sealed class WindowsDesktop : Desktop
     public override void Hide(nint h) => Native.Hide(h);
     public override void Close(nint h) => Native.Close(h);
 
-    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
+    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args, Dictionary<string, string>? environment = null)
     {
         var terminal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "wt.exe");
         if (!File.Exists(terminal)) throw new InvalidOperationException("Windows Terminal is not installed.");
         var start = new ProcessStartInfo(terminal) { UseShellExecute = false };
-        foreach (var a in new[] { "-w", "-1", "new-tab", "--title", title, "--suppressApplicationTitle", "-d", folder, "cmd.exe", "/d", "/c", CommandLine(id, exe, args) })
+        foreach (var a in new[] { "-w", "-1", "new-tab", "--title", title, "--suppressApplicationTitle", "-d", folder, "cmd.exe", "/d", "/c", CommandLine(id, exe, args, environment) })
             start.ArgumentList.Add(a);
+        start.Environment.Remove("AGENT_TRAY_AGENT"); // it is a terminal, whoever started Agent Tray
         Process.Start(start)?.Dispose();
     }
 
     /// <summary>The line that cmd runs. It carries no free text: what cmd or Windows Terminal could take as a command is refused.</summary>
-    internal static string CommandLine(string id, string exe, IEnumerable<string> args)
+    internal static string CommandLine(string id, string exe, IEnumerable<string> args, Dictionary<string, string>? environment = null)
     {
-        var parts = new List<string> { $"set AGENT_TRAY_ID={id}&&", $"\"{exe}\"" };
+        var parts = new List<string> { $"set AGENT_TRAY_ID={id}&&" };
+        // These are written here, never by someone else.
+        parts.AddRange((environment ?? []).Select(v => $"set {v.Key}={v.Value}&&"));
+        parts.Add($"\"{exe}\"");
         foreach (var a in args.Prepend(exe))
             if (a.AsSpan().IndexOfAny("&|<>^%!\"\r\n;") >= 0) throw new InvalidOperationException("An argument has a character that is not allowed.");
         parts.AddRange(args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));

@@ -57,7 +57,7 @@ permita que o Agent Tray controle o Terminal: é assim que ele abre, esconde e m
 | escolher quem responde uma conversa | Conversas | `atray route <conta> <conversa> <agente>` |
 | escolher o modelo padrão de um CLI | Configurações | `atray settings model <cli> <modelo>` |
 
-`atray help` mostra o resto. A documentação completa está em inglês: [agentes](docs/creating-agents.md), [WhatsApp e Telegram](docs/whatsapp.md) e
+`atray help` mostra o resto. A documentação completa está em inglês: [agentes](docs/creating-agents.md), [um agente que comanda outros](docs/orchestrating.md), [WhatsApp e Telegram](docs/whatsapp.md) e
 [como funciona em cada sistema](docs/reference.md).
 
 [MIT](LICENSE). O Agent Tray não é afiliado aos fabricantes dos agentes que abre.

@@ -62,6 +62,14 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Fact]
+    public void The_name_of_the_conversation_below_changes_nothing()
+    {
+        var q = ScreenQuestion.Read(Command().TrimEnd() + "\n" + new string('─', 50) + " My shop ─\n\n")!;
+        Assert.Equal((true, ScreenQuestion.Read(Command())!.Print), (q.CanAllow, q.Print));
+        Assert.Null(ScreenQuestion.Read(Command().TrimEnd() + "\n" + new string('─', 50) + " My shop ─\n❯ hi"));
+    }
+
+    [Fact]
     public void Reads_the_trust_in_a_folder()
     {
         var q = ScreenQuestion.Read($"{Line}\n Trust this folder?\n\n C:\\code\\shop\n\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel\n\n")!;

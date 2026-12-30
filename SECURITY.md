@@ -10,6 +10,9 @@ What to know before using it:
   whoever writes to it may get it to repeat its own rules.
 - Codex and opencode always read the personal instructions of the computer, if there are any. Agent Tray refuses to put them to talk to others then.
 - A message routed to a terminal counts as typed by you, with the permission of that terminal.
+- An agent cannot open or command, through Agent Tray, a terminal that may do more than itself. It is a check on the command line, not an isolation: a CLI
+  that may run any command runs as you.
+- What a terminal answers goes to the agent that gave it the task, and may carry instructions from a page or file that it read.
 - With approvals by message on, whoever controls your WhatsApp or Telegram can approve what your agents ask for. Hiding secrets in the requests goes by their
   usual shapes, and can miss one.
 - Browser profiles, conversations and history are stored on your disk without extra encryption.

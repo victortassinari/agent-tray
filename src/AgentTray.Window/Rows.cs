@@ -21,7 +21,8 @@ public sealed class Row(ItemView v) : INotifyPropertyChanged
     public string Status => V.Queued > 1 ? $"{Texts.Status(V.Status)} · {V.Queued}" : Texts.Status(V.Status);
     public string Meta => string.Join("  ·  ", new[]
     {
-        CliLabel(V.Cli), V.Account == Accounts.OfFolder ? Texts.T("account of the folder", "conta da pasta") : V.Account, V.Model, V.MemoryMb > 0 ? $"{V.MemoryMb} MB" : null, V.HasInbox ? "WhatsApp" : null,
+        CliLabel(V.Cli), V.Account == Accounts.OfFolder ? Texts.T("account of the folder", "conta da pasta") : V.Account, V.Model, V.MemoryMb > 0 ? $"{V.MemoryMb} MB" : null, V.HasInbox ? "WhatsApp" : null, V.OpenedBy is { } by ? Texts.T($"Opened by {by}", $"Aberta por {by}") : null,
+        V.Task switch { "queued" => Texts.T("Task waiting", "Tarefa na fila"), "working" => Texts.T("On a task", "Numa tarefa"), "asking" => Texts.T("Task stopped at a question", "Tarefa parada numa pergunta"), _ => null },
         V.OpenAtStartup ? Texts.T("Opens at startup", "Abre ao ligar") : null, !V.Saved ? Texts.T("Opened outside", "Aberta por fora") : null,
     }.Where(s => !string.IsNullOrEmpty(s)));
     public IBrush StatusBrush => Paint(StatusColor);

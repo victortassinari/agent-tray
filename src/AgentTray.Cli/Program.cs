@@ -18,14 +18,21 @@ const string help = """
 
     Terminals
       atray list                                   agents and terminals, with their status
-      atray open <folder> [--cli claude] [--name "My project"] [--group Work] [--model opus]
+      atray open [folder] [--cli claude] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup]
                  [--account <claude-swap account>] [--host <SSH name; the folder is there>]
+      atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
+      atray wait <task or terminal> [--timeout 90] waits, in seconds, for it to end, and prints its last answer
+      atray result <task or terminal>              the last answer, without waiting
+      atray peek <id>                              what its screen shows now
       atray recent                                 past conversations, to use with --resume
       atray show | hide | close <id>               the id is in `list`
       atray attach <id>                            sees it in this terminal (Linux; Ctrl+] leaves it running)
       atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off]
       atray forget <id>                            takes it out of the list
+
+    An agent, or a CLI in a terminal, can lead others with this: `open` in the same folder, `send`, and end its turn. It is woken when the task ends or
+    stops at a question. What it opens stays in its group, and never has more permission than it has.
 
     Agents
       atray new-agent <name> [--new-group "Name of the WhatsApp group"] [the options of edit-agent]
@@ -55,7 +62,7 @@ const string help = """
       atray groups
       atray group <name> [--rename N] [--color #7C4DFF] [--folder F]... [--browser on|off] [--remove]
 
-    --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running.
+    --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running, 3 not finished (wait).
     """;
 
 Console.OutputEncoding = Encoding.UTF8;
@@ -91,6 +98,22 @@ int Print(Response r, Action? text = null)
     return 0;
 }
 
+// Only what is over is the answer; anything else is said apart, for whoever reads the output.
+int Told(Response r)
+{
+    var t = r.Task!;
+    Print(r, () =>
+    {
+        if (t.State == "done") Console.WriteLine(t.Answer);
+        else Console.Error.WriteLine(t.State switch
+        {
+            "asking" => $"It is stopped at a question that only the owner answers:\n{t.Question}", "closed" => t.Answer ?? "The terminal was closed before it ended.",
+            "queued" => "Not typed yet: the terminal is not free.", _ => "Still working.",
+        });
+    });
+    return t.State switch { "done" => 0, "closed" => 1, _ => 3 };
+}
+
 void Known(int from, params string[] names)
 {
     foreach (var a in args.Skip(from).Where(a => a.StartsWith("--") && !names.Contains(a))) throw new ArgumentException($"Unknown option: {a}. See: atray help");
@@ -98,7 +121,7 @@ void Known(int from, params string[] names)
 
 void List(StateView s)
 {
-    foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}");
+    foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
 }
 
 string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group"];
@@ -157,16 +180,30 @@ try
             });
         }
         case "open":
-            Known(2, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--visible", "--startup", "--account", "--host");
+            Known(1, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--visible", "--startup", "--account", "--host");
             return Print(await Ask(new()
             {
                 Command = "open", Flag = args.Contains("--hidden") || (!args.Contains("--visible") && (await State()).Settings.OpenHidden),
                 Session = new()
                 {
-                    Folder = Option("--host") is null ? Path.GetFullPath(Needs(1)) : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
+                    Folder = Option("--host") is null ? Path.GetFullPath(args.Length > 1 && !args[1].StartsWith("--") ? args[1] : ".") : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
                     Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"),
                 },
             }));
+        case "send": return Print(await Ask(new() { Command = "send", Id = Needs(1), Text = Words(2) }));
+        case "wait":
+        {
+            Known(2, "--timeout");
+            var end = DateTime.UtcNow.AddSeconds(Option("--timeout") is { } t ? int.TryParse(t, out var n) && n > 0 ? n : throw new ArgumentException("--timeout is in seconds.") : 90);
+            while (true)
+            {
+                var r = await Ask(new() { Command = "task", Id = Needs(1), Flag = true });
+                if (r.Task!.State is "done" or "closed" or "asking" || DateTime.UtcNow >= end) return Told(r);
+                await Task.Delay(2000);
+            }
+        }
+        case "result": return Told(await Ask(new() { Command = "task", Id = Needs(1) }));
+        case "peek": { var r = await Ask(new() { Command = "peek", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Screen!.TrimEnd())); }
         case "recent":
         {
             var r = await Ask(new() { Command = "recent" });
@@ -205,10 +242,12 @@ try
             return Print(r, () => { foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:yyyy-MM-dd HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}"); });
         }
         case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
-        case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1; // these three are used by Agent Tray itself
+        // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
+        case "window" or "trust" or "type" or "screen" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
-        case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1; // used by Agent Tray itself
-        case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1; // and these two
+        case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1;
+        case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1;
         case "answer": return OperatingSystem.IsWindows() && Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes") ? 0 : 1;
         case "models":
         {
@@ -296,6 +335,9 @@ try
 }
 catch (TimeoutException) { return Fail("Agent Tray is not running. Start it with: atray start", 2); }
 catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) { return Fail(e.Message, 1); }
+
+static bool Ours() => OperatingSystem.IsWindows() && Desktop.Current.Processes() is var all && all.TryGetValue(Environment.ProcessId, out var me) && all.TryGetValue(me.Parent, out var above)
+    && above.Exe.StartsWith("AgentTray", StringComparison.OrdinalIgnoreCase);
 
 int Fail(string message, int code)
 {

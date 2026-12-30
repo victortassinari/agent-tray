@@ -211,10 +211,10 @@ public sealed partial class LinuxDesktop : Desktop
         return null;
     }
 
-    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
+    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args, Dictionary<string, string>? environment = null)
     {
         var (script, config) = (store.PathOf("terminals", id + ".agent-tray.sh"), store.PathOf("terminals", "tmux.conf"));
-        Store.WriteText(script, ShellScript(id, folder, exe, args, hold: true));
+        Store.WriteText(script, ShellScript(id, folder, exe, args, hold: true, environment: environment));
         Store.WriteText(config, Config);
         var (code, _, error) = Tmux("-f", config, "new-session", "-d", "-s", id, "-x", "120", "-y", "32", "-c", folder, "/bin/sh", script);
         if (code != 0) throw new InvalidOperationException($"tmux: {Agent.Short(error, 200)}");

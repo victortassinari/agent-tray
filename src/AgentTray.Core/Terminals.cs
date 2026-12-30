@@ -112,18 +112,29 @@ public sealed class Terminals(Store store)
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { /* being written: next round */ }
     }
 
+    /// <summary>
+    /// Reads the status from the screen, for a CLI that does not write it. What is not recognized counts as not ready, so nothing is typed there.
+    /// </summary>
+    public LiveSession WithStatus(LiveSession l)
+    {
+        if (l.Cli == "claude" || l.Remote is not null) return l;
+        var status = ScreenState.Read(l.Cli, Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid));
+        (l.Status, l.Ready) = (status ?? "idle", status is not null);
+        return l;
+    }
+
     // ---------------------------------------------------------------- opening
 
     public static string Mark(string id) => $"[{id}]";
 
     /// <summary>Opens a terminal window for the session. The mark in the title is how the window is found again, even hidden.</summary>
-    public async Task<nint> Open(SavedSession s, IEnumerable<string> cliArgs, bool visible)
+    public async Task<nint> Open(SavedSession s, IEnumerable<string> cliArgs, bool visible, Dictionary<string, string>? environment = null)
     {
         var remote = s.Host is not null;
         if (!remote && !Directory.Exists(s.Folder)) throw new InvalidOperationException($"The folder does not exist: {s.Folder}");
         var (exe, args) = remote ? Remote.Prepare(store, s, [.. cliArgs])
             : Accounts.Through(s.Account, s.Cli, Cli.Get(s.Cli).Find() ?? throw new InvalidOperationException($"{Cli.Get(s.Cli).Label} was not found in PATH."), cliArgs);
-        Desktop.Current.OpenTerminal(store, s.Id, $"{TitleOf(s.Name)} {Mark(s.Id)}", remote ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : s.Folder, exe, args);
+        Desktop.Current.OpenTerminal(store, s.Id, $"{TitleOf(s.Name)} {Mark(s.Id)}", remote ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : s.Folder, exe, args, environment);
         for (var i = 0; i < 300; i++)
         {
             if (Find(s.Id) is { } w and not 0)

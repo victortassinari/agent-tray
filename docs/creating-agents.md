@@ -66,6 +66,10 @@ There is nobody at the screen to approve anything, so each level says what happe
 
 The exact behavior belongs to each CLI. In particular, for Qwen Code `safe` is its default mode.
 
+## Leading other terminals
+
+An agent can open terminals, give them tasks and be woken when they end: [An agent that leads others](orchestrating.md). New agents already know how.
+
 ## Customer service
 
 An agent for people you do not know. It uses the CLI you already have, without an API key:

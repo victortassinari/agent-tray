@@ -101,6 +101,8 @@ public sealed class SavedSession
     public string? Host { get; set; }
     /// <summary>Open it whenever Agent Tray starts.</summary>
     public bool OpenAtStartup { get; set; }
+    /// <summary>The agent or terminal that opened it, as "agent:id" or "terminal:id". Null: a person.</summary>
+    public string? OpenedBy { get; set; }
 }
 
 /// <summary>What was open, and in which boot of the computer it was seen.</summary>
@@ -119,6 +121,7 @@ public static class Permissions
     /// <summary>No checks.</summary>
     public const string Full = "full";
     public static string Clean(string? p) => p is Auto or Full ? p : Safe;
+    public static string Most(string? a, string? b) => Clean(Rank(a) >= Rank(b) ? a : b);
     public static int Rank(string? p) => Clean(p) switch { Full => 2, Auto => 1, _ => 0 };
 }
 
@@ -200,6 +203,8 @@ public sealed class QueuedMessage
     /// <summary>A run with it has begun. Still in the queue at startup, it means the run was cut in the middle.</summary>
     public bool Begun { get; set; }
     public string Id { get; set; } = "";
+    /// <summary>The message of the conversation that the answer quotes, when it is not this one.</summary>
+    public string? Answers { get; set; }
     public string Text { get; set; } = "";
     /// <summary>Route it came by, as account/conversation. Empty: the agent's own conversation.</summary>
     public string From { get; set; } = "";
@@ -242,6 +247,10 @@ public sealed class ItemView
     public bool HasBrowser { get; set; }
     public bool HasInbox { get; set; }
     public int Queued { get; set; }
+    /// <summary>Name of the agent or terminal that opened it.</summary>
+    public string? OpenedBy { get; set; }
+    /// <summary>What is going on with the last task sent to it: see <see cref="TaskView"/>.</summary>
+    public string? Task { get; set; }
     public int MemoryMb { get; set; }
 }
 
@@ -266,6 +275,19 @@ public sealed class RecentSession
     public DateTimeOffset At { get; set; }
 }
 
+/// <summary>A task sent to a terminal.</summary>
+public sealed class TaskView
+{
+    public string Id { get; set; } = "";
+    public string Terminal { get; set; } = "";
+    /// <summary>queued, working, asking (stopped at a question), done or closed (the terminal ended first).</summary>
+    public string State { get; set; } = "";
+    public string Text { get; set; } = "";
+    /// <summary>The last thing the terminal said or, when that cannot be read, what was on its screen.</summary>
+    public string? Answer { get; set; }
+    public string? Question { get; set; }
+}
+
 public sealed class Request
 {
     public string Command { get; set; } = "";
@@ -276,6 +298,9 @@ public sealed class Request
     public AgentConfig? Agent { get; set; }
     public Settings? Settings { get; set; }
     public RouteConfig? Route { get; set; }
+    /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
+    public string? FromAgent { get; set; }
+    public string? FromTerminal { get; set; }
 }
 
 public sealed class Response
@@ -289,6 +314,9 @@ public sealed class Response
     public List<RecentSession>? Recent { get; set; }
     public List<ConversationView>? Conversations { get; set; }
     public List<string>? Models { get; set; }
+    public TaskView? Task { get; set; }
+    /// <summary>What a terminal shows.</summary>
+    public string? Screen { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,

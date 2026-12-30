@@ -19,6 +19,8 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
     [GeneratedRegex(@"^ *(❯)? *(?:(\d+)\. )?(\S.*)$")] private static partial Regex Option();
     [GeneratedRegex(@"^ *↑ \d+ more lines?$")] private static partial Regex More();
 
+    [GeneratedRegex(@"^─{10,} \S.* ─+$")] private static partial Regex Named();
+
     private static bool Rule(string line, char c) => line.Length >= 20 && line.All(x => x == c);
 
     public static ScreenQuestion? Read(string screen)
@@ -26,6 +28,8 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
         var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
         // The question is the last thing on the screen. Anywhere else it is only a text that looks like one.
         var end = lines.FindLastIndex(l => l.Length > 0);
+        // A conversation with a name has it in a line of its own below the question.
+        if (end > 0 && Named().IsMatch(lines[end])) end = lines.FindLastIndex(end - 1, l => l.Length > 0);
         if (end < 0 || !lines[end].Contains("esc to cancel", StringComparison.OrdinalIgnoreCase)) return null;
         // What it is about comes one space to the right, so it cannot draw this line.
         var top = lines.FindLastIndex(end, l => Rule(l, '─'));

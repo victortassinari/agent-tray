@@ -78,6 +78,12 @@ try:
     assert json.loads((home / "courier" / "sent.txt").read_text())[-1] == "it is"
     atray("route", "bot", "team", "--remove")
 
+    until("it is free again", lambda: terminals()[ids["second"]]["status"] == "idle")
+    task = atray("send", ids["second"], "first line\nsecond line")["id"]
+    until("the task is typed", lambda: "first line\\nsecond line" in typed.read_text(encoding="utf-8"))
+    until("the task ends", lambda: atray("result", task)["task"]["state"] == "done")
+    assert "error" in atray("send", ids["second"], "", ok=False)
+
     subprocess.Popen([app / "AgentTray.Window"], stdout=(out / "window.log").open("w"), stderr=subprocess.STDOUT)
     time.sleep(12)
     picture("3 window")

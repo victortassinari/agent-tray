@@ -7,6 +7,9 @@ public static class Recent
 {
     private static string Root => Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects");
 
+    /// <summary>Where Claude Code keeps its conversations, with the accounts of claude-swap.</summary>
+    internal static IEnumerable<string> Roots => Accounts.Projects().Prepend(Root);
+
     public static List<RecentSession> Claude(int max, string? root = null)
     {
         root ??= Root;
@@ -26,7 +29,7 @@ public static class Recent
     public static bool Exists(string folder, string? sessionId, string? root = null)
     {
         var name = new string(folder.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
-        return (root is null ? Accounts.Projects().Prepend(Root) : [root]).Where(Directory.Exists).Any(r => sessionId is not null
+        return (root is null ? Roots : [root]).Where(Directory.Exists).Any(r => sessionId is not null
             ? Directory.EnumerateDirectories(r).Any(d => File.Exists(Path.Combine(d, sessionId + ".jsonl")))
             : Directory.Exists(Path.Combine(r, name)) && Directory.EnumerateFiles(Path.Combine(r, name), "*.jsonl").Any());
     }

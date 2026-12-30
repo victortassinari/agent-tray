@@ -32,6 +32,7 @@ public static partial class Native
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool FreeConsole();
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool AttachConsole(int pid);
     [LibraryImport("kernel32", StringMarshalling = StringMarshalling.Utf16)] private static partial nint CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetNumberOfConsoleInputEvents(nint h, out int count);
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool WriteConsoleInputW(nint h, KeyRecord* keys, int count, out int written);
 
     [LibraryImport("kernel32")] private static partial nint GetConsoleWindow();
@@ -109,7 +110,9 @@ public static partial class Native
             if (!Press(h, line[i], 0)) return false;
             if (i % 64 == 63) Thread.Sleep(10);
         }
-        Thread.Sleep(500); // an Enter that comes along with the text would be part of it
+        // An Enter that comes along with the text would be part of it, so the program has to be done with the rest first.
+        for (var i = 0; i < 200 && GetNumberOfConsoleInputEvents(h, out var left) && left > 0; i++) Thread.Sleep(50);
+        Thread.Sleep(500 + Math.Min(line.Length / 4, 2000));
         return Press(h, '\r', 13);
     }
 
@@ -185,6 +188,7 @@ public static partial class Native
     [LibraryImport("user32", EntryPoint = "GetClassNameW")] private static unsafe partial int GetClassName(nint h, char* s, int n);
     [LibraryImport("user32", EntryPoint = "GetWindowTextW")] private static unsafe partial int GetWindowText(nint h, char* s, int n);
     [LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint h, out int pid);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetNamedPipeClientProcessId(nint pipe, out uint pid);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsWindow(nint h);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsWindowVisible(nint h);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsIconic(nint h);

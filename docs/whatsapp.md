@@ -77,7 +77,7 @@ What asks:
 What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. If the request does not fit the terminal, from the phone it can only be
 denied. Everybody in that conversation reads the requests.
 
-Not on macOS terminals, which only warn, nor in the terminals of other CLIs or of another computer.
+Not on macOS terminals, which only warn, nor in the terminals of other CLIs, which only warn while they work on a [task](orchestrating.md), nor of another computer.
 
 ## Whoever is not in the list
 

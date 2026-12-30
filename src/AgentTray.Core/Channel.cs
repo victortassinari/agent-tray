@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace AgentTray.Core;
 
 /// <summary>Local pipe between the resident, the window and the command line. Only this user can open it; nothing listens on the network.</summary>
-public static class Channel
+public static partial class Channel
 {
     private static string Name => NameOf("");
 
@@ -76,15 +76,30 @@ public static class Channel
         {
             using var r = new StreamReader(pipe, Encoding.UTF8, false, 4096, true);
             if (await r.ReadLineAsync() is not { } line) return;
-            var answer = JsonSerializer.Deserialize(line, WireJson.Default.Request) is { } q ? await hub.Handle(q) : new Response { Ok = false, Error = "empty" };
+            var answer = JsonSerializer.Deserialize(line, WireJson.Default.Request) is { } q ? await hub.Handle(q, Caller(pipe)) : new Response { Ok = false, Error = "empty" };
             await pipe.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(answer, WireJson.Default.Response) + "\n"));
             if (OperatingSystem.IsWindows()) pipe.WaitForPipeDrain();
         }
         catch (Exception e) when (e is IOException or JsonException) { store.Log($"pipe: {e.GetType().Name}"); }
     }
 
+    /// <summary>The process at the other end, or 0 when the system does not say.</summary>
+    internal static int Caller(NamedPipeServerStream pipe)
+    {
+        var h = pipe.SafePipeHandle.DangerousGetHandle();
+        if (OperatingSystem.IsWindows()) return Native.GetNamedPipeClientProcessId(h, out var id) ? (int)id : 0;
+        // On the others the pipe is a local socket. Linux answers with pid, user and group; macOS only with the pid.
+        Span<int> who = stackalloc int[3];
+        var size = OperatingSystem.IsMacOS() ? 4 : 12;
+        try { return (OperatingSystem.IsMacOS() ? getsockopt((int)h, 0, 2, ref who[0], ref size) : getsockopt((int)h, 1, 17, ref who[0], ref size)) == 0 ? who[0] : 0; }
+        catch (EntryPointNotFoundException) { return 0; }
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("libc")] private static partial int getsockopt(int socket, int level, int name, ref int value, ref int size);
+
     public static async Task<Response> Send(Request q, int timeout = 3000)
     {
+        (q.FromAgent, q.FromTerminal) = (Environment.GetEnvironmentVariable("AGENT_TRAY_AGENT"), Environment.GetEnvironmentVariable("AGENT_TRAY_ID"));
         await using var pipe = new NamedPipeClientStream(".", Name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await pipe.ConnectAsync(timeout);
         await pipe.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(q, WireJson.Default.Request) + "\n"));

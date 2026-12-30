@@ -76,6 +76,12 @@ public abstract class Cli
     public virtual bool Escaped(JsonElement line) => false;
     /// <summary>Arguments for a person's terminal. <paramref name="fork"/> opens a copy, so as not to fight with an agent that uses the session.</summary>
     public abstract List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false);
+    /// <summary>
+    /// What to add to <see cref="Open"/> so that a terminal opened by an agent has this permission and no more, whatever the settings of the person say:
+    /// some CLIs start in an automatic mode by themselves.
+    /// </summary>
+    public abstract (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission);
+    protected static (List<string>, Dictionary<string, string>) Only(params string[] args) => ([.. args], []);
     public abstract RunEvent Read(JsonElement line);
 
     /// <summary>The models it says it has, as <c>--model</c> takes them. Empty when it cannot say.</summary>
@@ -206,6 +212,8 @@ public abstract class Cli
         public override bool Escaped(JsonElement e) => Str(e, "type") == "system" && Str(e, "subtype") == "init" && e.TryGetProperty("tools", out var t) && t.ValueKind == JsonValueKind.Array
             && t.EnumerateArray().Any(x => x.GetString()?.StartsWith("mcp__") != true);
 
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) => permission == Permissions.Safe ? Only("--permission-mode", "manual") : Only();
+
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {
             List<string> r = [];
@@ -244,6 +252,11 @@ public abstract class Cli
             r.Add("-");
             return new(Exe, r, prompt);
         }
+
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) => Only(["-c", "check_for_update_on_startup=false", .. permission switch
+        {
+            Permissions.Full => new string[0], Permissions.Auto => ["--approve-for-me"], _ => ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+        }]);
 
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {
@@ -311,6 +324,10 @@ public abstract class Cli
             return new(Exe, r, prompt);
         }
 
+        /// <summary>It has no automatic reviewer: "auto" edits files and asks for the rest. Its background service would not hear about this, a server of its own does.</summary>
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) => permission == Permissions.Full ? Only("--auto")
+            : (["--standalone"], new() { ["OPENCODE_CONFIG_CONTENT"] = $$$"""{"permission":{"*":"ask","bash":"ask","webfetch":"ask","external_directory":"ask","task":"ask","glob":"allow","grep":"allow","list":"allow","read":{"*":"allow","*.env":"ask","*.env.*":"ask"},"edit":"{{{(permission == Permissions.Auto ? "allow" : "ask")}}}"}}""" });
+
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {
             List<string> r = [];
@@ -362,6 +379,8 @@ public abstract class Cli
             return new(Exe, r, null);
         }
 
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) => permission == Permissions.Safe ? Only("--permission-mode", "default") : Only();
+
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {
             List<string> r = [];
@@ -403,6 +422,8 @@ public abstract class Cli
             return new(Exe, r, prompt);
         }
 
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) => permission == Permissions.Safe ? Only("--approval-mode", "default") : Only();
+
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {
             List<string> r = [];
@@ -439,6 +460,9 @@ public abstract class Cli
             r.AddRange(a.ExtraArgs);
             return new(Exe, r, null);
         }
+
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) => permission != Permissions.Safe ? Only()
+            : throw new ArgumentException("Antigravity has no mode that asks before everything, so an agent cannot open it as safe. Use --permission auto, if the agent has it, or another CLI.");
 
         public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false)
         {

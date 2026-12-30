@@ -1,0 +1,133 @@
+using System.Text;
+using System.Text.Json;
+
+namespace AgentTray.Core;
+
+/// <summary>
+/// The last thing a CLI said, from what it records on disk. Only what came after the message with a given text counts, so an old answer never passes for
+/// a new one. Null when it is not there: not written yet, or a CLI whose record cannot be read (Antigravity).
+/// </summary>
+public sealed class Answers(string? home = null)
+{
+    private readonly string _home = home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private readonly Conversations _conversations = new(home);
+    private readonly Lock _lock = new();
+
+    /// <summary>
+    /// The answer to a message typed in a terminal. With two terminals of one CLI in one folder, which conversation is in each is a guess, so the message
+    /// is looked for in the others too.
+    /// </summary>
+    internal string? To(LiveSession l, string typed, DateTime when)
+    {
+        if (Last(l.Cli, l.SessionId, typed, l.ConfigFolder) is { } found) return found;
+        if (l.Cli is not ("codex" or "opencode")) return null;
+        List<string> others;
+        lock (_lock) others = [.. _conversations.Since(l.Cli, l.Folder, when).Where(id => id != l.SessionId).Take(10)];
+        return others.Select(id => Last(l.Cli, id, typed)).FirstOrDefault(a => a is not null);
+    }
+
+    public string? Last(string cli, string? session, string? after, string? configFolder = null)
+    {
+        if (session is null || !Conversations.IsId(session)) return null;
+        try
+        {
+            if (cli == "opencode") return OpenCode(session, after);
+            return FileOf(cli, session, configFolder) is { } file ? InFile(cli, file, after) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
+    }
+
+    private string? FileOf(string cli, string session, string? configFolder)
+    {
+        // One folder for each project, and in it the conversation.
+        string? In(string root, params string[] rest) => Directory.Exists(root) ? Directory.EnumerateDirectories(root).Select(d => Path.Combine([d, .. rest])).FirstOrDefault(File.Exists) : null;
+        switch (cli)
+        {
+            case "claude":
+                var roots = home is not null ? [Path.Combine(_home, ".claude", "projects")] : Recent.Roots;
+                return (configFolder is { Length: > 0 } ? roots.Prepend(Path.Combine(configFolder, "projects")) : roots).Select(r => In(r, session + ".jsonl")).FirstOrDefault(f => f is not null);
+            case "qwen": return In(Path.Combine(_home, ".qwen", "projects"), "chats", session + ".jsonl");
+            case "grok":
+                return In(Path.Combine(_home, ".grok", "agent-host", "projects"), "agent-transcripts", session, session + ".jsonl") ?? In(Path.Combine(_home, ".grok", "projects"), "agent-transcripts", session, session + ".jsonl");
+            case "codex":
+                return Conversations.Newest(Path.Combine(_home, ".codex"), "state_*.sqlite") is { } db && Sqlite.Read(db, $"select rollout_path from threads where id = '{session}'") is [[{ Length: > 0 } path]] && File.Exists(path) ? path : null;
+            default: return null;
+        }
+    }
+
+    /// <summary>From the end, and further back only if it has to: a long conversation has hundreds of megabytes.</summary>
+    private static string? InFile(string cli, string file, string? after)
+    {
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        for (long size = 1 << 20; ; size *= 8)
+        {
+            s.Position = Math.Max(0, s.Length - size);
+            var whole = s.Position == 0;
+            var buffer = new byte[s.Length - s.Position];
+            var n = s.ReadAtLeast(buffer, buffer.Length, false);
+            var (found, last) = (after is null, (string?)null);
+            foreach (var line in Encoding.UTF8.GetString(buffer, 0, n).Split('\n'))
+            {
+                if (line.Length < 2 || line[0] != '{') continue;
+                try
+                {
+                    using var j = JsonDocument.Parse(line);
+                    foreach (var (user, text) in Said(cli, j.RootElement))
+                        if (user) { if (after is not null && text.Contains(after)) (found, last) = (true, null); }
+                        else if (found && text.Trim().Length > 0) last = text.Trim();
+                }
+                catch (JsonException) { /* cut in the middle */ }
+            }
+            if (found && last is not null || whole || size > 100 << 20) return last;
+        }
+    }
+
+    private static string? Str(JsonElement e, params string[] path)
+    {
+        foreach (var p in path) if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(p, out e)) return null;
+        return e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+    }
+
+    /// <summary>What one line of the record says, and whether it was the person who said it. What a tool answered is neither.</summary>
+    internal static IEnumerable<(bool User, string Text)> Said(string cli, JsonElement e)
+    {
+        if (e.TryGetProperty("isSidechain", out var side) && side.ValueKind == JsonValueKind.True) return [];
+        var m = cli == "codex" ? Str(e, "type") == "response_item" && Str(e, "payload", "type") == "message" ? e.GetProperty("payload") : default
+            : e.TryGetProperty("message", out var inside) ? inside : default;
+        if (m.ValueKind != JsonValueKind.Object) return [];
+        var role = cli is "claude" or "qwen" ? Str(e, "type") : Str(cli == "grok" ? e : m, "role");
+        if (role is not ("user" or "assistant")) return [];
+        if (!m.TryGetProperty(cli == "qwen" ? "parts" : "content", out var c)) return [];
+        if (c.ValueKind == JsonValueKind.String) return [(role == "user", c.GetString()!)];
+        if (c.ValueKind != JsonValueKind.Array) return [];
+        var text = string.Join("\n", c.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && (cli == "qwen" ? !Thought(x) : Str(x, "type") is "text" or "input_text" or "output_text")).Select(x => Str(x, "text")).OfType<string>());
+        return text.Length > 0 ? [(role == "user", text)] : [];
+    }
+
+    private static bool Thought(JsonElement part) => part.TryGetProperty("thought", out var t) && t.ValueKind == JsonValueKind.True;
+
+    private string? OpenCode(string session, string? after)
+    {
+        var data = home is null && Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(_home, ".local", "share");
+        var file = Path.Combine(data, "opencode", "opencode.db");
+        if (!File.Exists(file) || Sqlite.Read(file, $"select id, type, data from session_message where session_id = '{session}' and type in ('user', 'assistant') order by seq desc limit 400") is not { } rows) return null;
+        string? last = null;
+        foreach (var r in rows) // the newest first
+        {
+            if (r[1] == "user")
+            {
+                using var j = JsonDocument.Parse(r[2]);
+                if (after is not null && Str(j.RootElement, "text")?.Contains(after) == true) return last;
+            }
+            else if (last is null)
+            {
+                var parts = Sqlite.Read(file, $"select data from session_part where message_id = '{r[0].Replace("'", "")}' and type = 'text' order by ordinal") ?? [];
+                var text = string.Join("\n", parts.Select(p => { using var j = JsonDocument.Parse(p[0]); return Str(j.RootElement, "text"); }).OfType<string>()).Trim();
+                if (text.Length > 0) last = text;
+                if (last is not null && after is null) return last;
+            }
+        }
+        return null;
+    }
+}

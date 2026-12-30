@@ -1,0 +1,64 @@
+using System.Text.RegularExpressions;
+
+namespace AgentTray.Core;
+
+/// <summary>
+/// What a CLI is doing, read from the end of its screen, for the ones that do not write it down. "idle" needs the box where the person types and nothing
+/// that says otherwise; what is not recognized is null, and nothing is typed there. The screens were captured from the real programs.
+/// </summary>
+public static partial class ScreenState
+{
+    [GeneratedRegex(@"^\s*[⠁-⣿]\s*\S")] private static partial Regex Spinner();
+    [GeneratedRegex(@"^\s*› \d+\. ")] private static partial Regex Choice();
+    [GeneratedRegex(@"^\s*(>|❯|›) \d+\. ")] private static partial Regex AnyChoice();
+    [GeneratedRegex(@"\b(enter|esc|y|q)\b[^·|]*\bto (confirm|cancel|continue|submit|go back|close|select)\b|enter confirm", RegexOptions.IgnoreCase)] private static partial Regex Asks();
+    [GeneratedRegex(@"\besc (again )?(to )?interrupt\b", RegexOptions.IgnoreCase)] private static partial Regex Interrupt();
+    [GeneratedRegex(@"^\s*[─━]{10,}")] private static partial Regex Rule();
+    [GeneratedRegex(@"\([○●]\)")] private static partial Regex Radio();
+    [GeneratedRegex(@"^\s*│ ❯.*│$")] private static partial Regex GrokBox();
+    [GeneratedRegex(@"trust the (contents|files)", RegexOptions.IgnoreCase)] private static partial Regex Trust();
+
+    /// <summary>idle, working, waiting, or null.</summary>
+    public static string? Read(string cli, string screen)
+    {
+        var all = screen.Split('\n').Select(l => l.TrimEnd().TrimEnd('█').TrimEnd()).Where(l => l.Length > 0).ToList();
+        var end = all.TakeLast(16).ToList();
+        if (end.Count == 0) return null;
+        bool Any(Regex r) => end.Any(r.IsMatch);
+        if (Any(Trust()) && !(cli == "codex" && Any(Interrupt()))) return "waiting";
+        return cli switch
+        {
+            "codex" => Any(Choice()) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : Any(Interrupt()) ? "working" : Codex(end) ? "idle" : null,
+            "opencode" => end.Any(l => l.Contains("Permission required")) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : OpenCode(end),
+            "grok" => Any(Radio()) ? "waiting" : end.Any(l => l.Contains("stop]") || l.Contains("Starting session")) ? "working" : Any(GrokBox()) ? "idle" : null,
+            "qwen" => Any(AnyChoice()) ? "waiting" : Any(Spinner()) ? "working" : Boxed(end, '>') ? "idle" : null,
+            "agy" => Agy(end),
+            _ => null,
+        };
+    }
+
+    /// <summary>What was asked before starts with the same mark, so only the last one counts, with nothing but the footer below.</summary>
+    private static bool Codex(List<string> end) => end.FindLastIndex(l => l.StartsWith("› ") || l == "›") is var i and >= 0 && end.Count - i <= 7 && end.Count - i > 1;
+
+    private static string? OpenCode(List<string> end)
+    {
+        var i = end.FindLastIndex(l => l.TrimStart().StartsWith("╹▀"));
+        if (i < 0 || i + 1 >= end.Count) return null;
+        return end.Skip(i + 1).Any(l => Interrupt().IsMatch(l)) ? "working" : i > 0 && end[i - 1].TrimStart().StartsWith('┃') ? "idle" : null;
+    }
+
+    private static string? Agy(List<string> end)
+    {
+        if (!Boxed(end, '>')) return end.TakeLast(3).Any(l => l.Contains("Navigate") || Asks().IsMatch(l)) ? "waiting" : null;
+        var footer = end[(end.FindLastIndex(Rule().IsMatch) + 1)..];
+        return footer.Any(l => l.Contains("esc to cancel")) ? "working" : footer.Any(l => l.Contains("? for shortcuts")) ? "idle" : null;
+    }
+
+    /// <summary>The line where the person types, between two rules.</summary>
+    private static bool Boxed(List<string> end, char mark)
+    {
+        var bottom = end.FindLastIndex(Rule().IsMatch);
+        var top = bottom <= 0 ? -1 : end.FindLastIndex(bottom - 1, Rule().IsMatch);
+        return top >= 0 && bottom > top + 1 && end[top + 1].TrimStart().StartsWith(mark);
+    }
+}

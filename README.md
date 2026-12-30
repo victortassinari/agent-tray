@@ -63,7 +63,7 @@ agents and settings stay.
 
 `atray help` lists the rest, and `--json` makes the answers easy to read for a program or an agent.
 
-More: [agents](docs/creating-agents.md), [WhatsApp and Telegram](docs/whatsapp.md), [how it works on each system](docs/reference.md).
+More: [agents](docs/creating-agents.md), [an agent that leads others](docs/orchestrating.md), [WhatsApp and Telegram](docs/whatsapp.md), [how it works on each system](docs/reference.md).
 
 ## Which agents work
 

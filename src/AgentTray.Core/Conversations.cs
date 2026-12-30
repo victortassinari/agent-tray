@@ -65,6 +65,11 @@ public sealed partial class Conversations(string? home = null)
 
     [GeneratedRegex(@"^([0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|ses_\w{10,})$")] private static partial Regex Id();
 
+    internal static bool IsId(string id) => Id().IsMatch(id);
+
+    /// <summary>The conversations of a folder that changed since a moment, the last one first.</summary>
+    internal IEnumerable<string> Since(string cli, string folder, DateTime when) => Recorded(cli, Plain(folder)).Where(c => c.Updated >= when.AddSeconds(-2)).OrderByDescending(c => c.Updated).Select(c => c.Id);
+
     private List<(int Pid, string Id)> ByProcess(string cli)
     {
         var r = new List<(int, string)>();
@@ -133,7 +138,7 @@ public sealed partial class Conversations(string? home = null)
     private static DateTime Time(string s) => long.TryParse(s, out var n) ? DateTimeOffset.FromUnixTimeMilliseconds(n < 100_000_000_000 ? n * 1000 + 999 : n).UtcDateTime
         : DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var t) ? t.UtcDateTime : default;
 
-    private static string? Newest(string folder, string pattern) => Directory.Exists(folder) ? new DirectoryInfo(folder).EnumerateFiles(pattern).MaxBy(f => f.LastWriteTimeUtc)?.FullName : null;
+    internal static string? Newest(string folder, string pattern) => Directory.Exists(folder) ? new DirectoryInfo(folder).EnumerateFiles(pattern).MaxBy(f => f.LastWriteTimeUtc)?.FullName : null;
 }
 
 /// <summary>Reads another program's database with the SQLite that comes with the system.</summary>

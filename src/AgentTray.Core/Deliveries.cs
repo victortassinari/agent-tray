@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace AgentTray.Core;
@@ -12,6 +13,24 @@ public sealed class Delivery
     public bool Typed { get; set; }
     /// <summary>The person was already told that the terminal is stopped at a question.</summary>
     public bool Told { get; set; }
+
+    /// <summary>A task: who gave it, as "agent:id" or "terminal:id", or empty for the person. Null for a message of a conversation.</summary>
+    public string? By { get; set; }
+    /// <summary>What the agent was working on when it gave the task, so that what comes next goes back to the same conversation.</summary>
+    public QueuedMessage? For { get; set; }
+    /// <summary>News of a task, for the terminal that gave it: nobody waits for an answer to this one.</summary>
+    public bool Note { get; set; }
+    public DateTime At { get; set; }
+    /// <summary>Empty while it is not over; done, or closed when the terminal ended first.</summary>
+    public string Over { get; set; } = "";
+    public string? Answer { get; set; }
+    /// <summary>What the terminal is stopped at.</summary>
+    public string? Question { get; set; }
+    /// <summary>There is something that whoever gave it does not know yet.</summary>
+    public bool News { get; set; }
+
+    internal bool Running => By is not null && !Note && Typed && Over.Length == 0;
+    internal TaskView View => new() { Id = Id, Terminal = Terminal, Text = Message.Text, Answer = Answer, Question = Question, State = Over.Length > 0 ? Over : Question is not null ? "asking" : !Typed ? "queued" : "working" };
 }
 
 public sealed class DeliveryState
@@ -22,7 +41,8 @@ public sealed class DeliveryState
 
 /// <summary>
 /// Hands messages to a terminal that is open, as if the person had typed them. A closed one is opened first, hidden, in the same conversation.
-/// Nothing is typed while it works or waits for an approval: an Enter there would accept what nobody read.
+/// Nothing is typed while it works or waits for an approval: an Enter there would accept what nobody read. A task is followed until it ends, and whoever
+/// gave it hears about it.
 /// </summary>
 internal sealed class Deliveries
 {
@@ -33,13 +53,18 @@ internal sealed class Deliveries
     private readonly Store _store;
     private readonly DeliveryState _state;
     private readonly Lock _lock = new();
-    private Task _loop = Task.CompletedTask;
+    private Task _loop = System.Threading.Tasks.Task.CompletedTask;
 
     /// <summary>The terminal now, or null when it is closed.</summary>
     internal required Func<string, LiveSession?> Look { get; init; }
     internal required Func<string, Task> Open { get; init; }
     internal required Action<LiveSession, string> Type { get; init; }
     internal required Func<Delivery, string, bool, Task<bool>> Send { get; init; }
+    /// <summary>The answer to what was typed, given its text and when. Null when it is not there.</summary>
+    internal Func<LiveSession, string, DateTime, string?> Said { get; init; } = (_, _, _) => null;
+    internal Func<LiveSession, string> Screen { get; init; } = _ => "";
+    /// <summary>Tells whoever gave a task about it.</summary>
+    internal Action<Delivery> Tell { get; init; } = _ => { };
     internal TimeSpan Step { get; init; } = TimeSpan.FromSeconds(2);
     internal TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(2);
 
@@ -48,6 +73,11 @@ internal sealed class Deliveries
         (_store, _file) = (store, store.PathOf("deliveries.json"));
         _state = Store.Read(_file, FileJson.Default.DeliveryState);
     }
+
+    /// <summary>A question that someone at the computer answers right away is no news.</summary>
+    internal TimeSpan Attention { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>How long a free terminal has to say what it answered.</summary>
+    internal TimeSpan Silence { get; init; } = TimeSpan.FromSeconds(20);
 
     internal int Waiting(string terminal) { lock (_lock) return _state.Items.Count(d => d.Terminal == terminal && !d.Typed); }
 
@@ -59,22 +89,82 @@ internal sealed class Deliveries
             if (_state.Seen.Contains(m.Id)) return false;
             _state.Seen.Add(m.Id);
             if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
-            _state.Items.Add(new() { Id = Store.NewId(), Terminal = terminal, Message = m });
-            // The last ones stay, for an answer that comes late.
-            foreach (var old in _state.Items.Where(d => d.Typed).SkipLast(100).ToList()) _state.Items.Remove(old);
-            Save();
+            Put(new() { Terminal = terminal, Message = m });
         }
         Wake();
         return true;
     }
 
+    private Delivery Put(Delivery d)
+    {
+        d.Id = Store.NewId();
+        _state.Items.Add(d);
+        // The last ones stay, for an answer that comes late.
+        foreach (var old in _state.Items.Where(x => x is { Typed: true, Running: false, News: false }).SkipLast(100).ToList()) _state.Items.Remove(old);
+        Save();
+        return d;
+    }
+
+    /// <summary>Gives a task to a terminal. It is typed when the terminal is free, after what is already waiting there.</summary>
+    internal string Give(string terminal, string text, string by, string name, QueuedMessage? about)
+    {
+        text = text.ReplaceLineEndings("\n").Trim();
+        if (text.Length == 0) throw new ArgumentException("The task is empty.");
+        if (Quoted(text).Length > Longest) throw new ArgumentException($"The task is too long to be typed: {text.Length} characters. Write it to a file in the project and send the path of the file.");
+        string id;
+        lock (_lock)
+        {
+            if (by.Length > 0 && _state.Items.Count(d => d.Terminal == terminal && !d.Typed) >= 20) throw new InvalidOperationException("This terminal already has 20 tasks waiting.");
+            id = Put(new() { Terminal = terminal, By = by, For = about, Message = new() { Text = text, From = name, At = DateTimeOffset.Now } }).Id;
+        }
+        Wake();
+        return id;
+    }
+
+    /// <summary>News for a terminal, about a task that it gave.</summary>
+    internal void Note(string terminal, string text) { lock (_lock) Put(new() { Terminal = terminal, By = "", Note = true, Message = new() { Text = text, At = DateTimeOffset.Now } }); Wake(); }
+
+    private readonly Dictionary<string, DateTime> _awaited = [];
+
+    /// <summary>
+    /// A task by its id, or the last one of a terminal. When who asks is who gave it, they know now, and are not told again; while they keep
+    /// <paramref name="waiting"/>, they are not told either.
+    /// </summary>
+    internal TaskView? Task(string id, string by, bool waiting)
+    {
+        lock (_lock)
+        {
+            var d = _state.Items.FirstOrDefault(x => x is { By: not null, Note: false } && x.Id == id) ?? _state.Items.LastOrDefault(x => x is { By: not null, Note: false } && x.Terminal == id);
+            if (d is null) return null;
+            if (d.By == by)
+            {
+                if (waiting) _awaited[d.Id] = DateTime.UtcNow + Step * 5;
+                if (d.News) { d.News = false; Save(); }
+            }
+            return d.View;
+        }
+    }
+
+    internal string? TerminalOfTask(string id) { lock (_lock) return _state.Items.FirstOrDefault(x => x is { By: not null, Note: false } && x.Id == id)?.Terminal; }
+
+    internal Dictionary<string, TaskView> Tasks() { lock (_lock) return _state.Items.Where(d => d is { By: not null, Note: false }).GroupBy(d => d.Terminal).ToDictionary(g => g.Key, g => (g.FirstOrDefault(d => d.Over.Length == 0) ?? g.Last()).View); }
+
     internal void Forget(string terminal) { lock (_lock) if (_state.Items.RemoveAll(d => d.Terminal == terminal) > 0) Save(); }
 
-    public void Wake() { lock (_lock) if (_loop.IsCompleted && _state.Items.Any(d => !d.Typed)) _loop = Task.Run(Work); }
+    public void Wake() { lock (_lock) if (_loop.IsCompleted && _state.Items.Any(d => !d.Typed || d.Running || d.News)) _loop = System.Threading.Tasks.Task.Run(Work); }
+
+    private static string Mark(Delivery d) => $"Task {d.Id}";
+    /// <summary>What is looked for in the record of the CLI, to know which answer is to this one.</summary>
+    internal static string Trace(Delivery d) => d.By is "" ? OneLine(d.Message.Text) is var t && t.Length > 60 ? t[..60] : t : Mark(d) + " from";
+    private static string OneLine(string text) => text.Contains('\n') ? Quoted(text) : new(text.Where(c => !char.IsControl(c)).ToArray());
+    internal static string Quoted(string text) => "\"" + new string(JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString().Where(c => !char.IsControl(c)).ToArray()) + "\"";
 
     /// <summary>One line, whatever the message has: JSON escapes the rest. The end is not free text, so no completion list is open at the Enter.</summary>
     internal static string Line(Delivery d, string atray)
     {
+        if (d.Note) return $"[Agent Tray] {OneLine(d.Message.Text)} [end]";
+        if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
+        if (d.By is not null) return $"[Agent Tray] {Mark(d)} from {d.Message.From}, who works for the owner of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes back to them by itself.) [end]";
         var text = new string(d.Message.Text.Where(c => !char.IsControl(c)).ToArray());
         if (text.Length > Longest) text = Agent.Short(text, Longest);
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
@@ -85,50 +175,125 @@ internal sealed class Deliveries
     public async Task Reply(string id, string text)
     {
         Delivery d;
-        lock (_lock) d = _state.Items.FirstOrDefault(x => x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
+        lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
         if (d.Message.Voice && text.Length <= 1000 && await Send(d, text, true)) return;
         foreach (var part in Courier.Split(text))
             if (!await Send(d, part, false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
     }
 
+    private readonly Dictionary<string, DateTime> _since = [], _opened = [];
+    private readonly Dictionary<string, int> _calm = [];
+
     private async Task Work()
     {
-        var since = new Dictionary<string, DateTime>();
-        var opened = new Dictionary<string, DateTime>();
+        _since.Clear();
+        _calm.Clear();
         while (true)
         {
-            List<Delivery> next;
+            List<Delivery> next, news;
             lock (_lock)
             {
-                next = [.. _state.Items.Where(d => !d.Typed).DistinctBy(d => d.Terminal)];
-                if (next.Count == 0) { _loop = Task.CompletedTask; return; }
+                // Until a task ends, nothing else is typed there: its answer would be mixed with another.
+                next = [.. _state.Items.Where(d => !d.Typed || d.Running).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
+                news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow))];
+                if (next.Count == 0 && !_state.Items.Any(d => d.News)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return; }
+                foreach (var d in news) d.News = false;
+                if (news.Count > 0) Save();
             }
-            foreach (var d in next)
-                try
-                {
-                    var live = Look(d.Terminal);
-                    if (live is { Ready: true, Status: "idle" })
-                    {
-                        // Written down first: if it stops here, the message may be missing, but never typed twice.
-                        lock (_lock) { d.Typed = true; Save(); }
-                        Type(live, Line(d, Atray));
-                        since.Remove(d.Terminal);
-                        await Task.Delay(Step * 2); // until the terminal says that it is working
-                        continue;
-                    }
-                    if (live is null && (!opened.TryGetValue(d.Terminal, out var t) || DateTime.UtcNow - t > Patience)) { opened[d.Terminal] = DateTime.UtcNow; await Open(d.Terminal); }
-                    if (live is { Status: "working" }) { since.Remove(d.Terminal); continue; }
-                    if (!since.TryGetValue(d.Terminal, out var began)) since[d.Terminal] = DateTime.UtcNow;
-                    else if (!d.Told && DateTime.UtcNow - began > Patience)
-                    {
-                        lock (_lock) { d.Told = true; Save(); }
-                        await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
-                    }
-                }
-                catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"terminal {d.Terminal}: {e.Message}"); }
-            await Task.Delay(Step);
+            foreach (var d in news) await Safely(d, () => { Tell(d); return System.Threading.Tasks.Task.CompletedTask; });
+            foreach (var d in next) await Safely(d, () => d.Typed ? Follow(d) : Hand(d));
+            await System.Threading.Tasks.Task.Delay(next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5);
         }
+    }
+
+    private async Task Safely(Delivery d, Func<Task> what)
+    {
+        try { await what(); }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"terminal {d.Terminal}: {e.Message}"); }
+    }
+
+    /// <summary>For how long it is like this.</summary>
+    private TimeSpan Been(string terminal) { if (!_since.TryGetValue(terminal, out var t)) _since[terminal] = t = DateTime.UtcNow; return DateTime.UtcNow - t; }
+
+    private async Task Hand(Delivery d)
+    {
+        var live = Look(d.Terminal);
+        if (live is { Ready: true, Status: "idle" })
+        {
+            // Claude Code writes that it is free; the others are seen twice, in case the screen was changing.
+            if (live.Cli != "claude" && (_calm[d.Terminal] = _calm.GetValueOrDefault(d.Terminal) + 1) < 2) return;
+            // Written down first: if it stops here, the message may be missing, but never typed twice.
+            lock (_lock) { (d.Typed, d.At, d.Question) = (true, DateTime.UtcNow, null); Save(); }
+            _since.Remove(d.Terminal);
+            _calm.Remove(d.Terminal);
+            try { Type(live, Line(d, Atray)); }
+            catch (Exception e) when (d.By is not null && !d.Note) { End(d, "closed", $"It could not be typed: {e.Message}"); throw; }
+            await System.Threading.Tasks.Task.Delay(Step * 2); // until the terminal says that it is working
+            return;
+        }
+        _calm.Remove(d.Terminal);
+        if (live is null)
+        {
+            // The news of a task do not bring back a terminal that the person closed.
+            if (d.Note) { lock (_lock) { _state.Items.Remove(d); Save(); } return; }
+            if (!_opened.TryGetValue(d.Terminal, out var t) || DateTime.UtcNow - t > Patience) { _opened[d.Terminal] = DateTime.UtcNow; await Open(d.Terminal); }
+        }
+        if (live is { Status: "working" }) { _since.Remove(d.Terminal); return; }
+        if (Been(d.Terminal) <= (d.By is not null && live is { Status: "waiting" } ? Attention : Patience) || d.Told) return;
+        lock (_lock) { d.Told = true; Save(); }
+        if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
+        else if (!d.Note) lock (_lock) { (d.Question, d.News) = (live is null ? "The terminal did not open." : Shown(live), true); Save(); }
+    }
+
+    /// <summary>A task that was typed: over when the terminal is free again and its answer is there.</summary>
+    private Task Follow(Delivery d)
+    {
+        var live = Look(d.Terminal);
+        if (live is { Ready: true, Status: "idle" })
+        {
+            _calm[d.Terminal] = _calm.GetValueOrDefault(d.Terminal) + 1;
+            if (_calm[d.Terminal] == 1) _since.Remove(d.Terminal);
+            var quiet = Been(d.Terminal);
+            if (_calm[d.Terminal] < 2) return System.Threading.Tasks.Task.CompletedTask;
+            if ((Said(live, Trace(d), d.At) ?? OnScreen(d, live)) is { } answer) End(d, "done", answer);
+            else if (quiet > Silence) End(d, "done", Screen(live).Trim() is { Length: > 0 } s ? "(What it answered could not be read. This is its screen.)\n" + s : "(What it answered could not be read.)");
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+        if (_calm.Remove(d.Terminal)) _since.Remove(d.Terminal);
+        if (live is { Status: "working" })
+        {
+            _since.Remove(d.Terminal);
+            if (d.Question is not null) lock (_lock) { (d.Question, d.News) = (null, false); Save(); }
+        }
+        // It may be only that Agent Tray, or the computer, is starting again.
+        else if (live is null) { if (Been(d.Terminal) > Patience) End(d, "closed", null); }
+        else if (d.Question is null && Been(d.Terminal) > (live.Status == "waiting" ? Attention : Patience)) lock (_lock) { (d.Question, d.News) = (Shown(live), true); Save(); }
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    /// <summary>Antigravity keeps no record that can be read: what comes after the task on its screen is the answer, if both fit there.</summary>
+    private string? OnScreen(Delivery d, LiveSession l)
+    {
+        if (l.Cli != "agy" || d.By is "") return null;
+        var lines = Screen(l).Split('\n').Select(x => x.TrimEnd()).ToList();
+        var (from, to) = (lines.FindLastIndex(x => x.EndsWith("[end]")), lines.FindLastIndex(x => x.StartsWith('>')) - 1);
+        return from >= 0 && to > from + 1 && string.Join('\n', lines[(from + 1)..to]).Trim() is { Length: > 0 } text ? text : null;
+    }
+
+    private void End(Delivery d, string how, string? answer)
+    {
+        lock (_lock) { (d.Over, d.Answer, d.Question, d.News) = (how, answer, null, true); Save(); }
+        _since.Remove(d.Terminal);
+        _calm.Remove(d.Terminal);
+    }
+
+    /// <summary>What it is stopped at, without what looks like a password: it may end in a conversation.</summary>
+    private string Shown(LiveSession l)
+    {
+        var screen = Screen(l);
+        var text = ScreenQuestion.Read(screen)?.Text ?? string.Join('\n', screen.Split('\n').Select(x => x.TrimEnd()).Where(x => x.Length > 0).TakeLast(20));
+        return text.Length > 0 ? Secrets.Hide(text) : "Its screen could not be read.";
     }
 
     /// <summary>How to call it from there: by its name if it is in PATH.</summary>

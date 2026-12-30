@@ -9,7 +9,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | --- | --- |
 | `settings.json` | settings, groups and routes |
 | `sessions.json` | the terminals you kept |
-| `deliveries.json` | messages for terminals, including their text |
+| `deliveries.json` | messages and tasks for terminals, including their text and the last answers |
 | `open.json` | what is open now, to bring back after a restart |
 | `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages |
 | `browsers/` | browser profiles, with their logins |
