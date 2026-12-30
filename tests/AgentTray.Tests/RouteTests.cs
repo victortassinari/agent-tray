@@ -36,11 +36,11 @@ public sealed class RouteTests : IDisposable
     [InlineData("guest-1", "guest", false, "front")]
     [InlineData("work", "guest", false, "front")] // a stranger never enters by the door of someone else
     [InlineData("joao", "read", false, "front")]
-    [InlineData("work", "owner", true, null)] // an answer to what another program asked
+    [InlineData("work", "owner", true, "helper")] // who answers a conversation gets all of it, even what quotes another name
     [InlineData("joao", "read", true, null)] // another program answers this one
     [InlineData("home", "owner", false, null)] // the owner is not a customer
     public void Each_message_goes_to_the_agent_of_its_route(string conversation, string? authority, bool forAnother, string? agent) =>
-        Assert.Equal(agent, Router.Choose("phone", Routes, Incoming.Read(Line(conversation, authority, forAnother: forAnother))!.Value, id => id)?.Agent);
+        Assert.Equal(agent, Router.Choose("phone", Routes, Incoming.Read(Line(conversation, authority, forAnother: forAnother))!.Value)?.Agent);
 
     [Fact]
     public void Who_may_only_read_never_gives_the_agent_more_than_talk()
@@ -190,15 +190,260 @@ public sealed class RouteTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => d.Reply("ffffff", "x"));
     }
 
-    [Fact]
-    public void Who_quotes_what_the_session_of_a_terminal_wrote_is_talking_to_that_terminal()
+    private sealed class Box(string account, Store store, List<RouteConfig> routes, Func<string, Agent?> find, Func<string, SavedSession?> terminal, List<QueuedMessage> typed, List<(string Text, bool UnlessRead)> told)
     {
-        List<RouteConfig> routes = [new() { Account = "phone", Conversation = "team", Agent = "terminal:a1b2c3" }];
-        Incoming Quoting(string agent, string project) => Incoming.Read(JsonSerializer.Serialize(new Dictionary<string, object> { ["id"] = "1", ["account"] = "phone", ["conversation"] = "team", ["authority"] = "owner", ["text"] = "x", ["for"] = new Dictionary<string, string> { ["agent"] = agent, ["project"] = project } }))!.Value;
-        RouteConfig? To(Incoming m) => Router.Choose("phone", routes, m, _ => "My shop", _ => "shop");
-        Assert.NotNull(To(Quoting("Claude Code", "shop")));
-        Assert.NotNull(To(Quoting("My shop", "terminal")));
-        Assert.Null(To(Quoting("Claude Code", "other"))); // another program, which has its own way to hear it
+        public readonly Router Router = new(account, new Courier("", store), store, () => routes, find, terminal, (_, m) => typed.Add(m)) { Warn = (_, text, unlessRead) => told.Add((text, unlessRead)) };
+    }
+
+    [Fact]
+    public async Task A_message_that_quotes_a_name_that_is_not_exactly_the_one_of_the_agent_reaches_it_and_nothing_is_left_out_in_silence()
+    {
+        var agent = new Agent(_store, Agent.Create(_dir, new() { Name = "Radar de IA" })) { Pretend = _ => new TaskCompletionSource<string>().Task };
+        var off = Make("Sleeper");
+        var (typed, told) = (new List<QueuedMessage>(), new List<(string Text, bool UnlessRead)>());
+        List<RouteConfig> routes = [new() { Account = "phone", Conversation = "radar", Agent = "radar-de-ia" }, new() { Account = "phone", Conversation = "shop", Agent = "terminal:a1b2c3" },
+            new() { Account = "phone", Conversation = "off", Agent = "sleeper" }, new() { Account = "phone", Conversation = "gone", Agent = "deleted" }];
+        var box = new Box("phone", _store, routes, id => id == "radar-de-ia" ? agent : id == "sleeper" ? off : null, id => id == "terminal:a1b2c3" ? new() { Id = "a1b2c3", Name = "My shop", Folder = "/work/shop" } : null, typed, told).Router;
+        string Quoting(string id, string conversation, string? name, string project = "x", string? authority = "owner", string more = "") => $$"""{"id":"{{id}}","account":"phone","authority":{{(authority is null ? "null" : $"\"{authority}\"")}},"role":"participant","conversation":"{{conversation}}","text":"when?","for":{{(name is null ? "null" : $$"""{"agent":"{{name}}","project":"{{project}}"}""")}}{{more}}}""";
+
+        Assert.True(await box.Keep(Quoting("m1", "radar", "Radar")));
+        Assert.Equal(1, agent.Queued);
+        Assert.Contains("not your name", File.ReadAllText(_store.PathOf("agents", "radar-de-ia", "state.json")));
+        await box.Keep(Quoting("m2", "shop", "Claude Code", "shop"));
+        await box.Keep(Quoting("m3", "shop", "Other", "other"));
+        Assert.StartsWith("{", typed[0].Text); // the session in that terminal wrote what is quoted
+        Assert.StartsWith("[Agent Tray: this quotes", typed[1].Text);
+        Assert.Empty(told);
+
+        // What reaches nobody is told, each for its reason, and all of it is in the log.
+        await box.Keep(Quoting("m4", "shop", null, authority: "read"));
+        await box.Keep(Quoting("m5", "off", null));
+        await box.Keep(Quoting("m6", "gone", null));
+        await box.Keep(Quoting("m7", "home", null));
+        await box.Keep(Quoting("m8", "radar", null, authority: null, more: ",\"forwarded\":true"));
+        await box.Keep(Quoting("m9", "radar", null, authority: null, more: ",\"courier_note\":true"));
+        Assert.Equal([(Notices.OnlyOrders, false), (Notices.Off("Sleeper"), false), (Notices.Gone, false), (Notices.Nobody, true), (Notices.Forwarded, false), (Notices.Unreadable, false)], told);
+        await box.Keep(Quoting("m10", "home", null, authority: "guest")); // a stranger is not told, but it is in the log
+        Assert.True(await box.Keep("{"));
+        Assert.Equal(6, told.Count);
+        var log = File.ReadAllText(_store.PathOf("agent-tray.log"));
+        foreach (var id in Enumerable.Range(1, 10).Where(i => i != 2)) Assert.Contains($"message m{id} ", log);
+        Assert.Contains("not a message", log);
+        Assert.DoesNotContain("when?", log);
+    }
+
+    [Fact]
+    public async Task What_could_not_be_kept_comes_again_and_in_the_end_is_told()
+    {
+        var told = new List<(string Text, bool UnlessRead)>();
+        var box = new Box("phone", _store, [new() { Account = "phone", Conversation = "team", Agent = "x" }], _ => throw new IOException("disk full"), _ => null, [], told).Router;
+        Assert.False(await box.Keep(Line("team", "owner")));
+        Assert.False(await box.Keep(Line("team", "owner")));
+        Assert.True(await box.Keep(Line("team", "owner")));
+        Assert.Equal([(Notices.NotDelivered, false)], told);
+    }
+
+    [Fact]
+    public async Task A_notice_waits_for_the_courier_and_survives_a_restart()
+    {
+        var (sent, off, readers) = (new List<string>(), true, 0);
+        Notices New() => new(_store)
+        {
+            Send = (id, _) => { if (off) throw new InvalidOperationException("off"); lock (sent) sent.Add(id); return Task.FromResult(true); },
+            Readers = _ => Task.FromResult<int?>(readers), Grace = TimeSpan.FromMilliseconds(100), Retry = TimeSpan.FromMilliseconds(20),
+        };
+        New().Add("m1", "phone/team", "nobody");
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Contains("m1", File.ReadAllText(_store.PathOf("notices.json")));
+        var again = New();
+        again.Wake();
+        off = false;
+        await Until(() => sent.Contains("m1"));
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        sent.Clear();
+        again.Add("m2", "phone/team", "nobody"); // told a moment ago
+        again.Add("m3", "phone/ana", "nobody", true);
+        await Until(() => sent.Count == 1);
+        Assert.Equal(["m3"], sent);
+        readers = 1; // another program took it
+        again.Add("m4", "phone/bia", "nobody", true);
+        await Until(() => File.ReadAllText(_store.PathOf("agent-tray.log")).Contains("m4: taken"));
+        Assert.Equal(["m3"], sent);
+    }
+
+    [Fact]
+    public async Task Marks_go_in_order_and_only_on_messages_of_the_courier()
+    {
+        var put = new List<string>();
+        var m = new Marks(async (state, ids) => { if (state == "read") await Task.Delay(50); lock (put) put.Add($"{state} {string.Join(",", ids)}"); }, _store);
+        m.Put(Marks.Read, ["1781103691000-0123456789abcdef", "m1"]);
+        m.Put(Marks.Done, ["m1"]);
+        m.Put(Marks.Done, ["1781103691000-0123456789abcdef"]);
+        await Until(() => put.Count == 2);
+        Assert.Equal(["read 1781103691000-0123456789abcdef", "done 1781103691000-0123456789abcdef"], put);
+    }
+
+    // ---------------------------------------------------------------- until there is an answer
+
+    private LiveSession? _live = Idle;
+    private bool? _took = true;
+    private readonly List<string> _typed = [], _marks = [], _warned = [], _sent = [];
+    private static LiveSession Idle => new() { Cli = "claude", Folder = "/", Args = [], Status = "idle", Ready = true };
+    private static LiveSession Busy => new() { Cli = "claude", Folder = "/", Args = [], Status = "working", Ready = true };
+
+    private Deliveries Terminal(Func<string, Task>? open = null) => new(_store)
+    {
+        Look = _ => _live, Open = open ?? (_ => Task.CompletedTask), Type = (_, line) => { _typed.Add(line); _live = Busy; }, Took = (_, _) => _took,
+        Send = (_, text, _) => { _sent.Add(text); return Task.FromResult(true); }, Mark = (state, ids) => { lock (_marks) _marks.Add($"{state} {string.Join(",", ids)}"); }, Warn = (d, text) => { lock (_warned) _warned.Add($"{d.Message.Id} {text}"); },
+        Step = TimeSpan.FromMilliseconds(10), Silence = TimeSpan.FromMilliseconds(80), Patience = TimeSpan.FromMilliseconds(150),
+    };
+    private static QueuedMessage From(string id) => new() { Id = id, Text = $"<{id}>", From = "phone/team", At = DateTimeOffset.Now };
+    private static string IdIn(string line) => line.Split(" reply ")[1][..6];
+
+    [Fact]
+    public async Task A_terminal_shows_that_it_read_and_that_it_finished()
+    {
+        _live = Busy;
+        var d = Terminal();
+        d.Add("a1b2c3", From("m1"));
+        d.Add("a1b2c3", From("m2"));
+        await Task.Delay(60, TestContext.Current.CancellationToken);
+        Assert.Empty(_marks); // only waiting in the queue is not read
+        _live = Idle;
+        await Until(() => _marks.Count == 1);
+        Assert.Equal("read m1,m2", _marks[0]);
+        await d.Reply(IdIn(_typed[0]), "both done");
+        Assert.Equal(["read m1,m2", "done m1,m2"], _marks);
+        _live = Idle;
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Single(_typed); // answered: no reminder
+        Assert.Empty(_warned);
+    }
+
+    [Fact]
+    public async Task What_a_terminal_did_not_take_is_typed_again_and_in_the_end_the_conversation_is_told()
+    {
+        _took = false;
+        var d = Terminal();
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        _live = Idle;
+        await Until(() => _typed.Count == 2);
+        Assert.Contains("<m1>", _typed[1]);
+        Assert.Empty(_warned);
+        _live = Idle;
+        await Until(() => _warned.Count == 1);
+        Assert.Equal("m1 " + Notices.NotDelivered, _warned[0]);
+        Assert.Empty(_marks); // nobody read it, so nothing says so
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(2, _typed.Count);
+    }
+
+    [Fact]
+    public async Task A_terminal_that_read_and_did_not_answer_is_reminded_once_and_then_the_conversation_is_told()
+    {
+        var d = Terminal();
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        _live = Idle;
+        await Until(() => _typed.Count == 2);
+        Assert.Contains("still has no answer", _typed[1]);
+        Assert.Equal(IdIn(_typed[0]), IdIn(_typed[1]));
+        _live = Idle;
+        await Until(() => _warned.Count == 1);
+        Assert.Equal("m1 " + Notices.NoAnswer, _warned[0]);
+        // Another one, that it closes in silence after the reminder.
+        _live = Idle;
+        d.Add("a1b2c3", From("m2"));
+        await Until(() => _typed.Count == 3);
+        _live = Idle;
+        await Until(() => _typed.Count == 4);
+        await d.Reply(IdIn(_typed[3]), "[silent]");
+        _live = Idle;
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Empty(_sent);
+        Assert.Equal("done m2", _marks[^1]);
+        Assert.Equal((4, 1), (_typed.Count, _warned.Count));
+    }
+
+    [Fact]
+    public async Task A_terminal_that_closes_before_the_answer_is_opened_again_and_reminded()
+    {
+        var opened = 0;
+        var d = Terminal(_ => { opened++; _live = Idle; return Task.CompletedTask; });
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _marks.Count == 1);
+        _live = null;
+        await Until(() => _typed.Count == 2);
+        Assert.Equal(1, opened);
+        Assert.Contains("still has no answer", _typed[1]);
+        d.Forget("a1b2c3");
+        Assert.Equal("m1 " + Notices.Gone, _warned[0]);
+    }
+
+    [Fact]
+    public async Task An_answer_that_did_not_go_out_is_still_owed()
+    {
+        var off = true;
+        var d = new Deliveries(_store) { Look = _ => _live, Open = _ => Task.CompletedTask, Type = (_, line) => { _typed.Add(line); _live = Busy; }, Took = (_, _) => true, Step = TimeSpan.FromMilliseconds(10), Silence = TimeSpan.FromMilliseconds(80),
+            Mark = (state, _) => _marks.Add(state), Send = (_, _, _) => off ? throw new InvalidOperationException("off") : Task.FromResult(true) };
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _marks.Count == 1);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(IdIn(_typed[0]), "x"));
+        Assert.Equal(["read"], _marks);
+        _live = Idle;
+        await Until(() => _typed.Count == 2); // the reminder
+        off = false;
+        await d.Reply(IdIn(_typed[1]), "x");
+        Assert.Equal(["read", "done"], _marks);
+    }
+
+    [Fact]
+    public async Task An_agent_shows_that_it_read_and_that_it_finished_and_never_ends_in_silence_by_mistake()
+    {
+        var (said, answers) = (new List<string>(), new Queue<string>(["the answer", "[silent]", "", "I gave it to another", "all ready"]));
+        var busy = false;
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper" }))
+        {
+            Reply = (_, text, _) => { lock (said) said.Add(text); return Task.FromResult(!text.StartsWith("refused")); }, Pretend = _ => Task.FromResult(answers.Dequeue()),
+            Mark = (state, ids) => { if (ids.Any()) lock (_marks) _marks.Add($"{state} {string.Join(",", ids)}"); }, Warn = (m, text) => { lock (_warned) _warned.Add($"{m.Id} {text}"); }, Pending = _ => busy,
+        };
+        async Task Ask(string id, string? about = null) { a.Ask(new() { Id = id, Text = "x", From = "phone/team", Reply = true, Answers = about, At = DateTimeOffset.Now }); await Until(() => a.Queued == 0); await Task.Delay(60, TestContext.Current.CancellationToken); }
+        await Ask("m1");
+        await Ask("m2");
+        Assert.Equal(["read m1", "done m1", "read m2", "done m2"], _marks);
+        Assert.Equal(["the answer"], said);
+        await Ask("m3");
+        Assert.StartsWith("⚠️", said[1]);
+        Assert.Equal("read m3", _marks[^1]);
+        busy = true; // it gave a task to a terminal: the message is finished when that ends
+        await Ask("m4");
+        Assert.Equal("read m4", _marks[^1]);
+        busy = false;
+        await Ask("n1", "m4");
+        Assert.Equal("done m4", _marks[^1]);
+        answers.Enqueue("refused text");
+        await Ask("m5");
+        await Until(() => _warned.Count == 1);
+        Assert.Equal("m5 " + Notices.Refused, _warned[0]);
+        Assert.Equal("read m5", _marks[^1]);
+    }
+
+    [Fact]
+    public async Task Who_waits_for_an_agent_that_was_stopped_or_cannot_work_is_told()
+    {
+        var a = Make("Helper");
+        a.Warn = (m, text) => _warned.Add($"{m.Id} {text}");
+        foreach (var (id, from) in new[] { ("1", "phone/ana"), ("2", "phone/work"), ("3", "phone/work") }) a.Ask(new() { Id = id, Text = "x", From = from, Reply = true, At = DateTimeOffset.Now });
+        a.Neglected(TimeSpan.FromMinutes(2));
+        Assert.Empty(_warned);
+        await Task.Delay(30, TestContext.Current.CancellationToken);
+        a.Neglected(TimeSpan.FromMilliseconds(10));
+        a.Neglected(TimeSpan.FromMilliseconds(10));
+        Assert.Equal(["1 " + Notices.Off("Helper"), "3 " + Notices.Off("Helper")], _warned);
+        _warned.Clear();
+        a.Stop(null, "phone/ana");
+        Assert.Equal(["3 " + Notices.Stopped], _warned); // who asked for it knows
     }
 
     [Fact]
@@ -231,9 +476,9 @@ public sealed class RouteTests : IDisposable
         await Until(() => typed.Count == 2);
         live = Now("idle");
         await Until(() => typed.Count == 3);
-        // Free for a while without an answer: that wait is over, and the next message starts another one.
+        // With the answers that wait is over, and the next message starts another one.
+        foreach (var line in typed.Skip(1).ToList()) await d.Reply(line.Split(" reply ")[1][..6], "[silent]");
         live = Now("idle");
-        await Task.Delay(200, TestContext.Current.CancellationToken);
         after = TimeSpan.FromMilliseconds(150);
         Write("m5");
         await Until(() => typed.Count == 4);

@@ -27,6 +27,30 @@ public sealed class Answers(string? home = null)
         return others.Select(id => Last(l.Cli, id, typed)).FirstOrDefault(a => a is not null);
     }
 
+    /// <summary>
+    /// Whether what was typed is in the conversation of a terminal: the proof that the CLI took it. Null for a CLI, or a conversation, whose record cannot be
+    /// read. Only the end of it is read: this is asked right after the typing.
+    /// </summary>
+    internal bool? Took(LiveSession l, string typed)
+    {
+        if (l.Cli is not ("claude" or "qwen" or "grok" or "codex") || l.SessionId is not { } session || !Conversations.IsId(session)) return null;
+        try
+        {
+            if (FileOf(l.Cli, session, l.ConfigFolder) is not { } file) return null;
+            using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            s.Position = Math.Max(0, s.Length - (8 << 20));
+            using var r = new StreamReader(s, Encoding.UTF8);
+            while (r.ReadLine() is { } line)
+            {
+                if (line.Length < 2 || line[0] != '{' || !line.Contains(typed)) continue;
+                try { using var j = JsonDocument.Parse(line); if (Said(l.Cli, j.RootElement).Any(x => x.User && x.Text.Contains(typed))) return true; }
+                catch (JsonException) { /* cut in the middle */ }
+            }
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
+    }
+
     public string? Last(string cli, string? session, string? after, string? configFolder = null)
     {
         if (session is null || !Conversations.IsId(session)) return null;

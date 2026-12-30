@@ -22,6 +22,8 @@ public sealed partial class Hub : IDisposable
     private List<LiveSession> _live = [];
     private OpenSnapshot _open;
     private readonly Deliveries _deliveries;
+    private readonly Notices _notices;
+    private readonly Marks _marks;
     private readonly Approvals _approvals;
     private readonly Answers _answers = new();
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
@@ -39,8 +41,11 @@ public sealed partial class Hub : IDisposable
         _settings = Store.Read(SettingsFile, FileJson.Default.Settings);
         _saved = Store.Read(SavedFile, FileJson.Default.ListSavedSession);
         _open = Store.Read(OpenFile, FileJson.Default.OpenSnapshot);
+        _notices = new(store) { Send = (id, text) => new Courier(_settings.CourierFolder, _store).Warn(id, text), Readers = id => new Courier(_settings.CourierFolder, _store).Readers(id) };
+        _marks = new((state, ids) => new Courier(_settings.CourierFolder, _store).Mark(state, ids), store);
         _deliveries = new(store)
         {
+            Took = _answers.Took, Mark = _marks.Put, Warn = (d, text) => _notices.Add(d.Message.Id, d.Message.From, text),
             Look = id =>
             {
                 LiveSession? l;
@@ -86,6 +91,7 @@ public sealed partial class Hub : IDisposable
         _ = Task.Run(Restore);
         _ = Task.Run(Watch);
         _deliveries.Wake();
+        _notices.Wake();
     }
 
     // ---------------------------------------------------------------- watching
@@ -103,6 +109,9 @@ public sealed partial class Hub : IDisposable
             {
                 await Task.Delay(DateTime.UtcNow < _fastUntil ? 1500 : 10_000, _end.Token);
                 Refresh();
+                List<Agent> agents;
+                lock (_lock) agents = [.. _agents.Values];
+                foreach (var a in agents) a.Neglected(TimeSpan.FromMinutes(2));
                 var now = AgentsStamp();
                 if (now != agentsSeen) { agentsSeen = now; LoadAgents(); }
             }
@@ -343,15 +352,23 @@ public sealed partial class Hub : IDisposable
                 if (!accounts.Contains(account) || !router.Key.StartsWith(courier.Folder + "|")) { router.Dispose(); _routers.Remove(account); }
             foreach (var account in accounts.Where(x => !_routers.ContainsKey(x)))
                 (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
-                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take }).Start();
+                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take, Warn = (m, text, unlessRead) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, unlessRead) }).Start();
             foreach (var a in found.Values)
             {
                 a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, end) => _approvals.Ask(a.Config.Name, what, end);
                 a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
+                a.Mark = _marks.Put;
+                a.Pending = _deliveries.Pending;
+                a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text); };
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
                 a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, box.Conversation, null, text, voice) : Task.FromResult(false);
-                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store) { Approval = _approvals.Take }).Start();
+                if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)
+                {
+                    Approval = _approvals.Take,
+                    // When the conversation has a route, that one takes care of it.
+                    Warn = (m, text, unlessRead) => { lock (_lock) if (_settings.Routes.Any(r => r.Conversation == m.Conversation && _routers.ContainsKey(r.Account))) return; _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, unlessRead); },
+                }).Start();
                 a.Wake(); // what was in the queue when the computer went off
             }
         }

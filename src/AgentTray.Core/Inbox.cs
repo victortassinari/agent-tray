@@ -45,6 +45,24 @@ public sealed class Courier(string folder, Store store)
         return r.Code == 1 || voice ? false : throw new InvalidOperationException(why);
     }
 
+    /// <summary>Shows on received messages that an agent read them, or finished: "read" or "done".</summary>
+    internal async Task Mark(string state, string[] ids)
+    {
+        if (!Installed) return;
+        var r = await Run(Client(["mark", state, .. ids]), TimeSpan.FromSeconds(30));
+        if (r.Code != 0) throw new InvalidOperationException(Agent.Short(r.Error, 300));
+    }
+
+    /// <summary>Tells a conversation about a message of it. False when the courier refused it.</summary>
+    internal async Task<bool> Warn(string id, string text)
+    {
+        var r = await Run(Client("--agent", "Agent Tray", "--project", Texts.T("notice", "aviso"), "notify", "--reply-to", id, "--urgent", "--", text), TimeSpan.FromMinutes(2));
+        return r.Code is 0 or 3 ? true : r.Code == 1 || r.Error.StartsWith("REFUSED") ? false : throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300));
+    }
+
+    /// <summary>How many programs already took a message. Null when this courier cannot tell.</summary>
+    internal async Task<int?> Readers(string id) => await Run(Client("readers", id), TimeSpan.FromSeconds(30)) is { Code: 0 } r && int.TryParse(r.Output, out var n) ? n : null;
+
     /// <summary>Asks for an approval, or answers about one. False when the text itself was refused. It throws when it did not go out.</summary>
     internal async Task<bool> Notify(string project, string? to, string? answers, string text, bool urgent)
     {
@@ -115,6 +133,11 @@ public sealed class Courier(string folder, Store store)
 /// <param name="Words">What the person wrote.</param>
 internal readonly record struct Incoming(string Account, string Conversation, string? Authority, string? Command, string? For, string? Project, string Words, QueuedMessage Message)
 {
+    /// <summary>Who wrote it is in the list of people of the courier.</summary>
+    public bool Known { get; init; }
+    /// <summary>The courier wrote it, about something that happened: nobody said this.</summary>
+    public bool FromCourier { get; init; }
+
     /// <summary>It answers, or calls by name, another program.</summary>
     public bool IsFor(string? agent) => For is null || For.Equals(agent, StringComparison.OrdinalIgnoreCase);
 
@@ -136,7 +159,7 @@ internal readonly record struct Incoming(string Account, string Conversation, st
         {
             Id = id, Text = line, Reply = true, Voice = Get("reply_with") == "voice", At = DateTimeOffset.Now,
             Guest = authority == "guest", Permission = authority is "read" or "guest" ? Permissions.Safe : null, // whoever may only read cannot make the agent act
-        });
+        }) { Known = Get("role") is "owner" or "participant", FromCourier = e.TryGetProperty("courier_note", out var note) && note.ValueKind == JsonValueKind.True };
     }
 }
 
@@ -153,6 +176,12 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
 
     /// <summary>Takes the answers to what waits for approval, before any agent sees them.</summary>
     internal Func<Incoming, bool>? Approval { get; init; }
+    /// <summary>Tells the conversation of a message what became of it. With true, only if no other program takes it.</summary>
+    internal Action<Incoming, string, bool> Warn { get; init; } = (_, _, _) => { };
+
+    /// <summary>The courier waits to hear that a message is kept before it counts as delivered. One from before that does not know how.</summary>
+    private bool _confirms = true;
+    private (string Line, int Times) _failed = ("", 0);
 
     protected abstract string[] Arguments { get; }
     internal abstract Task Receive(string line);
@@ -167,17 +196,22 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
             var began = Environment.TickCount64;
             try
             {
-                using var p = new Process { StartInfo = courier.Client(Arguments) };
+                using var p = new Process { StartInfo = courier.Client(_confirms ? [.. Arguments, "--ack"] : Arguments) };
                 p.Start();
                 _process = p;
-                p.StandardInput.Close();
+                if (!_confirms) p.StandardInput.Close();
                 var errors = p.StandardError.ReadToEndAsync();
                 Problem = null;
                 while (await p.StandardOutput.ReadLineAsync(_end.Token) is { } line)
-                    try { await Receive(line); }
-                    catch (Exception e) when (e is JsonException or IOException or InvalidOperationException) { store.Log($"listener {key}: {e.GetType().Name}"); }
+                {
+                    // Not kept: the listener ends, and the courier brings the message again.
+                    if (!await Keep(line) && _confirms) { p.Kill(true); break; }
+                    if (!_confirms) continue;
+                    try { await p.StandardInput.WriteAsync("\n"); await p.StandardInput.FlushAsync(); } catch (IOException) { /* it ended; the next one brings the message again */ }
+                }
                 await p.WaitForExitAsync(_end.Token);
                 Problem = Agent.Short((await errors).Trim(), 300);
+                if (_confirms && Problem.Contains("--ack")) { _confirms = false; continue; }
                 if (Problem.Length == 0) Problem = "The listener stopped.";
             }
             catch (OperationCanceledException) { return; }
@@ -188,13 +222,40 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
         }
     }
 
+    /// <summary>True when the message is on disk, or when there is no use in bringing it again.</summary>
+    internal async Task<bool> Keep(string line)
+    {
+        try { await Receive(line); return true; }
+        catch (JsonException) { store.Log($"listener {key}: left out a line that is not a message"); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            _failed = (line, _failed.Line == line ? _failed.Times + 1 : 1);
+            var id = Incoming.Read(line) is { } m ? m.Message.Id : "?";
+            store.Log($"listener {key}: message {id} was not kept, time {_failed.Times}: {e.Message}");
+            if (_failed.Times < 3 && _confirms) return false;
+            if (Incoming.Read(line) is { Authority: not null } lost) Warn(lost, Notices.NotDelivered, false);
+            return true;
+        }
+    }
+
+    /// <summary>A message that wakes nobody by its nature. False for one that somebody should read.</summary>
+    private protected bool Mute(Incoming m)
+    {
+        if (m.Authority is not null) return false;
+        var why = m.FromCourier ? "a note of the courier" : m.Known ? "forwarded, or its author is uncertain" : "nobody knows who wrote it";
+        store.Log($"message {m.Message.Id} of {m.Account}/{m.Conversation} wakes nobody: {why}");
+        if (m.FromCourier) { if (!m.Words.Contains("deleted")) Warn(m, Notices.Unreadable, false); }
+        else if (m.Known) Warn(m, Notices.Forwarded, false);
+        return true;
+    }
+
     internal static void Give(Agent agent, Incoming m)
     {
         void Answer(string text) => agent.Say(m.Message, text);
         switch (m.Command)
         {
             // The owner stops everything; someone else, only what they asked for.
-            case "/stop": Answer(agent.Stop(m.Authority == "owner" ? null : m.Message.From) ? "⏹️ OK" : "💤"); return;
+            case "/stop": Answer(agent.Stop(m.Authority == "owner" ? null : m.Message.From, m.Message.From) ? "⏹️ OK" : "💤"); return;
             case "/new": agent.NewConversation(m.Message.From); Answer("🆕 OK"); return;
             case "/status": Answer(agent.Working ? $"⚙️ {(agent.Doing.Length > 0 ? agent.Doing : "…")} · +{Math.Max(0, agent.Queued - 1)}" : "💤"); return;
         }
@@ -214,13 +275,20 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
 /// <summary>The own conversation of an agent.</summary>
 public sealed class Inbox(Agent agent, Courier courier, Store store) : Listener(KeyOf(agent, courier.Folder), courier, store)
 {
+    private readonly Store _store = store;
     public static string KeyOf(Agent a, string folder) => $"{folder}|{a.Config.Name}|{a.Config.Inbox?.Conversation}|{a.Config.Inbox?.Project}";
     protected override string[] Arguments => ["--agent", agent.Config.Name, "--project", agent.Config.Inbox!.Project, "listen"];
 
     internal override Task Receive(string line)
     {
-        if (Incoming.Read(line) is { } x && Approval?.Invoke(x) == true) return Task.CompletedTask;
-        if (Incoming.Read(line) is { Authority: "owner" or "execute" or "read" } m && m.Conversation == agent.Config.Inbox!.Conversation) Give(agent, m);
+        if (Incoming.Read(line) is not { } m) { _store.Log($"inbox of {agent.Id}: left out a line without a message"); return Task.CompletedTask; }
+        if (Approval?.Invoke(m) == true || Mute(m)) return Task.CompletedTask;
+        if (m.Authority != "guest" && m.Conversation == agent.Config.Inbox!.Conversation) Give(agent, m);
+        else
+        {
+            _store.Log($"message {m.Message.Id} of {m.Account}/{m.Conversation}: not of the conversation of {agent.Id}");
+            if (m.Authority != "guest") Warn(m, Notices.Nobody, false);
+        }
         return Task.CompletedTask;
     }
 }
@@ -232,35 +300,47 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
     protected override string[] Arguments => ["--agent", "Agent Tray", "--project", "routes", "listen", "--account", account];
 
     /// <summary>
-    /// The route of a message, or null. The one for whoever is in no other takes strangers and registered people without an agent, but never what the
-    /// owner wrote or what already goes to another program.
+    /// The route of a message, or null. Whoever answers a conversation gets everything of it, even what quotes or calls another name: a name that is not
+    /// exactly its own must not lose a message. The route for whoever is in no other takes strangers and registered people without an agent, but never what
+    /// the owner wrote or what goes to another program.
     /// </summary>
-    internal static RouteConfig? Choose(string account, IEnumerable<RouteConfig> routes, Incoming m, Func<string, string?> nameOf, Func<string, string?>? projectOf = null)
+    internal static RouteConfig? Choose(string account, IEnumerable<RouteConfig> routes, Incoming m)
     {
         if (m.Authority is null) return null;
         var mine = routes.Where(r => r.Account == account && r.Agent.Length > 0).ToList();
-        if (m.Authority != "guest" && mine.FirstOrDefault(r => r.Conversation.Length > 0 && r.Conversation == m.Conversation) is { } own) return m.IsFor(nameOf(own.Agent))
-            // The session in that terminal also writes by itself, with the name of its CLI and the folder as the project. Who quotes that is talking to it.
-            || m.Project is { Length: > 0 } p && p.Equals(projectOf?.Invoke(own.Agent), StringComparison.OrdinalIgnoreCase) ? own : null;
+        if (m.Authority != "guest" && mine.FirstOrDefault(r => r.Conversation.Length > 0 && r.Conversation == m.Conversation) is { } own) return own;
         return m.Authority == "guest" || m.Authority != "owner" && m.For is null ? mine.FirstOrDefault(r => r.Conversation.Length == 0) : null;
     }
 
     internal override Task Receive(string line)
     {
-        if (Incoming.Read(line) is { } x && Approval?.Invoke(x) == true) return Task.CompletedTask;
-        if (Incoming.Read(line) is not { } m || Choose(account, routes(), m, id => find(id)?.Config.Name ?? terminal(id)?.Name, id => terminal(id) is { } t ? Path.GetFileName(t.Folder.TrimEnd('/', '\\')) : null) is not { } route) return Task.CompletedTask;
+        if (Incoming.Read(line) is not { } m) { _store.Log($"route {account}: left out a line without a message"); return Task.CompletedTask; }
+        if (Approval?.Invoke(m) == true || Mute(m)) return Task.CompletedTask;
+        void Left(string why, string? notice, bool unlessRead = false)
+        {
+            _store.Log($"message {m.Message.Id} of {account}/{m.Conversation} was not delivered: {why}");
+            if (notice is not null && m.Authority != "guest") Warn(m, notice, unlessRead); // a stranger does not hear about the computer of the owner
+        }
+        if (Choose(account, routes(), m) is not { } route) { Left(m.For is null ? "no route" : $"no route, and it is for \"{m.For}\"", Notices.Nobody, true); return Task.CompletedTask; }
         m.Message.From = $"{account}/{m.Conversation}";
+        if (!m.IsFor(find(route.Agent)?.Config.Name ?? terminal(route.Agent)?.Name))
+        {
+            _store.Log($"message {m.Message.Id} of {account}/{m.Conversation} is for \"{m.For}\": delivered to {route.Agent}, who answers there");
+            // The session in a terminal also writes by itself, with the name of its CLI and the folder as the project. Who quotes that is talking to it.
+            if (terminal(route.Agent) is not { } own || !Path.GetFileName(own.Folder.TrimEnd('/', '\\')).Equals(m.Project, StringComparison.OrdinalIgnoreCase))
+                m.Message.Text = $"[Agent Tray: this quotes or calls {Deliveries.Quoted(m.For!)}, which is not your name. You answer this conversation, so it is yours: take care of it. Only if it is clearly the answer to something that another program asked, leave it to that one and answer [silent].] {m.Message.Text}";
+        }
         if (terminal(route.Agent) is { } t)
         {
             // What is typed there counts as typed by the person, so only who may give orders gets there.
             if (m.Authority is "owner" or "execute" && route.Conversation.Length > 0) deliver(t.Id, m.Message);
-            else _store.Log($"route {account}: someone who may only read wrote to a terminal");
+            else Left("someone who may only read wrote to a terminal", Notices.OnlyOrders);
             return Task.CompletedTask;
         }
-        if (find(route.Agent) is not { } agent) return Task.CompletedTask;
+        if (find(route.Agent) is not { } agent) { Left($"{route.Agent} no longer exists", Notices.Gone); return Task.CompletedTask; }
         // With a mistake in its agent.json the message waits for the correction. Turned off is what the person wanted.
-        if (!agent.Config.Enabled) { agent.Note("info", $"Turned off: a message of {m.Conversation} was left out"); return Task.CompletedTask; }
-        if (route.Conversation.Length == 0 && !agent.Serves) { _store.Log($"route {account}: {agent.Id} is not an agent for other people"); return Task.CompletedTask; }
+        if (!agent.Config.Enabled) { agent.Note("info", $"Turned off: a message of {m.Conversation} was left out"); Left($"{agent.Id} is turned off", Notices.Off(agent.Config.Name)); return Task.CompletedTask; }
+        if (route.Conversation.Length == 0 && !agent.Serves) { Left($"{agent.Id} is not an agent for other people", Notices.Nobody, true); return Task.CompletedTask; }
         if (route.Permission is { } p && (m.Message.Permission is null || Permissions.Rank(p) < Permissions.Rank(m.Message.Permission))) m.Message.Permission = p;
         Give(agent, m);
         return Task.CompletedTask;

@@ -207,6 +207,8 @@ public sealed class Answer
     public DateTimeOffset At { get; set; }
     /// <summary>Only says that the message arrived: worth nothing once the answer is there.</summary>
     public bool Receipt { get; set; }
+    /// <summary>The messages that are finished once this went out.</summary>
+    public List<string> Done { get; set; } = [];
 }
 
 public sealed class QueuedMessage
@@ -217,6 +219,8 @@ public sealed class QueuedMessage
     public bool Begun { get; set; }
     /// <summary>Who wrote it knows that it arrived, by this message or by another of the same queue.</summary>
     public bool Received { get; set; }
+    /// <summary>Who wrote it knows that the agent cannot work now.</summary>
+    public bool Warned { get; set; }
     public string Id { get; set; } = "";
     /// <summary>The message of the conversation that the answer quotes, when it is not this one.</summary>
     public string? Answers { get; set; }
@@ -343,6 +347,7 @@ public sealed class Response
 [JsonSerializable(typeof(AgentConfig))]
 [JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(DeliveryState))]
+[JsonSerializable(typeof(List<Notice>))]
 public sealed partial class FileJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

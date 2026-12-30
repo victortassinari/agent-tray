@@ -24,6 +24,7 @@ atray route phone team reviewer                    # account, conversation, agen
 atray route phone team reviewer --permission safe  # there, it only talks
 ```
 
+- The agent gets everything written in that conversation, even what quotes or calls another name. It sees that name, and what to do about it.
 - The agent does not have to be open. The message starts it, in the conversation it had with that group or person, and the answer goes back there.
 - Each group or person has a separate conversation with the agent.
 - The permission of a route may take freedom away from the agent, never give it.
@@ -50,9 +51,38 @@ atray route phone team terminal:a1b2c3
 
 Other CLIs do not say when they are free, so they answer through an agent.
 
-## Knowing that the message arrived
+## Knowing that the message was read
 
-Agent Tray itself tells who wrote, without a model:
+On the message itself, a reaction shows how far it got. Each one takes the place of the one before:
+
+| | |
+| --- | --- |
+| 👍 | it arrived complete (from the courier) |
+| 👀 | the agent read it: its CLI answered with it, or it is in the record of the conversation of that terminal |
+| ✅ | it finished: the answer went out, or it chose not to answer with `[silent]`. On Telegram it is 👌, because bots cannot use ✅ there |
+
+While a task that the agent gave to a terminal because of that message goes on, it stays at 👀. It needs a courier with `mark`; `react: false` in the courier turns
+the reactions off.
+
+### When nobody reads or answers
+
+No message is left out in silence. Each one that is not delivered is in `agent-tray.log`, with its id and the reason, never with its text. And the conversation is told,
+in an answer to that message:
+
+- The terminal did not take what was typed: it is typed again, once. After that, the conversation is told.
+- The terminal read it and ended its turn without `atray reply`: it is reminded once, and may close it with `[silent]`. After that, the conversation is told. A terminal
+  that closed before the answer is opened again for that.
+- The agent is turned off, has a mistake in its settings, no longer exists or was stopped; its answer was refused or came out empty.
+- Nobody answers that conversation, and after two minutes no other program took the message.
+- It was forwarded, or its author is uncertain: that never wakes an agent, but whoever sent it hears about it.
+
+The same notice goes to a conversation at most once every ten minutes. If the courier is off, it waits on disk for up to a day. Strangers who write to an account are not
+told: that is only in the log. An account without any route is not listened to. A message counts as delivered only after Agent Tray has it on disk: if it stops before
+that, the courier brings the message again.
+
+### Knowing that it arrived
+
+Agent Tray itself also tells who wrote, without a model:
 
 - at once, when the agent or the terminal is busy and the message has to wait;
 - after a minute, when there is still no answer.

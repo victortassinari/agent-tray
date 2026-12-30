@@ -36,6 +36,12 @@ public sealed class Agent
     internal Func<string, string?> DefaultModel { get; set; } = _ => null;
     /// <summary>How long someone waits before hearing that the message arrived. Zero: they are never told.</summary>
     internal Func<TimeSpan> ReceivedAfter { get; set; } = () => TimeSpan.Zero;
+    /// <summary>Shows on the messages themselves that they were read, or are finished.</summary>
+    internal Action<string, IEnumerable<string>> Mark { get; set; } = (_, _) => { };
+    /// <summary>Tells the conversation of a message what became of it.</summary>
+    internal Action<QueuedMessage, string> Warn { get; set; } = (_, _) => { };
+    /// <summary>Whether a task that it gave because of a message did not end yet.</summary>
+    internal Func<string, bool> Pending { get; set; } = _ => false;
     /// <summary>For the tests: answers in place of the CLI.</summary>
     internal Func<string, Task<string>>? Pretend { get; init; }
     /// <summary>How long until an answer that did not go out is tried again.</summary>
@@ -135,7 +141,7 @@ public sealed class Agent
     /// <summary>Leaves an answer to be sent, without waiting for it.</summary>
     internal void Say(QueuedMessage to, string text, bool voice = false)
     {
-        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now }); Save(); }
+        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now, Done = [to.Id] }); Save(); }
         Wake();
     }
 
@@ -156,13 +162,19 @@ public sealed class Agent
             try
             {
                 var sent = part.Length == 0 || await Reply!(a.To, part, voice);
-                if (!sent && !voice) Note("error", $"The answer was refused by the courier: {Short(a.Text, 200)}");
+                if (!sent && !voice)
+                {
+                    Note("error", $"The answer was refused by the courier: {Short(a.Text, 200)}");
+                    if (!a.Receipt) Warn(a.To, Notices.Refused);
+                }
+                var over = false;
                 lock (_lock)
                 {
                     if (voice && !sent) a.Voice = false; // the same answer, in writing
-                    else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) _state.Answers.Remove(a);
+                    else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) over = _state.Answers.Remove(a);
                     Save();
                 }
+                if (over && sent && a.Done.Count > 0) Mark(Marks.Done, a.Done);
                 wait = RetryAfter;
             }
             catch (Exception e)
@@ -171,6 +183,8 @@ public sealed class Agent
                 {
                     Note("error", $"The answer was not sent in a day: {e.Message}");
                     lock (_lock) { _state.Answers.Remove(a); Save(); }
+                    _store.Log($"agent {Id}: the answer to message {a.To.Id} was not sent in a day");
+                    if (!a.Receipt) Warn(a.To, Notices.Refused);
                     continue;
                 }
                 if (wait == RetryAfter) Note("error", $"The answer was not sent yet, it will be tried again: {e.Message}");
@@ -215,9 +229,16 @@ public sealed class Agent
         if (_state.Day != today) (_state.Day, _state.Tokens, _state.Messages) = (today, 0, []);
     }
 
-    /// <summary>Stops what is running and forgets the queue: all of it, or only what came from one conversation.</summary>
-    public bool Stop(string? from = null)
+    /// <summary>
+    /// Stops what is running and forgets the queue: all of it, or only what came from one conversation. The others that were waiting are told;
+    /// <paramref name="by"/> is the one that asked, and knows.
+    /// </summary>
+    public bool Stop(string? from = null, string? by = null)
     {
+        List<QueuedMessage> left;
+        lock (_lock) left = [.. _state.Queue.Where(m => (from is null || m.From == from) && m.Reply && m.Answers is null && m.From != by)];
+        foreach (var talk in left.GroupBy(m => m.From)) Warn(talk.Last(), Notices.Stopped);
+        if (left.Count > 0) _store.Log($"agent {Id}: stopped with message {string.Join(", ", left.Select(m => m.Id))} unanswered");
         lock (_lock)
         {
             var mine = _running is not null && (from is null || _runningFrom == from);
@@ -230,6 +251,22 @@ public sealed class Agent
         }
     }
 
+    /// <summary>Tells who waits that it cannot work: turned off, or with a mistake in its settings, after the message was already in the queue.</summary>
+    internal void Neglected(TimeSpan after)
+    {
+        List<QueuedMessage> late;
+        lock (_lock)
+        {
+            if (Config.Enabled && Problem is null || !_loop.IsCompleted) return;
+            late = [.. _state.Queue.Where(m => m is { Reply: true, Warned: false } && DateTimeOffset.Now - m.At > after)];
+            if (late.Count == 0) return;
+            foreach (var m in late) m.Warned = true;
+            Save();
+        }
+        _store.Log($"agent {Id}: message {string.Join(", ", late.Select(m => m.Id))} waits, and it cannot work: {Problem ?? "turned off"}");
+        foreach (var talk in late.GroupBy(m => m.From)) Warn(talk.Last(), Problem is not null ? Notices.Broken(Config.Name) : Notices.Off(Config.Name));
+    }
+
     private async Task Work()
     {
         while (true)
@@ -240,7 +277,7 @@ public sealed class Agent
             bool cut;
             lock (_lock)
             {
-                if (_state.Queue.RemoveAll(m => m.Guest && !Serves) > 0) Save(); // it stopped serving other people meanwhile
+                if (_state.Queue.RemoveAll(m => m.Guest && !Serves) is > 0 and var strangers) { Save(); _store.Log($"agent {Id}: {strangers} messages left out, it no longer serves other people"); }
                 if (_state.Queue.Count == 0 || !Config.Enabled) { _loop = Task.CompletedTask; return; }
                 // What arrived together is answered together: one run instead of several.
                 var head = _state.Queue[0];
@@ -257,17 +294,25 @@ public sealed class Agent
             string text;
             var failed = false;
             using var answered = new CancellationTokenSource();
+            var seen = false;
+            void Began()
+            {
+                if (seen) return;
+                seen = true;
+                Mark(Marks.Read, batch.Where(m => m.Reply && m.Answers is null).Select(m => m.Id));
+            }
             _ = ReceiveLater(batch.FirstOrDefault(m => m.Answers is null) ?? batch[0], answered.Token);
             try
             {
                 if (full) throw new OverLimit();
                 if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
-                var r = Pretend is null ? await Run(prompt, session, batch[0]) : new(await Pretend(prompt), null, true);
+                if (Pretend is not null) Began();
+                var r = Pretend is null ? await Run(prompt, session, batch[0], Began) : new(await Pretend(prompt), null, true);
                 if (r.Error is not null && session is not null && !r.Started && !_stopped)
                 {
                     // The conversation no longer exists (deleted, expired): start another instead of failing forever.
                     Note("info", $"Could not resume the conversation, starting a new one: {r.Error}");
-                    r = await Run(prompt, null, batch[0]);
+                    r = await Run(prompt, null, batch[0], Began);
                 }
                 failed = r.Error is not null;
                 text = r.Error ?? r.Text;
@@ -275,8 +320,11 @@ public sealed class Agent
             catch (OverLimit) { text = LimitText; }
             catch (Exception e) { failed = true; text = e.Message; }
             bool stopped;
-            var reply = batch[0].Reply && text.Trim() is { Length: > 0 } t && t != "[silent]";
             var answer = text.Trim();
+            // Nothing at all is not the same as choosing not to answer: someone waits.
+            if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, text, answer) = (true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
+            var reply = batch[0].Reply && answer.Length > 0 && answer != "[silent]";
+            List<string> done = failed || !batch[0].Reply ? [] : [.. batch.Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
             // A customer does not read what went wrong here.
             if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
             else if (failed) answer = $"⚠️ {Short(answer, 400)}";
@@ -289,12 +337,13 @@ public sealed class Agent
                 _state.Answers.RemoveAll(a => a.Receipt && batch.Contains(a.To));
                 _state.Queue.RemoveAll(batch.Contains);
                 // In the same write: a crash here neither repeats the work nor loses the answer.
-                if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now });
+                if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now, Done = done });
                 _state.LastRun = DateTimeOffset.Now;
                 _state.Runs++;
                 Save();
             }
             if (stopped) { Note("info", "Stopped"); continue; }
+            if (!reply && done.Count > 0) Mark(Marks.Done, done);
             Note(failed ? "error" : "out", text);
             Wake();
         }
@@ -335,7 +384,7 @@ public sealed class Agent
 
     internal static string Personal(Cli cli, string file) => $"{cli.Label} always reads {file}, so other people could see what you wrote there. Empty that file, or use Claude Code for this agent.";
 
-    private async Task<Outcome> Run(string prompt, string? session, QueuedMessage from)
+    private async Task<Outcome> Run(string prompt, string? session, QueuedMessage from, Action began)
     {
         var cli = Cli.Get(Config.Cli);
         var talks = OnlyTalks(from.Permission);
@@ -366,6 +415,7 @@ public sealed class Agent
             string last = "", final = "";
             string? error = null;
             var started = false;
+            void Started() { started = true; began(); }
             var questions = new Questions(this, p.StandardInput, write, ended.Token);
             while (await p.StandardOutput.ReadLineAsync() is { } line)
             {
@@ -374,7 +424,7 @@ public sealed class Agent
                 try
                 {
                     using var j = JsonDocument.Parse(line);
-                    if (c.Asks && questions.Take(j.RootElement)) { started = true; continue; }
+                    if (c.Asks && questions.Take(j.RootElement)) { Started(); continue; }
                     if (talks && cli.Escaped(j.RootElement))
                     {
                         try { p.Kill(true); } catch (InvalidOperationException) { }
@@ -386,8 +436,8 @@ public sealed class Agent
                 if (e.SessionId is not null) Remember(e.SessionId, SessionKey(from));
                 if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; }
                 size += e.Text?.Length ?? 0;
-                if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; started = true; }
-                if (e.Tool is not null) { Doing = e.Tool; started = true; Note("tool", e.Tool); }
+                if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; Started(); }
+                if (e.Tool is not null) { Doing = e.Tool; Started(); Note("tool", e.Tool); }
                 if (e.Final is not null) { final = e.Final; error = null; }
                 if (e.Error is not null) error = e.Error;
                 if (c.Asks && (e.Final ?? e.Error) is not null) await questions.Answered();
