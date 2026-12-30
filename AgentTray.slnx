@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AgentTray.Tests/AgentTray.Tests.csproj" />
+    <Project Path="tests/AgentTray.Window.Tests/AgentTray.Window.Tests.csproj" />
   </Folder>
 </Solution>

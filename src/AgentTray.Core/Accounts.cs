@@ -1,0 +1,81 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace AgentTray.Core;
+
+/// <summary>
+/// Claude Code accounts kept by claude-swap (cswap), which runs each one with a folder of its own. A terminal opened through it is reopened
+/// through it, with the same account.
+/// </summary>
+public static partial class Accounts
+{
+    /// <summary>The account that cswap maps to the folder, without a name.</summary>
+    public const string OfFolder = ".";
+
+    private sealed record Known(string Slot, string Email, string? Alias) { public string Name => Alias ?? Email; }
+
+    private static string Root(string? home) => Path.Combine(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude-swap-backup");
+
+    private static List<Known> Read(string? home)
+    {
+        var file = Path.Combine(Root(home), "sequence.json");
+        if (!File.Exists(file)) return [];
+        try
+        {
+            using var j = JsonDocument.Parse(Store.ReadShared(file));
+            string? Get(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+            return j.RootElement.GetProperty("accounts").EnumerateObject().Where(a => Get(a.Value, "email") is not null).Select(a => new Known(a.Name, Get(a.Value, "email")!, Get(a.Value, "alias"))).ToList();
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException) { return []; }
+    }
+
+    /// <summary>Names to choose from: the alias of each account, or its e-mail. Empty without cswap.</summary>
+    public static List<string> Names(string? home = null) => Programs.Find("cswap") is null ? [] : Read(home).Select(a => a.Name).ToList();
+
+    /// <summary>
+    /// The account a terminal was opened with, or null. On Windows cswap stays above Claude Code; on macOS it gives its place to it, and what is
+    /// left is the folder of the account.
+    /// </summary>
+    public static string? Of(string? configFolder, IEnumerable<List<string>> parents, string? home = null)
+    {
+        foreach (var args in parents)
+        {
+            var i = args.FindIndex(a => Path.GetFileNameWithoutExtension(a.Replace('\\', '/').Split('/')[^1]) is "cswap" or "claude-swap");
+            if (i < 0 || i + 1 >= args.Count || args[i + 1] != "run") continue;
+            var name = args.Skip(i + 2).TakeWhile(a => a != "--").FirstOrDefault(a => !a.StartsWith('-'));
+            if (name is null) return OfFolder;
+            // A number is a place in the list, and places change.
+            return Read(home).FirstOrDefault(a => a.Slot == name)?.Name ?? (Valid(name) ? name : null);
+        }
+        var parts = (configFolder ?? "").Replace('\\', '/').TrimEnd('/').Split('/');
+        if (parts is not [.., var root, "sessions", var profile] || !root.Contains("claude-swap")) return null;
+        var dash = profile.IndexOf('-');
+        if (dash <= 0) return null;
+        var (slot, slug) = (profile[..dash], profile[(dash + 1)..]);
+        return Read(home).Where(a => NotInName().Replace(a.Email, "_") == slug).OrderBy(a => a.Slot != slot).FirstOrDefault()?.Name;
+    }
+
+    public static bool Valid(string name) => name == OfFolder || Name().IsMatch(name);
+
+    /// <summary>The same program, started through cswap when there is an account.</summary>
+    public static (string Exe, List<string> Args) Through(string? account, string cli, string exe, IEnumerable<string> args)
+    {
+        if (string.IsNullOrEmpty(account)) return (exe, [.. args]);
+        if (cli != "claude") throw new InvalidOperationException("Only Claude Code has accounts.");
+        if (!Valid(account)) throw new InvalidOperationException($"This account name is not valid: {account}");
+        var swap = Programs.Find("cswap") ?? throw new InvalidOperationException("cswap was not found in PATH, and this terminal belongs to one of its accounts.");
+        return (swap, [.. Before(account), .. args]);
+    }
+
+    internal static IEnumerable<string> Before(string account) => account == OfFolder ? ["run", "--"] : ["run", account, "--"];
+
+    /// <summary>Folders where past conversations may be. cswap shares one by default, but can keep one for each account.</summary>
+    internal static IEnumerable<string> Projects(string? home = null)
+    {
+        var sessions = Path.Combine(Root(home), "sessions");
+        return Directory.Exists(sessions) ? Directory.EnumerateDirectories(sessions).Select(d => Path.Combine(d, "projects")).Where(Directory.Exists) : [];
+    }
+
+    [GeneratedRegex(@"^\w[\w.@+-]*$")] private static partial Regex Name();
+    [GeneratedRegex(@"[^A-Za-z0-9._-]")] private static partial Regex NotInName();
+}

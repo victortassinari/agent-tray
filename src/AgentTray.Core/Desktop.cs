@@ -1,0 +1,116 @@
+using System.Diagnostics;
+using Microsoft.Win32;
+
+namespace AgentTray.Core;
+
+public sealed record ProcInfo(int Pid, int Parent, string Exe);
+
+/// <summary>What a process was started with (same user only).</summary>
+public sealed record ProcDetails(List<string> Args, string Folder, string? TrayId, DateTime Started, string? ConfigFolder = null);
+
+/// <summary>What changes from one system to the other: processes, windows and starting with the computer. A window is a number that only its system understands.</summary>
+public abstract class Desktop
+{
+    public static Desktop Current { get; } = OperatingSystem.IsMacOS() ? new MacDesktop() : new WindowsDesktop();
+
+    public abstract Dictionary<int, ProcInfo> Processes();
+    /// <summary>Null if it cannot be read.</summary>
+    public abstract ProcDetails? Details(int pid);
+    /// <summary>When the computer started, in Unix seconds.</summary>
+    public abstract long BootTime();
+
+    public abstract bool IsWindow(nint h);
+    public abstract bool IsWindowVisible(nint h);
+    public abstract void Show(nint h);
+    public abstract void Hide(nint h);
+    /// <summary>Asks the window to close, as its close button does.</summary>
+    public abstract void Close(nint h);
+
+    /// <summary>Opens a terminal window running the program, with the mark in the title.</summary>
+    public abstract void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args);
+    /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
+    public abstract nint FindTerminal(string mark);
+    /// <summary>The terminal window where this process runs, or 0.</summary>
+    public abstract nint HostOf(int pid);
+
+    public abstract string? FindBrowser();
+    /// <summary>The window of the browser started with this argument, or 0.</summary>
+    public abstract nint BrowserWindow(string profileArgument);
+
+    public abstract bool StartsWithComputer { get; set; }
+
+    public static IEnumerable<int> Ancestors(int pid, Dictionary<int, ProcInfo> all)
+    {
+        var seen = new HashSet<int>();
+        while (all.TryGetValue(pid, out var p) && seen.Add(pid) && p.Parent != 0) yield return pid = p.Parent;
+    }
+}
+
+public sealed class WindowsDesktop : Desktop
+{
+    private const string TerminalClass = "CASCADIA_HOSTING_WINDOW_CLASS", BrowserClass = "Chrome_WidgetWin_1", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    public override Dictionary<int, ProcInfo> Processes() => Native.Processes();
+    public override ProcDetails? Details(int pid) => Native.Details(pid);
+    /// <summary>Rounded, because the two clocks drift a little.</summary>
+    public override long BootTime() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
+    public override bool IsWindow(nint h) => Native.IsWindow(h);
+    public override bool IsWindowVisible(nint h) => Native.IsWindowVisible(h);
+    public override void Show(nint h) => Native.Show(h);
+    public override void Hide(nint h) => Native.Hide(h);
+    public override void Close(nint h) => Native.Close(h);
+
+    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
+    {
+        var terminal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "wt.exe");
+        if (!File.Exists(terminal)) throw new InvalidOperationException("Windows Terminal is not installed.");
+        var start = new ProcessStartInfo(terminal) { UseShellExecute = false };
+        foreach (var a in new[] { "-w", "-1", "new-tab", "--title", title, "--suppressApplicationTitle", "-d", folder, "cmd.exe", "/d", "/c", CommandLine(id, exe, args) })
+            start.ArgumentList.Add(a);
+        Process.Start(start)?.Dispose();
+    }
+
+    /// <summary>The line that cmd runs. It carries no free text: what cmd or Windows Terminal could take as a command is refused.</summary>
+    internal static string CommandLine(string id, string exe, IEnumerable<string> args)
+    {
+        var parts = new List<string> { $"set AGENT_TRAY_ID={id}&&", $"\"{exe}\"" };
+        foreach (var a in args.Prepend(exe))
+            if (a.AsSpan().IndexOfAny("&|<>^%!\"\r\n;") >= 0) throw new InvalidOperationException("An argument has a character that is not allowed.");
+        parts.AddRange(args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+        return string.Join(' ', parts);
+    }
+
+    public override nint FindTerminal(string mark) => Native.Windows(TerminalClass).FirstOrDefault(x => x.Title.EndsWith(mark))?.Handle ?? 0;
+
+    /// <summary>Windows does not say in which tab it is.</summary>
+    public override nint HostOf(int pid)
+    {
+        var parents = Ancestors(pid, Processes()).ToHashSet();
+        return Native.Windows(TerminalClass).FirstOrDefault(w => parents.Contains(w.Pid))?.Handle ?? 0;
+    }
+
+    public override string? FindBrowser()
+    {
+        string[] roots = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)];
+        return new[] { @"Google\Chrome\Application\chrome.exe", @"Microsoft\Edge\Application\msedge.exe" }.SelectMany(t => roots.Select(r => Path.Combine(r, t))).FirstOrDefault(File.Exists);
+    }
+
+    public override nint BrowserWindow(string profileArgument) => Native.Windows(BrowserClass)
+        .FirstOrDefault(w => w.Title.Length > 0 && Details(w.Pid)?.Args.Contains(profileArgument, StringComparer.OrdinalIgnoreCase) == true)?.Handle ?? 0;
+
+    public override bool StartsWithComputer
+    {
+        get
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+            return k?.GetValue("AgentTray") is not null;
+        }
+        set
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) k.SetValue("AgentTray", $"\"{Path.Combine(AppContext.BaseDirectory, "AgentTray.exe")}\" --quiet"); else k.DeleteValue("AgentTray", false);
+        }
+    }
+}

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
+    <ProjectReference Include="..\..\src\AgentTray.Window\AgentTray.Window.csproj" />
+  </ItemGroup>
+</Project>

@@ -25,11 +25,10 @@ public static class Recent
     /// <summary>Whether there is something to resume. Claude Code ends with an error when there is not, as in a session closed before its first message.</summary>
     public static bool Exists(string folder, string? sessionId, string? root = null)
     {
-        root ??= Root;
-        if (!Directory.Exists(root)) return false;
-        if (sessionId is not null) return Directory.EnumerateDirectories(root).Any(d => File.Exists(Path.Combine(d, sessionId + ".jsonl")));
-        var d = Path.Combine(root, new string(folder.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray()));
-        return Directory.Exists(d) && Directory.EnumerateFiles(d, "*.jsonl").Any();
+        var name = new string(folder.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
+        return (root is null ? Accounts.Projects().Prepend(Root) : [root]).Where(Directory.Exists).Any(r => sessionId is not null
+            ? Directory.EnumerateDirectories(r).Any(d => File.Exists(Path.Combine(d, sessionId + ".jsonl")))
+            : Directory.Exists(Path.Combine(r, name)) && Directory.EnumerateFiles(Path.Combine(r, name), "*.jsonl").Any());
     }
 
     /// <summary>Reads only the start and the end of the file: a long conversation has hundreds of megabytes.</summary>

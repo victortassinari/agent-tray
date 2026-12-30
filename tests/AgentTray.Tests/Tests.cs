@@ -44,7 +44,7 @@ public sealed class CliTests
 
     [Theory, InlineData("a & calc"), InlineData("a;b"), InlineData("%PATH%"), InlineData("x\"y")]
     public void A_terminal_never_receives_text_that_cmd_would_run(string bad) =>
-        Assert.Throws<InvalidOperationException>(() => Terminals.CommandLine("abc123", @"C:\x\claude.exe", ["--model", bad]));
+        Assert.Throws<InvalidOperationException>(() => WindowsDesktop.CommandLine("abc123", @"C:\x\claude.exe", ["--model", bad]));
 
     [Fact]
     public void A_script_never_receives_text_that_cmd_would_run() =>
@@ -159,12 +159,12 @@ public sealed class NativeTests
         using var p = Process.Start(s)!;
         try
         {
-            var d = Native.Details(p.Id);
-            for (var i = 0; d is null && i < 20; i++) { Thread.Sleep(50); d = Native.Details(p.Id); }
+            var d = Desktop.Current.Details(p.Id);
+            for (var i = 0; d is null && i < 20; i++) { Thread.Sleep(50); d = Desktop.Current.Details(p.Id); }
             Assert.Equal("abc123", d!.TrayId);
             Assert.Contains("pause", d.Args);
             Assert.Equal(Path.GetTempPath().TrimEnd('\\'), d.Folder, true);
-            Assert.True(Native.Processes()[p.Id].Parent == Environment.ProcessId);
+            Assert.True(Desktop.Current.Processes()[p.Id].Parent == Environment.ProcessId);
         }
         finally { p.Kill(true); }
     }

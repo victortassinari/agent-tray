@@ -20,7 +20,7 @@ internal static class Program
         using var only = new Mutex(true, $"Local\\AgentTray-{Store.KeyOf(Store.Folder)}", out var first);
         if (!first)
         {
-            if (!args.Contains("--quiet")) Tray.OpenWindow();
+            if (!args.Contains("--quiet")) TrayMenu.OpenWindow();
             return 0;
         }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Store.Log($"fatal: {e.ExceptionObject}");

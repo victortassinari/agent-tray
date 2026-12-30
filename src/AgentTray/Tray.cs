@@ -96,7 +96,7 @@ internal static unsafe partial class Tray
             switch (m)
             {
                 case Callback:
-                    if ((l & 0xFFFF) is 0x0202 or 0x0400) OpenWindow(); // left click, or Enter on the keyboard
+                    if ((l & 0xFFFF) is 0x0202 or 0x0400) TrayMenu.OpenWindow(); // left click, or Enter on the keyboard
                     else if ((l & 0xFFFF) is 0x007B) Menu();
                     return 0;
                 case Update: Put(1); return 0;
@@ -115,74 +115,42 @@ internal static unsafe partial class Tray
         var d = new IconData { Size = (uint)sizeof(IconData), Hwnd = _window, Id = 1, Flags = 1 | 2 | 4 | 0x80, Callback = Callback, Version = 4 };
         if (what != 2)
         {
-            var items = _hub.View().Items;
-            int working = items.Count(i => i.Status == "working"), waiting = items.Count(i => i.Status == "waiting"), bad = items.Count(i => i.Status == "error"), open = items.Count(i => i.Status is not ("closed" or "off"));
-            var tip = $"Agent Tray\n{Texts.T("Open", "Abertas")}: {open} · {Texts.T("working", "trabalhando")}: {working}";
-            if (waiting > 0) tip += $"\n{Texts.T("Need you", "Precisam de você")}: {waiting}";
-            if (bad > 0) tip += $"\n{Texts.T("With a problem", "Com problema")}: {bad}";
-            var now = $"{tip}|{working > 0}|{waiting + bad > 0}";
+            var (tip, busy, alert) = TrayMenu.Summary(_hub.View());
+            var now = $"{tip}|{busy}|{alert}";
             if (what == 1 && now == _status) return;
             _status = now;
-            d.Icon = waiting + bad > 0 ? _iconAlert : working > 0 ? _iconBusy : _icon;
+            d.Icon = alert ? _iconAlert : busy ? _iconBusy : _icon;
             tip.AsSpan(0, Math.Min(tip.Length, 127)).CopyTo(new Span<char>(d.Tip, 127));
         }
         NotifyIcon(what, d);
         if (what == 0) NotifyIcon(4, d);
     }
 
-    public static void OpenWindow(string? arguments = null)
-    {
-        var exe = Path.Combine(AppContext.BaseDirectory, "AgentTray.Window.exe");
-        if (File.Exists(exe)) System.Diagnostics.Process.Start(exe, arguments is null ? [] : [arguments])?.Dispose();
-    }
-
     private static void Menu()
     {
         _hub.Look();
-        var view = _hub.View();
         var actions = new List<Request?>();
-        var menus = new List<nint>();
-        nint New() { var m = CreatePopupMenu(); menus.Add(m); return m; }
-        void Add(nint m, string text, Request? r, uint flags = 0) { actions.Add(r); AppendMenu(m, flags, actions.Count, text.Replace("&", "&&")); }
-        void Line(nint m) => AppendMenu(m, 0x800, 0, null);
-        void Items(nint m, IEnumerable<ItemView> items)
+        nint Fill(List<MenuEntry> entries)
         {
-            foreach (var i in items.OrderBy(i => i.Status == "closed").ThenBy(i => i.Name))
+            var m = CreatePopupMenu();
+            foreach (var e in entries)
             {
-                var mark = i.Status switch { "working" => "●", "waiting" or "error" => "▲", "closed" or "off" => "○", _ => "◦" };
-                Add(m, $"{mark}  {(i.Kind == "agent" ? "🤖 " : "")}{i.Name}\t{Texts.Status(i.Status)}", new() { Command = i.Kind == "terminal" && i is { Managed: true, Visible: true } ? "hide" : "show", Id = i.Id }, i.Managed && i.Visible ? 8u : 0);
-                if (i.HasBrowser) Add(m, $"      🌐 {Texts.T("Browser of", "Navegador de")} {i.Name}", new() { Command = "browser", Id = i.Id });
+                var text = (e.Right.Length > 0 ? $"{e.Text}\t{e.Right}" : e.Text).Replace("&", "&&");
+                if (e.Text.Length == 0) AppendMenu(m, 0x800, 0, null);
+                else if (e.Children is { } c) AppendMenu(m, 0x10, Fill(c), text);
+                else { actions.Add(e.Request); AppendMenu(m, (e.Checked ? 8u : 0) | (e.Enabled ? 0u : 1), actions.Count, text); }
             }
+            return m;
         }
-
-        var root = New();
-        foreach (var g in view.Settings.Groups)
-        {
-            var mine = view.Items.Where(i => i.Group == g.Name).ToList();
-            var sub = New();
-            if (mine.Count == 0) Add(sub, Texts.T("Empty", "Vazio"), null, 1); else Items(sub, mine);
-            if (g.Browser is { Enabled: true }) { Line(sub); Add(sub, $"🌐 {Texts.T("Browser", "Navegador")}", new() { Command = "browser", Id = "group:" + g.Name }); }
-            var busy = mine.Count(i => i.Status is "working" or "waiting");
-            menus.Remove(sub); // destroyed together with its parent
-            AppendMenu(root, 0x10, sub, $"{g.Name}{(busy > 0 ? $"  ● {busy}" : "")}\t{mine.Count(i => i.Status != "closed")}".Replace("&", "&&"));
-        }
-        var loose = view.Items.Where(i => i.Group.Length == 0).ToList();
-        if (loose.Count > 0) { if (view.Settings.Groups.Count > 0) Line(root); Items(root, loose); }
-        Line(root);
-        Add(root, Texts.T("Open Agent Tray", "Abrir o Agent Tray"), new() { Command = "window" });
-        Add(root, Texts.T("New terminal…", "Novo terminal…"), new() { Command = "window", Text = "--new-terminal" });
-        Add(root, Texts.T("New agent…", "Novo agente…"), new() { Command = "window", Text = "--new-agent" });
-        Line(root);
-        Add(root, Texts.T("Quit", "Sair"), new() { Command = "quit" });
-
+        var root = Fill(TrayMenu.Build(_hub.View()));
         GetCursorPos(out var at);
         SetForegroundWindow(_window); // otherwise the menu does not close on a click outside
         var chosen = TrackPopupMenuEx(root, 0x100 | 0x2 | 0x20, at.X, at.Y, _window, 0);
-        foreach (var m in menus) DestroyMenu(m);
-        if (chosen <= 0 || actions[chosen - 1] is not { } r2) return;
-        if (r2.Command == "quit") Quit();
-        else if (r2.Command == "window") OpenWindow(r2.Text);
-        else Program.Act(_hub, r2);
+        DestroyMenu(root); // with its submenus
+        if (chosen <= 0 || actions[chosen - 1] is not { } r) return;
+        if (r.Command == "quit") Quit();
+        else if (r.Command == TrayMenu.Window) TrayMenu.OpenWindow(r.Text);
+        else Program.Act(_hub, r);
     }
 
     public static void Balloon(string text)

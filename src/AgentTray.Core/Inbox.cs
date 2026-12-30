@@ -24,7 +24,7 @@ public sealed class Inbox(Agent agent, string courierFolder, Store store) : IDis
 
     private ProcessStartInfo Courier(params string[] args)
     {
-        var s = Agent.StartInfo(new(Programs.Find("python") ?? throw new InvalidOperationException("Python was not found in PATH."), [Path.Combine(courierFolder, "client", "courier.py"), "--agent", agent.Config.Name, "--project", agent.Config.Inbox!.Project, .. args], null), courierFolder);
+        var s = Agent.StartInfo(new(Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") ?? throw new InvalidOperationException("Python was not found in PATH."), [Path.Combine(courierFolder, "client", "courier.py"), "--agent", agent.Config.Name, "--project", agent.Config.Inbox!.Project, .. args], null), courierFolder);
         s.Environment["PYTHONUTF8"] = "1";
         return s;
     }

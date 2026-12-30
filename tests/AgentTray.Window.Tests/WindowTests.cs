@@ -1,0 +1,117 @@
+using AgentTray.Core;
+using AgentTray.Window;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Xunit;
+
+namespace AgentTray.Window.Tests;
+
+/// <summary>Draws the real window without a screen, with invented data. With AGENT_TRAY_SHOTS set to a folder, keeps the pictures.</summary>
+public sealed class WindowTests
+{
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UseSkia().UseHeadless(new() { UseHeadlessDrawing = false });
+
+    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.StartNew(typeof(WindowTests));
+
+    private static ItemView Item(string id, string kind, string name, string group, string cli, string? model, string status, string detail, string folder, bool visible = false, int memory = 0, bool browser = false, bool inbox = false, bool saved = true) =>
+        new() { Id = id, Kind = kind, Name = name, Group = group, Cli = cli, Model = model, Status = status, Detail = detail, Folder = folder, Saved = saved, Managed = saved, Visible = visible, MemoryMb = memory, HasBrowser = browser, HasInbox = inbox };
+
+    private static StateView State(string theme, string language) => new()
+    {
+        Items =
+        [
+            Item("home", "agent", "Home assistant", "Personal", "claude", "sonnet", "working", "Reading the calendar", "/agents/home", browser: true, inbox: true),
+            Item("reviewer", "agent", "Code reviewer", "Shop", "codex", null, "idle", "Reviews every pull request of the shop", "/agents/reviewer"),
+            Item("a1b2c3", "terminal", "Shop checkout", "Shop", "claude", "opus", "waiting", "", "/code/shop", memory: 312),
+            Item("d4e5f6", "terminal", "Shop API", "Shop", "opencode", null, "working", "", "/code/shop-api", true, 188),
+            Item("d0e1f2", "terminal", "Taxes", "Personal", "claude", null, "closed", "", "/documents/taxes"),
+            Item("p42", "terminal", "Blog", "", "grok", null, "idle", "", "/code/blog", memory: 141, saved: false),
+        ],
+        Settings = new() { Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#7C4DFF" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
+        Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], Hosts = ["build-server"],
+    };
+
+    private static async Task On(string theme, string language, Func<MainWindow, StateView, Task> test, double width = 1240, double height = 780) => await Session.Dispatch(async () =>
+    {
+        var state = State(theme, language);
+        Texts.Use(language);
+        App.UseTheme(theme);
+        var w = new MainWindow(state, null) { Width = width, Height = height };
+        w.Show();
+        await Settle();
+        try { await test(w, state); } finally { w.Close(); }
+        return true;
+    }, TestContext.Current.CancellationToken);
+
+    private static async Task Settle() { for (var i = 0; i < 3; i++) { AvaloniaHeadlessPlatform.ForceRenderTimerTick(); await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background); } }
+
+    private static void Shot(TopLevel w, string name)
+    {
+        using var frame = w.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        if (Environment.GetEnvironmentVariable("AGENT_TRAY_SHOTS") is { Length: > 0 } folder) { Directory.CreateDirectory(folder); frame.Save(Path.Combine(folder, name + ".png"), new PngBitmapEncoderOptions()); }
+    }
+
+    [Theory, InlineData("dark", "en"), InlineData("light", "pt")]
+    public Task Shows_every_item(string theme, string language) => On(theme, language, (w, s) =>
+    {
+        Shot(w, $"main-{theme}-{language}");
+        var texts = w.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToHashSet();
+        Assert.All(s.Items, i => Assert.Contains(i.Name, texts));
+        Assert.Contains(language == "pt" ? "Tudo" : "Everything", texts);
+        return Task.CompletedTask;
+    });
+
+    [Theory, InlineData("phone", 390, 700), InlineData("tablet", 760, 560), InlineData("smallest", 320, 320)]
+    public Task Fits_a_small_screen(string name, double width, double height) => On("dark", "pt", async (w, s) =>
+    {
+        Shot(w, $"small-{name}");
+        foreach (var b in w.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Bounds.Width > 0 && b.FindAncestorOfType<ListBox>() is null))
+            Assert.True(new Rect(w.ClientSize).Contains(b.Bounds.TransformToAABB(b.GetVisualParent()!.TransformToVisual(w)!.Value)), b.Name);
+        foreach (var d in new FormDialog[] { new TerminalDialog(s, "Shop"), new SettingsDialog(s), new RecentDialog(s, [], null) })
+        {
+            _ = w.Dialog(d);
+            await Settle();
+            Shot(w, $"small-{name}-{d.GetType().Name}");
+            foreach (var b in d.GetVisualDescendants().OfType<Button>().Where(b => b.IsDefault || b.IsCancel))
+                Assert.True(new Rect(w.ClientSize).Contains(b.Bounds.TransformToAABB(b.GetVisualParent()!.TransformToVisual(w)!.Value)), $"{d.GetType().Name}: {b.Content}");
+            d.Done("");
+            await Settle();
+        }
+    }, width, height);
+
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+
+    [Theory, MemberData(nameof(Dialogs))]
+    public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
+    {
+        FormDialog d = name switch
+        {
+            "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
+            "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
+            _ => new SettingsDialog(s),
+        };
+        var ended = w.Dialog(d);
+        await Settle();
+        Shot(w, $"{name}-{theme}");
+        Assert.True(d.IsEffectivelyVisible);
+        w.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Settle();
+        Assert.False(d.IsAttachedToVisualTree());
+    });
+
+    [Fact]
+    public Task A_typed_model_is_kept() => On("dark", "en", async (w, s) =>
+    {
+        var d = new AgentDialog(s, new() { Name = "X", Cli = "claude", Model = "claude-something-9" }, null, "x");
+        _ = w.Dialog(d);
+        await Settle();
+        Assert.Equal("claude-something-9", (await d.Build()).Item1.Agent!.Model);
+        d.Done("");
+    });
+}

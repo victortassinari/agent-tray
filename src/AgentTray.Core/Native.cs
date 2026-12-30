@@ -3,11 +3,6 @@ using System.Text;
 
 namespace AgentTray.Core;
 
-public sealed record ProcInfo(int Pid, int Parent, string Exe);
-
-/// <summary>What a process was started with, read from its own memory (same user only).</summary>
-public sealed record ProcDetails(List<string> Args, string Folder, string? TrayId, DateTime Started);
-
 /// <summary>The few Windows calls the resident needs. No WMI: it costs a process and tens of megabytes.</summary>
 public static partial class Native
 {
@@ -80,11 +75,13 @@ public static partial class Native
             var line = Text(0x70);
             if (line.Length == 0) return null;
             nint environment, size;
-            string? id = null;
+            string? id = null, config = null;
             if (ReadProcessMemory(h, parameters + 0x80, &environment, sizeof(nint), out _) && ReadProcessMemory(h, parameters + 0x3F0, &size, sizeof(nint), out _) && size is > 0 and < 1_000_000)
-                id = Block(environment, size).Split('\0').FirstOrDefault(v => v.StartsWith("AGENT_TRAY_ID=", StringComparison.OrdinalIgnoreCase))?[14..].Trim();
+                foreach (var v in Block(environment, size).Split('\0'))
+                    if (v.StartsWith("AGENT_TRAY_ID=", StringComparison.OrdinalIgnoreCase)) id = v[14..].Trim();
+                    else if (v.StartsWith("CLAUDE_CONFIG_DIR=", StringComparison.OrdinalIgnoreCase)) config = v[18..];
             GetProcessTimes(h, out var created, out _, out _, out _);
-            return new(Split(line), folder, id, DateTime.FromFileTimeUtc(created));
+            return new(Split(line), folder, id, DateTime.FromFileTimeUtc(created), config);
         }
         finally { CloseHandle(h); }
     }
@@ -147,7 +144,4 @@ public static partial class Native
 
     /// <summary>Asks the window to close, as the X button does.</summary>
     public static void Close(nint h) => PostMessage(h, 0x0010, 0, 0);
-
-    /// <summary>When the computer started, in Unix seconds. Rounded, because the two clocks drift a little.</summary>
-    public static long BootTime() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
 }

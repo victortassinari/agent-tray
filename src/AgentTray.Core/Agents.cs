@@ -156,6 +156,7 @@ public sealed class Agent
     {
         var cli = Cli.Get(Config.Cli);
         var c = cli.Run(Config, prompt, session);
+        if (Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args)) c = new(exe, args, c.Stdin);
         using var p = new Process { StartInfo = StartInfo(c, Folder) };
         p.StartInfo.Environment["AGENT_TRAY_AGENT"] = Id;
         // A session that started this program does not pass its identity on to the agent.

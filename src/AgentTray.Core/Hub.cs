@@ -1,13 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Microsoft.Win32;
 
 namespace AgentTray.Core;
 
 /// <summary>Everything the resident knows and does. The menu, the window and the command line only talk to it.</summary>
 public sealed class Hub : IDisposable
 {
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private readonly Store _store;
     private readonly Terminals _terminals;
     private readonly Browsers _browsers;
@@ -90,7 +88,7 @@ public sealed class Hub : IDisposable
             changed = Look(live) != Look(_live);
             _live = live;
             foreach (var s in _saved)
-                if (s.Cli == "claude" && LiveOf(s)?.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
+                if (LiveOf(s)?.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
         }
         if (!_restoring && !_closing) Remember();
         if (changed) Changed?.Invoke();
@@ -112,7 +110,7 @@ public sealed class Hub : IDisposable
                 if (!_goneSince.TryGetValue(KeyOf(old), out var since)) _goneSince[KeyOf(old)] = since = now;
                 if (now - since < TimeSpan.FromMinutes(1)) open.Add(old); else _goneSince.Remove(KeyOf(old));
             }
-            var boot = Native.BootTime();
+            var boot = Desktop.Current.BootTime();
             if (Math.Abs(_open.Boot - boot) < 120 && open.Select(KeyOf).Order().SequenceEqual(_open.Sessions.Select(KeyOf).Order())) return;
             _open = new() { Boot = boot, Sessions = open };
             Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
@@ -120,15 +118,23 @@ public sealed class Hub : IDisposable
     }
 
     private static string KeyOf(SavedSession s) => $"{s.Id}|{s.Cli}|{s.SessionId}|{s.Folder}".ToLowerInvariant();
-    private static bool Same(SavedSession a, SavedSession b) => a.Id == b.Id || a.Cli == b.Cli && (a.SessionId is not null && a.SessionId == b.SessionId
+    private static bool Same(SavedSession a, SavedSession b) => a.Id == b.Id || a.Cli == b.Cli && a.Host == b.Host && (a.SessionId is not null && a.SessionId == b.SessionId
         || (a.SessionId is null || b.SessionId is null) && a.Folder.Equals(b.Folder, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether a terminal of the last boot is already back. One opened here says who it is by its id, even while its conversation is not known:
+    /// it must not pass for its neighbor of the same folder.
+    /// </summary>
+    internal static bool IsOpen(SavedSession s, LiveSession l) => l.TrayId == s.Id || l.Cli == s.Cli && l.Remote?.Host == s.Host
+        && (l.SessionId is not null && s.SessionId is not null ? l.SessionId == s.SessionId : l.TrayId is null && l.Folder.Equals(s.Folder, StringComparison.OrdinalIgnoreCase));
 
     private SavedSession AsSaved(LiveSession l)
     {
         if (_saved.FirstOrDefault(s => LiveOf(s) == l) is { } saved) return saved;
+        if (l.Remote is { } r) return r;
         return new()
         {
-            Id = l.TrayId ?? $"p{l.Pid}", Name = NameOf(l), Cli = l.Cli, Folder = l.Folder, SessionId = l.SessionId, Group = GroupOf(l.Folder),
+            Id = l.TrayId ?? $"p{l.Pid}", Name = NameOf(l), Cli = l.Cli, Folder = l.Folder, SessionId = l.SessionId, Group = GroupOf(l.Folder), Account = l.Account,
             Permission = PermissionOf(l.Args), Model = l.Args.SkipWhile(a => a is not ("--model" or "-m")).Skip(1).FirstOrDefault(),
         };
     }
@@ -145,11 +151,13 @@ public sealed class Hub : IDisposable
 
     private static string NameOf(LiveSession l) => l.Name ?? (Path.GetFileName(l.Folder) is { Length: > 0 } n ? n : l.Folder);
 
+    private static readonly char Slash = Path.DirectorySeparatorChar;
+
     /// <summary>The group whose folder contains this one; the deepest wins.</summary>
     internal string GroupOf(string folder) => _settings.Groups
         // A star at the end takes the siblings too: C:\code\shop* covers the worktree C:\code\shop-fix.
-        .SelectMany(g => g.Folders.Select(f => (g.Name, Folder: f.EndsWith('*') ? f[..^1] : f.TrimEnd('\\') + "\\")))
-        .Where(x => (folder.TrimEnd('\\') + "\\").StartsWith(x.Folder, StringComparison.OrdinalIgnoreCase))
+        .SelectMany(g => g.Folders.Select(f => (g.Name, Folder: f.EndsWith('*') ? f[..^1] : f.TrimEnd(Slash) + Slash)))
+        .Where(x => (folder.TrimEnd(Slash) + Slash).StartsWith(x.Folder, StringComparison.OrdinalIgnoreCase))
         .OrderByDescending(x => x.Folder.Length).Select(x => x.Name).FirstOrDefault() ?? "";
 
     private LiveSession? LiveOf(SavedSession s) => _live.FirstOrDefault(l => l.TrayId == s.Id)
@@ -165,7 +173,7 @@ public sealed class Hub : IDisposable
     {
         try
         {
-            var rebooted = _open.Boot != 0 && Math.Abs(_open.Boot - Native.BootTime()) > 120;
+            var rebooted = _open.Boot != 0 && Math.Abs(_open.Boot - Desktop.Current.BootTime()) > 120;
             var list = new List<SavedSession>();
             lock (_lock)
             {
@@ -175,13 +183,13 @@ public sealed class Hub : IDisposable
             if (list.Count == 0) return;
             if (rebooted) await Task.Delay(TimeSpan.FromSeconds(10), _end.Token); // let the sign-in settle: network, PATH, other programs that restore terminals
             var used = new HashSet<string>();
-            foreach (var s in list)
+            foreach (var s in list.OrderBy(s => s.Host is not null)) // the network takes longer than the rest
             {
-                lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => Same(AsSaved(l), s))) continue; }
+                lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; }
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
                 var resume = s.SessionId is not null || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
                 if (!resume) continue;
-                try { await OpenTerminal(s, !_settings.RestoreHidden); }
+                try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); }
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
             }
@@ -192,21 +200,44 @@ public sealed class Hub : IDisposable
         finally { _restoring = false; Changed?.Invoke(); }
     }
 
+    /// <summary>Right after the sign-in the network may not be there yet, and ssh gives up: it is tried for some minutes.</summary>
+    private async Task OpenRemote(SavedSession s, bool visible)
+    {
+        for (var i = 0; i < 8; i++)
+        {
+            await OpenTerminal(s, visible);
+            await Task.Delay(TimeSpan.FromSeconds(20), _end.Token);
+            if (_terminals.Scan().Any(l => l.TrayId == s.Id)) return;
+            if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w);
+        }
+        _store.Log($"restore {s.Name}: {s.Host} did not answer");
+    }
+
     /// <summary>Windows is ending the session: from here on nothing is forgotten.</summary>
     public void Closing() => _closing = true;
     public void KeepRunning() => _closing = false;
 
     private async Task OpenTerminal(SavedSession s, bool visible, bool fresh = false, bool fork = false)
     {
-        if (s.Id.Length != 6) s.Id = Store.NewId(); // it came from a terminal opened elsewhere
+        if (!Store.IsId(s.Id)) s.Id = Store.NewId(); // it came from a terminal opened elsewhere
         lock (_lock) _launched[s.Id] = DateTime.UtcNow;
         await _opening.WaitAsync(_end.Token);
         try
         {
-            if (s.Cli == "claude" && !fresh && !Recent.Exists(s.Folder, s.SessionId)) (fresh, fork, s.SessionId) = (true, false, null);
-            var args = Cli.Get(s.Cli).Open(s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork);
-            if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
-            await _terminals.Open(s, args, visible);
+            if (s.Host is not null)
+            {
+                // What runs there cannot be seen, so the id of the conversation is given from here.
+                var known = s.Cli == "claude";
+                if (known && s.SessionId is null) { s.SessionId = Guid.NewGuid().ToString(); lock (_lock) if (_saved.Contains(s)) SaveSaved(); }
+                await _terminals.Open(s, Cli.Get(s.Cli).Open(known ? null : s.SessionId, !known && !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission)), visible);
+            }
+            else
+            {
+                if (s.Cli == "claude" && !fresh && !Recent.Exists(s.Folder, s.SessionId)) (fresh, fork, s.SessionId) = (true, false, null);
+                var args = Cli.Get(s.Cli).Open(s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork);
+                if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
+                await _terminals.Open(s, args, visible);
+            }
         }
         finally { _opening.Release(); }
         Look();
@@ -257,7 +288,7 @@ public sealed class Hub : IDisposable
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
                     Detail = a.Problem ?? box?.Problem ?? (a.Working ? a.Doing : a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
-                    HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null, Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Native.IsWindowVisible(w),
+                    HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null, Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
             var shown = new HashSet<LiveSession>();
@@ -270,8 +301,8 @@ public sealed class Hub : IDisposable
             foreach (var l in _live.Where(l => !shown.Contains(l) && !_agents.Values.Any(a => TerminalId(a) == l.TrayId))) items.Add(Row(AsSaved(l), l, false));
             return new()
             {
-                Items = items, Settings = _settings, Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
-                StartsWithWindows = StartsWithWindows, InboxProblem = _inboxes.Values.Select(b => b.Problem).FirstOrDefault(p => p is not null) ?? "",
+                Items = items, Settings = _settings, Accounts = Accounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
+                StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Select(b => b.Problem).FirstOrDefault(p => p is not null) ?? "",
             };
         }
     }
@@ -283,9 +314,9 @@ public sealed class Hub : IDisposable
         var w = _terminals.Find(l?.TrayId ?? s.Id);
         return new()
         {
-            Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model,
+            Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
             Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenAtStartup = s.OpenAtStartup,
-            Managed = w != 0, Visible = w != 0 ? Native.IsWindowVisible(w) : l is not null, MemoryMb = l is null ? 0 : Memory(l.Pid),
+            Managed = w != 0, Visible = w != 0 ? Desktop.Current.IsWindowVisible(w) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
 
@@ -329,9 +360,12 @@ public sealed class Hub : IDisposable
                 var s = r.Session ?? throw new ArgumentException("session");
                 _ = Cli.Get(s.Cli);
                 s.Id = Store.NewId();
-                s.Folder = Path.GetFullPath(s.Folder);
+                (s.Account, s.Host) = (string.IsNullOrWhiteSpace(s.Account) ? null : s.Account.Trim(), string.IsNullOrWhiteSpace(s.Host) ? null : s.Host.Trim());
+                if (s.Host is not null && !Remote.Valid(s.Host)) throw new ArgumentException($"This computer name is not valid: {s.Host}");
+                if (s.Account is not null && (s.Cli != "claude" || !Accounts.Valid(s.Account))) throw new ArgumentException($"This account cannot be used here: {s.Account}");
+                s.Folder = s.Host is null ? Path.GetFullPath(s.Folder) : s.Folder.Trim().TrimEnd('/') is { Length: > 0 } there ? there : "~";
                 s.Permission = Permissions.Clean(s.Permission);
-                if (s.Name.Length == 0) s.Name = Path.GetFileName(s.Folder);
+                if (s.Name.Length == 0) s.Name = s.Host is null || s.Folder != "~" ? Path.GetFileName(s.Folder) : s.Host;
                 // Saved first: a terminal that takes long to open is not lost.
                 lock (_lock) { _saved.Add(s); SaveSaved(); }
                 try { await OpenTerminal(s, !r.Flag, fresh: s.SessionId is null); }
@@ -383,7 +417,7 @@ public sealed class Hub : IDisposable
                 }
                 LoadAgents();
                 return new();
-            case "startup": StartsWithWindows = r.Flag; return new();
+            case "startup": Desktop.Current.StartsWithComputer = r.Flag; return new();
             case "recent": return new() { Recent = Recent.Claude(40) };
             case "quit": QuitAsked?.Invoke(); return new();
             default: throw new ArgumentException($"Unknown command: {r.Command}");
@@ -395,6 +429,8 @@ public sealed class Hub : IDisposable
         if (c is null || c.Name.Trim().Length == 0) throw new ArgumentException("The agent needs a name.");
         _ = Cli.Get(c.Cli);
         c.Permission = Permissions.Clean(c.Permission);
+        c.Account = string.IsNullOrWhiteSpace(c.Account) || c.Cli != "claude" ? null : c.Account.Trim();
+        if (c.Account is not null && !Accounts.Valid(c.Account)) throw new ArgumentException($"This account cannot be used here: {c.Account}");
         return c;
     }
 
@@ -423,17 +459,17 @@ public sealed class Hub : IDisposable
         if (agent is not null)
         {
             id = TerminalId(agent);
-            if (_terminals.Find(id) is var open and not 0) { Native.Show(open); return; }
+            if (_terminals.Find(id) is var open and not 0) { Desktop.Current.Show(open); return; }
             // A copy of the conversation: the agent keeps using the original when a message arrives.
             var c = agent.Config;
-            await OpenTerminal(new() { Id = id, Name = c.Name, Cli = c.Cli, Folder = agent.Folder, SessionId = agent.SessionId, Model = c.Model, Permission = c.Permission }, true, fresh: agent.SessionId is null, fork: true);
+            await OpenTerminal(new() { Id = id, Name = c.Name, Cli = c.Cli, Folder = agent.Folder, SessionId = agent.SessionId, Account = c.Account, Model = c.Model, Permission = c.Permission }, true, fresh: agent.SessionId is null, fork: true);
             return;
         }
         // Its window is looked for first: the CLI inside may still be starting.
         var w = WindowOf(id);
-        if (w == 0 && l is not null) w = Terminals.HostOf(l.Pid);
-        if (w != 0 && (l is not null || Starting(id))) { Native.Show(w); return; }
-        if (w != 0) Native.Close(w); // the program has ended and Windows Terminal kept the window with its last words
+        if (w == 0 && l is not null) w = Desktop.Current.HostOf(l.Pid);
+        if (w != 0 && (l is not null || Starting(id))) { Desktop.Current.Show(w); return; }
+        if (w != 0) Desktop.Current.Close(w); // the program has ended and Windows Terminal kept the window with its last words
         if (l is not null) throw new InvalidOperationException("This session has no window here: it runs inside another program.");
         if (s is null) throw new ArgumentException("This session has already ended.");
         if (Starting(id)) return; // two clicks while the window opens do not make two sessions
@@ -452,13 +488,13 @@ public sealed class Hub : IDisposable
 
     private void HideTerminal(string id)
     {
-        if (WindowOf(id) is var w and not 0) Native.Hide(w);
+        if (WindowOf(id) is var w and not 0) Desktop.Current.Hide(w);
         else throw new InvalidOperationException("Only a terminal opened by Agent Tray can be hidden. Save it and reopen it from here.");
     }
 
     private void Close(string id)
     {
-        if (WindowOf(id) is var w and not 0) { Native.Show(w); Native.Close(w); } // visible, in case the terminal asks something
+        if (WindowOf(id) is var w and not 0) { Desktop.Current.Show(w); Desktop.Current.Close(w); } // visible, in case the terminal asks something
         else throw new InvalidOperationException("Close this one in its own window.");
     }
 
@@ -474,16 +510,6 @@ public sealed class Hub : IDisposable
         if (hide) _browsers.Hide(key); else await _browsers.Show(key, b);
     }
 
-    public static bool StartsWithWindows
-    {
-        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("AgentTray") is not null; }
-        set
-        {
-            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (value) k.SetValue("AgentTray", $"\"{Path.Combine(AppContext.BaseDirectory, "AgentTray.exe")}\" --quiet"); else k.DeleteValue("AgentTray", false);
-        }
-    }
-
     /// <summary>Nothing stays hidden without a way back.</summary>
     public void Dispose()
     {
@@ -492,7 +518,7 @@ public sealed class Hub : IDisposable
         {
             foreach (var b in _inboxes.Values) b.Dispose();
             foreach (var id in _live.Select(l => l.TrayId).OfType<string>())
-                if (_terminals.Find(id) is var w and not 0 && !Native.IsWindowVisible(w)) Native.Show(w);
+                if (_terminals.Find(id) is var w and not 0 && !Desktop.Current.IsWindowVisible(w)) Desktop.Current.Show(w);
         }
         _browsers.ShowAll();
     }

@@ -79,4 +79,5 @@ public sealed class Store
     public static string KeyOf(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(path.ToLowerInvariant())))[..12];
 
     public static string NewId() => Guid.NewGuid().ToString("N")[..6];
+    public static bool IsId(string s) => s.Length == 6 && s.All(char.IsAsciiHexDigitLower);
 }

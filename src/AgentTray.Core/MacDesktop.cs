@@ -1,0 +1,239 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace AgentTray.Core;
+
+/// <summary>
+/// macOS: processes come from libproc and terminals are windows of Terminal.app, driven by AppleScript (the system asks the person once for
+/// permission). A positive window is a Terminal window id; a negative one is the process id of a browser, shown and hidden as a whole app.
+/// </summary>
+public sealed partial class MacDesktop : Desktop
+{
+    [LibraryImport("libproc")] private static unsafe partial int proc_listallpids(void* buffer, int size);
+    [LibraryImport("libproc")] private static unsafe partial int proc_pidinfo(int pid, int flavor, ulong arg, void* buffer, int size);
+    [LibraryImport("libSystem")] private static unsafe partial int sysctl(int* name, uint count, void* old, nuint* size, void* value, nuint length);
+
+    // ---------------------------------------------------------------- processes
+
+    public override unsafe Dictionary<int, ProcInfo> Processes()
+    {
+        var r = new Dictionary<int, ProcInfo>(512);
+        var pids = new int[Math.Max(proc_listallpids(null, 0), 0) + 256];
+        int n;
+        fixed (int* p = pids) n = proc_listallpids(p, pids.Length * sizeof(int));
+        var info = stackalloc byte[136]; // struct proc_bsdinfo
+        for (var i = 0; i < Math.Min(n, pids.Length); i++)
+        {
+            if (pids[i] <= 0 || proc_pidinfo(pids[i], 3, 0, info, 136) != 136) continue; // PROC_PIDTBSDINFO; fails for other users
+            var exe = Marshal.PtrToStringUTF8((nint)(info + 48)) ?? "";
+            // Claude Code runs from a file named after its version: the name it was called by says more.
+            if (exe.Length > 0 && char.IsAsciiDigit(exe[0]) && Arguments(pids[i]) is { Args: [var first, ..] }) exe = Path.GetFileName(first);
+            r[pids[i]] = new(pids[i], *(int*)(info + 16), exe);
+        }
+        return r;
+    }
+
+    public override unsafe ProcDetails? Details(int pid)
+    {
+        if (Arguments(pid) is not { } a) return null;
+        var info = stackalloc byte[136];
+        if (proc_pidinfo(pid, 3, 0, info, 136) != 136) return null;
+        var paths = new byte[2352]; // struct proc_vnodepathinfo: the current folder comes first, after 152 bytes of details
+        string folder;
+        fixed (byte* p = paths) folder = proc_pidinfo(pid, 9, 0, p, paths.Length) == paths.Length ? Marshal.PtrToStringUTF8((nint)(p + 152)) ?? "" : "";
+        if (folder.Length == 0) return null;
+        // A signed program may hide its environment; the script that started it, its parent, carries the id in its name.
+        var id = a.TrayId ?? (Arguments(*(int*)(info + 16)) is { } parent ? IdOfScript(parent.Args) : null);
+        return new(a.Args, folder, id, DateTimeOffset.FromUnixTimeSeconds(*(long*)(info + 120)).UtcDateTime, a.ConfigFolder);
+    }
+
+    internal static string? IdOfScript(List<string> args) => args.FirstOrDefault(x => x.EndsWith(".agent-tray.sh")) is { } s ? Path.GetFileName(s)[..^14] : null;
+
+    private static unsafe (List<string> Args, string? TrayId, string? ConfigFolder)? Arguments(int pid)
+    {
+        var name = stackalloc int[] { 1, 49, pid }; // CTL_KERN, KERN_PROCARGS2
+        nuint size = 0;
+        if (sysctl(name, 3, null, &size, null, 0) != 0 || size < 5) return null;
+        var b = new byte[size];
+        fixed (byte* p = b) if (sysctl(name, 3, p, &size, null, 0) != 0) return null;
+        return ParseArguments(b.AsSpan(0, (int)size));
+    }
+
+    /// <summary>The number of arguments, the path, zeros, the arguments and then the environment.</summary>
+    internal static (List<string> Args, string? TrayId, string? ConfigFolder)? ParseArguments(ReadOnlySpan<byte> b)
+    {
+        if (b.Length < 5) return null;
+        var count = BitConverter.ToInt32(b);
+        b = b[4..];
+        var end = b.IndexOf((byte)0);
+        if (end < 0) return null;
+        b = b[end..];
+        while (b.Length > 0 && b[0] == 0) b = b[1..];
+        var args = new List<string>();
+        string? id = null, config = null;
+        while (b.Length > 0)
+        {
+            end = b.IndexOf((byte)0);
+            var s = Encoding.UTF8.GetString(end < 0 ? b : b[..end]);
+            b = end < 0 ? [] : b[(end + 1)..];
+            if (args.Count < count) args.Add(s);
+            else if (s.StartsWith("AGENT_TRAY_ID=")) id = s[14..];
+            else if (s.StartsWith("CLAUDE_CONFIG_DIR=")) config = s[18..];
+        }
+        return args.Count == 0 ? null : (args, id, config);
+    }
+
+    public override unsafe long BootTime()
+    {
+        var name = stackalloc int[] { 1, 21 }; // CTL_KERN, KERN_BOOTTIME
+        var time = stackalloc long[2];
+        nuint size = 16;
+        return sysctl(name, 2, time, &size, null, 0) == 0 ? time[0] : 0;
+    }
+
+    // ---------------------------------------------------------------- windows
+
+    private sealed record TerminalWindow(nint Id, bool Visible, List<string> Titles, List<string> Ttys);
+    private readonly Lock _lock = new();
+    private List<TerminalWindow> _windows = [];
+    private long _read = long.MinValue / 2;
+
+    /// <summary>Every window of Terminal.app. Asking takes a tenth of a second, so the answer serves for a moment.</summary>
+    private List<TerminalWindow> Windows(bool fresh = false)
+    {
+        lock (_lock)
+        {
+            if (!fresh && Environment.TickCount64 - _read < 1500) return _windows;
+            // Asked while it is closed, it would open.
+            const string script = """
+                if application "Terminal" is not running then return ""
+                set r to ""
+                tell application "Terminal"
+                  repeat with w in windows
+                    try
+                      set r to r & (id of w) & tab & (visible of w)
+                      repeat with t in tabs of w
+                        set r to r & tab & (tty of t) & tab & (custom title of t)
+                      end repeat
+                      set r to r & linefeed
+                    end try
+                  end repeat
+                end tell
+                return r
+                """;
+            _windows = ParseWindows(Script(script));
+            _read = Environment.TickCount64;
+            return _windows;
+        }
+    }
+
+    private static List<TerminalWindow> ParseWindows(string text)
+    {
+        var r = new List<TerminalWindow>();
+        foreach (var f in text.Split('\n').Select(l => l.Split('\t')))
+            if (f.Length >= 2 && nint.TryParse(f[0], out var id))
+                r.Add(new(id, f[1] == "true", f.Skip(3).Where((_, i) => i % 2 == 0).ToList(), f.Skip(2).Where((_, i) => i % 2 == 0).ToList()));
+        return r;
+    }
+
+    private static string Script(string source, bool javascript = false, params string[] args)
+    {
+        var s = new ProcessStartInfo("/usr/bin/osascript") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        if (javascript) { s.ArgumentList.Add("-l"); s.ArgumentList.Add("JavaScript"); }
+        s.ArgumentList.Add("-");
+        foreach (var a in args) s.ArgumentList.Add(a);
+        using var p = Process.Start(s)!;
+        p.StandardInput.Write(source);
+        p.StandardInput.Close();
+        var errors = p.StandardError.ReadToEndAsync();
+        var output = p.StandardOutput.ReadToEndAsync();
+        // Long enough for the person to answer the permission question of the first time.
+        if (!p.WaitForExit(60_000)) { p.Kill(); throw new InvalidOperationException("Terminal did not answer."); }
+        if (p.ExitCode == 0) return output.Result;
+        throw new InvalidOperationException(errors.Result.Contains("-1743")
+            ? "Allow Agent Tray to control Terminal in System Settings, Privacy & Security, Automation." : $"Terminal: {Agent.Short(errors.Result.Trim(), 200)}");
+    }
+
+    private void OnWindow(nint id, string action)
+    {
+        Script($"tell application \"Terminal\"\n{action.Replace("@", $"window id {id}")}\nend tell");
+        lock (_lock) _read = long.MinValue / 2;
+    }
+
+    private static string OnApp(nint h, string action) => Script($"ObjC.import('AppKit'); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier({-h}); {action}", true).Trim();
+
+    private bool Alive(int pid) { try { using var p = Process.GetProcessById(pid); return !p.HasExited; } catch (ArgumentException) { return false; } }
+
+    public override bool IsWindow(nint h) => h < 0 ? Alive((int)-h) : Windows().Any(w => w.Id == h);
+    public override bool IsWindowVisible(nint h) => h < 0 ? OnApp(h, "String(!a.isHidden)") == "true" : Windows().Any(w => w.Id == h && w.Visible);
+    public override void Hide(nint h) { if (h < 0) OnApp(h, "a.hide; ''"); else OnWindow(h, "set visible of @ to false"); }
+    public override void Show(nint h) { if (h < 0) OnApp(h, "a.unhide; a.activateWithOptions(2); ''"); else OnWindow(h, "set visible of @ to true\nset miniaturized of @ to false\nset index of @ to 1\nactivate"); }
+    public override void Close(nint h) { if (h > 0) OnWindow(h, "close @"); }
+
+    public override void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args)
+    {
+        // A file, and not a line typed into the shell: nothing to escape in AppleScript, and its name tells the session apart.
+        var file = store.PathOf("terminals", id + ".agent-tray.sh");
+        Store.WriteText(file, ShellScript(id, folder, exe, args));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Script("""
+            on run argv
+              tell application "Terminal"
+                set t to do script "clear; /bin/sh " & quoted form of (item 1 of argv)
+                set custom title of t to item 2 of argv
+                set title displays custom title of t to true
+                activate
+              end tell
+            end run
+            """, false, file, title);
+        lock (_lock) _read = long.MinValue / 2;
+    }
+
+    internal static string ShellScript(string id, string folder, string exe, List<string> args)
+    {
+        static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
+        return $"#!/bin/sh\ncd {Quote(folder)} || exit 1\nexport AGENT_TRAY_ID={Quote(id)}\n{string.Join(' ', args.Prepend(exe).Select(Quote))}\nexit $?\n";
+    }
+
+    public override nint FindTerminal(string mark) => Windows().FirstOrDefault(w => w.Titles.Any(t => t.EndsWith(mark)))?.Id ?? 0;
+
+    public override nint HostOf(int pid)
+    {
+        using var p = Process.Start(new ProcessStartInfo("/bin/ps", ["-o", "tty=", "-p", pid.ToString()]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        var tty = p.StandardOutput.ReadToEnd().Trim();
+        return tty.StartsWith("tty") ? Windows(true).FirstOrDefault(w => w.Ttys.Contains("/dev/" + tty))?.Id ?? 0 : 0;
+    }
+
+    // ---------------------------------------------------------------- browser
+
+    public override string? FindBrowser() => new[] { "/Applications", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications") }
+        .SelectMany(r => new[] { "Google Chrome", "Microsoft Edge" }.Select(b => $"{r}/{b}.app/Contents/MacOS/{b}")).FirstOrDefault(File.Exists);
+
+    public override nint BrowserWindow(string profileArgument) => -Processes().Values
+        .Where(p => p.Exe is "Google Chrome" or "Microsoft Edge").FirstOrDefault(p => Details(p.Pid)?.Args is { } a && a.Contains(profileArgument))?.Pid ?? 0;
+
+    // ---------------------------------------------------------------- starting with the computer
+
+    private static string Plist => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "LaunchAgents", "com.github.victortassinari.agent-tray.plist");
+
+    public override bool StartsWithComputer
+    {
+        get => File.Exists(Plist);
+        set
+        {
+            if (!value) { File.Delete(Plist); return; }
+            Store.WriteText(Plist, $"""
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0"><dict>
+                  <key>Label</key><string>com.github.victortassinari.agent-tray</string>
+                  <key>ProgramArguments</key><array><string>{System.Security.SecurityElement.Escape(Environment.ProcessPath)}</string><string>--quiet</string></array>
+                  <key>RunAtLoad</key><true/>
+                  <key>ProcessType</key><string>Interactive</string>
+                </dict></plist>
+
+                """);
+        }
+    }
+}

@@ -7,11 +7,32 @@ public static class Programs
     /// <summary>Full path of a program in PATH, preferring an .exe over a script. Never one from the current folder.</summary>
     public static string? Find(string name)
     {
-        var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var ext in new[] { ".exe", ".cmd" })
+        var windows = OperatingSystem.IsWindows();
+        var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var ext in windows ? new[] { ".exe", ".cmd" } : [""])
             foreach (var f in folders)
                 if (Path.IsPathFullyQualified(f) && File.Exists(Path.Combine(f, name + ext))) return Path.Combine(f, name + ext);
         return null;
+    }
+
+    /// <summary>An app opened by macOS gets a PATH without the person's programs: takes the one of their shell.</summary>
+    public static void UseShellPath()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var path = "";
+        try
+        {
+            var shell = Environment.GetEnvironmentVariable("SHELL") is { Length: > 0 } s ? s : "/bin/zsh";
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(shell, ["-ilc", "printf '\\n@@%s@@\\n' \"$PATH\""]) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false })!;
+            p.StandardInput.Close();
+            _ = p.StandardError.ReadToEndAsync();
+            var output = p.StandardOutput.ReadToEndAsync();
+            if (output.Wait(8000)) path = output.Result.Split("@@") is { Length: >= 3 } parts ? parts[^2] : ""; else p.Kill(true);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or AggregateException) { /* the usual folders below */ }
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var all = path.Split(':').Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(':')).Concat([$"{home}/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]);
+        Environment.SetEnvironmentVariable("PATH", string.Join(':', all.Where(x => x.Length > 0).Distinct()));
     }
 }
 
@@ -144,6 +165,8 @@ public abstract class Cli
         {
             List<string> r = sessionId is not null ? [fork ? "fork" : "resume", sessionId] : resumeLast ? ["resume", "--last"] : [];
             Add(r, "--model", model);
+            // Reopened hidden after a restart, it would stop at a question about updating.
+            if (r.Count > 0) Add(r, "-c", "check_for_update_on_startup=false");
             if (permission == Permissions.Full) r.Add("--dangerously-bypass-approvals-and-sandbox");
             return r;
         }

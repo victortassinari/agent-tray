@@ -7,6 +7,7 @@ const string help = """
       atray list                                   agents and terminals, with their status
       atray open <folder> [--cli claude] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <session id>] [--hidden] [--startup]
+                 [--account <claude-swap account>] [--host <SSH name; the folder is there>]
       atray show|hide|close <id>                   a terminal, by the id in `list`
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop|new <agent>                       stops what it is doing; starts another conversation
@@ -31,7 +32,7 @@ try
             Command = "open", Flag = args.Contains("--hidden"),
             Session = new()
             {
-                Folder = Path.GetFullPath(Needs(1)), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "", Group = Option("--group") ?? "", Model = Option("--model"),
+                Folder = Option("--host") is null ? Path.GetFullPath(Needs(1)) : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "", Group = Option("--group") ?? "", Model = Option("--model"),
                 Permission = Option("--permission") ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"),
             },
         },
@@ -47,7 +48,7 @@ try
     var r = await Channel.Send(request);
     if (!r.Ok) { Console.Error.WriteLine(r.Error); return 1; }
     if (args[0] == "list")
-        foreach (var i in r.State!.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({i.Folder})");
+        foreach (var i in r.State!.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}");
     else if (args[0] == "activity")
         foreach (var e in r.Activity!.TakeLast(30)) Console.WriteLine($"{e.At:dd/MM HH:mm:ss} {e.Kind,-5} {e.Text.ReplaceLineEndings(" ")}");
     else Console.WriteLine(r.Id ?? "ok");

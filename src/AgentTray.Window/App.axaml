@@ -1,0 +1,92 @@
+<Application x:Class="AgentTray.Window.App" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mi="using:Material.Icons.Avalonia" Name="Agent Tray">
+  <Application.Resources>
+    <!-- Material 3 surfaces with a hint of the brand color; on dark the purple is lighter, to be read as text. -->
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="Page" Color="#141218" /><SolidColorBrush x:Key="Card" Color="#221F29" /><SolidColorBrush x:Key="Ink" Color="#E9E3EE" />
+          <SolidColorBrush x:Key="Quiet" Color="#B3ADBA" /><SolidColorBrush x:Key="Brand" Color="#B69DFF" /><SolidColorBrush x:Key="OnBrand" Color="#22124F" />
+          <SolidColorBrush x:Key="Line" Color="#6F6979" /><SolidColorBrush x:Key="Danger" Color="#FF8A80" /><SolidColorBrush x:Key="Toast" Color="#E9E3EE" /><SolidColorBrush x:Key="OnToast" Color="#1D1B20" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="Page" Color="#F7F4FC" /><SolidColorBrush x:Key="Card" Color="#FFFFFF" /><SolidColorBrush x:Key="Ink" Color="#1D1B20" />
+          <SolidColorBrush x:Key="Quiet" Color="#5F5A66" /><SolidColorBrush x:Key="Brand" Color="#6A3DE8" /><SolidColorBrush x:Key="OnBrand" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="Line" Color="#8B8593" /><SolidColorBrush x:Key="Danger" Color="#C62828" /><SolidColorBrush x:Key="Toast" Color="#322F37" /><SolidColorBrush x:Key="OnToast" Color="#F5EFF7" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <CornerRadius x:Key="ControlCornerRadius">10</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">14</CornerRadius>
+      <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+      <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#B69DFF" RegionColor="#141218" />
+        <ColorPaletteResources x:Key="Light" Accent="#6A3DE8" RegionColor="#F7F4FC" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <mi:MaterialIconStyles />
+
+    <Style Selector="Window"><Setter Property="Background" Value="{DynamicResource Page}" /><Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="FontSize" Value="13" /></Style>
+    <Style Selector="mi|MaterialIcon"><Setter Property="Width" Value="20" /><Setter Property="Height" Value="20" /></Style>
+    <Style Selector="TextBlock.title"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Margin" Value="0,0,0,16" /></Style>
+    <Style Selector="TextBlock.quiet"><Setter Property="Foreground" Value="{DynamicResource Quiet}" /><Setter Property="FontSize" Value="12" /><Setter Property="TextTrimming" Value="CharacterEllipsis" /></Style>
+
+    <Style Selector="Button.small">
+      <Setter Property="Width" Value="36" /><Setter Property="Height" Value="36" /><Setter Property="Padding" Value="0" /><Setter Property="CornerRadius" Value="18" /><Setter Property="Background" Value="Transparent" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.flat"><Setter Property="Background" Value="Transparent" /><Setter Property="CornerRadius" Value="20" /><Setter Property="Padding" Value="16,10" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+    <Style Selector="Button.flat"><Setter Property="Foreground" Value="{DynamicResource Brand}" /></Style>
+    <Style Selector="Button.flat:pointerover /template/ ContentPresenter, Button.flat:pressed /template/ ContentPresenter"><Setter Property="Foreground" Value="{DynamicResource Brand}" /></Style>
+    <Style Selector="Button.main"><Setter Property="CornerRadius" Value="21" /><Setter Property="Padding" Value="20,11" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+    <Style Selector="Button.main"><Setter Property="Background" Value="{DynamicResource Brand}" /><Setter Property="Foreground" Value="{DynamicResource OnBrand}" /></Style>
+    <Style Selector="Button.main:pointerover /template/ ContentPresenter, Button.main:pressed /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brand}" /><Setter Property="Foreground" Value="{DynamicResource OnBrand}" /></Style>
+    <Style Selector="Button.main:pointerover /template/ ContentPresenter"><Setter Property="Opacity" Value="0.9" /></Style>
+    <Style Selector="Button.main:disabled"><Setter Property="Opacity" Value="0.4" /></Style>
+
+    <Style Selector="TextBox.field">
+      <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="MinHeight" Value="42" /><Setter Property="Padding" Value="12,10" />
+      <Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ComboBox.field">
+      <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="{DynamicResource Line}" /><Setter Property="MinHeight" Value="42" /><Setter Property="Padding" Value="12,10" />
+      <Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="TextBox.field /template/ TextBlock#PART_PlaceholderText"><Setter Property="Foreground" Value="{DynamicResource Quiet}" /><Setter Property="Opacity" Value="1" /></Style>
+    <Style Selector="CheckBox"><Setter Property="CornerRadius" Value="5" /></Style>
+    <Style Selector="TextBox.search"><Setter Property="CornerRadius" Value="21" /><Setter Property="Padding" Value="16,10" /></Style>
+
+    <!-- A list whose items are pills or cards: a tint of the brand color shows hover and selection. -->
+    <Style Selector="ListBox.plain"><Setter Property="Background" Value="Transparent" /><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" /></Style>
+    <Style Selector="ListBox.plain > ListBoxItem">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Panel>
+            <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" />
+            <Border Name="State" Background="{DynamicResource Brand}" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0" />
+            <Border Name="Focus" BorderBrush="{DynamicResource Brand}" BorderThickness="2" CornerRadius="{TemplateBinding CornerRadius}" IsVisible="False" />
+            <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}" />
+          </Panel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBox.plain > ListBoxItem:pointerover /template/ Border#State"><Setter Property="Opacity" Value="0.07" /></Style>
+    <Style Selector="ListBox.plain > ListBoxItem:selected /template/ Border#State"><Setter Property="Opacity" Value="0.18" /></Style>
+    <Style Selector="ListBox.plain > ListBoxItem:focus-visible /template/ Border#Focus"><Setter Property="IsVisible" Value="True" /></Style>
+    <Style Selector="ListBox.plain > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter, ListBox.plain > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.plain > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.plain > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter, ListBox.plain > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.plain > ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="{DynamicResource Ink}" /></Style>
+    <Style Selector="ListBox.pills > ListBoxItem"><Setter Property="CornerRadius" Value="22" /><Setter Property="Margin" Value="0,1" /><Setter Property="Padding" Value="14,11" /><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="ListBox.cards > ListBoxItem"><Setter Property="CornerRadius" Value="16" /><Setter Property="Margin" Value="6,0,6,8" /><Setter Property="Padding" Value="16,13" /><Setter Property="Background" Value="{DynamicResource Card}" /></Style>
+    <Style Selector="ListBox.rows > ListBoxItem"><Setter Property="CornerRadius" Value="10" /><Setter Property="Margin" Value="0,1" /><Setter Property="Padding" Value="12,8" /><Setter Property="Background" Value="Transparent" /></Style>
+
+    <Style Selector="Border.spin">
+      <Style.Animations>
+        <Animation Duration="0:0:1" IterationCount="Infinite"><KeyFrame Cue="0%"><Setter Property="RotateTransform.Angle" Value="0" /></KeyFrame><KeyFrame Cue="100%"><Setter Property="RotateTransform.Angle" Value="360" /></KeyFrame></Animation>
+      </Style.Animations>
+    </Style>
+  </Application.Styles>
+</Application>
