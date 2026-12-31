@@ -73,11 +73,31 @@ public sealed partial class Hub
             _store.Log("restore: " + text.ReplaceLineEndings(" | "));
             if (_settings.Approvals is not { } place) return;
             var courier = new Courier(_settings.CourierFolder, _store);
-            if (!await Until(() => courier.Notify(Texts.T("restart", "reinicio"), place.Conversation, null, text, false), TimeSpan.FromHours(2), TimeSpan.FromSeconds(30), _end.Token)) _store.Log("restore: the owner could not be told");
+            if (!await Inform(t => courier.Notify(Texts.T("restart", "reinicio"), place.Conversation, null, t, false), text, Brief(all.Count, back.Count), _store, TimeSpan.FromHours(2), TimeSpan.FromSeconds(30), _end.Token)) _store.Log("restore: the owner could not be told");
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { _store.Log($"restore, telling the owner: {e.Message}"); }
     }
+
+    /// <summary>
+    /// Tries until it goes out or the time ends. A text that the courier refuses will never go, as when the name of a terminal looks like a password:
+    /// then the owner hears the <paramref name="brief"/> one, that has nothing of the kind. False when they heard neither.
+    /// </summary>
+    internal static async Task<bool> Inform(Func<string, Task<bool>> send, string text, string brief, Store store, TimeSpan limit, TimeSpan step, CancellationToken end)
+    {
+        foreach (var one in new[] { text, brief })
+        {
+            var sent = false;
+            if (!await Until(async () => { sent = await send(one); return true; }, limit, step, end)) return false;
+            if (sent) return true;
+            store.Log(one == text ? "restore: the courier refused the text for the owner; a short one goes instead" : "restore: the courier refused the short text too");
+        }
+        return false;
+    }
+
+    /// <summary>Only the numbers.</summary>
+    internal static string Brief(int all, int back) => Texts.T($"🔄 The computer restarted. Terminals back: {back}. Not back: {all - back}. See the details on the computer.",
+        $"🔄 O computador reiniciou. Terminais que voltaram: {back}. Que não voltaram: {all - back}. Veja os detalhes no computador.");
 
     internal static string Summary(List<SavedSession> all, List<SavedSession> back, Dictionary<string, string> failed, List<string> told, List<string> cut, List<string> expired)
     {

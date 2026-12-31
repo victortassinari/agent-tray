@@ -227,6 +227,23 @@ public sealed class RestTests : IDisposable
     }
 
     [Fact]
+    public async Task A_report_that_the_courier_refuses_goes_once_more_with_only_the_numbers()
+    {
+        var tried = new List<string>();
+        Task<bool> Report(Func<string, bool> send) => Hub.Inform(t => { tried.Add(t); return Task.FromResult(send(t)); }, "with names", Hub.Brief(5, 3), _store, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(1), TestContext.Current.CancellationToken);
+        Assert.True(await Report(t => t != "with names"));
+        Assert.Equal(["with names", Hub.Brief(5, 3)], tried);
+        Assert.Contains("refused the text", File.ReadAllText(_store.PathOf("agent-tray.log")));
+        Assert.Matches("3.*2", Hub.Brief(5, 3));
+        tried.Clear();
+        Assert.False(await Report(_ => false)); // it does not insist
+        Assert.Equal(2, tried.Count);
+        tried.Clear();
+        Assert.True(await Report(_ => tried.Count < 3 ? throw new InvalidOperationException("off") : true)); // a courier that is off is another thing
+        Assert.Equal(["with names", "with names", "with names"], tried);
+    }
+
+    [Fact]
     public void The_owner_hears_what_came_back_what_did_not_and_why()
     {
         SavedSession S(string id, string? account = null) => new() { Id = id, Name = "Name " + id, Folder = "/x", Account = account };
