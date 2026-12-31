@@ -227,9 +227,8 @@ public sealed class ApprovalTests : IDisposable
         Screen = screen ?? (_ => ""), Look = look ?? (l => l), Press = press ?? ((_, _, _) => true),
     };
 
-    private Incoming Message(string text, string? authority = "owner", string conversation = "home", string account = "phone", string? quotes = null, string? id = null, string? written = null) => Incoming.Read(JsonSerializer.Serialize(new Dictionary<string, object?>
+    private Incoming Message(string text, string? authority = "owner", string conversation = "home", string account = "phone", string? quotes = null, string? id = null) => Incoming.Read(JsonSerializer.Serialize(new Dictionary<string, object?>
     {
-        ["written"] = written,
         ["id"] = id ?? $"m{++_messages}", ["authority"] = authority, ["conversation"] = conversation, ["account"] = account, ["text"] = text,
         ["for"] = quotes is null ? new Dictionary<string, string> { ["agent"] = "*", ["project"] = "home" } : new Dictionary<string, string> { ["agent"] = "Agent Tray", ["project"] = quotes },
     }))!.Value;
@@ -382,9 +381,9 @@ public sealed class ApprovalTests : IDisposable
         var id = await Request(3);
         Assert.Contains($"Answer *approve {id}*", Last.Text);
         Assert.Single(_said, s => s.Text.Contains("*approve")); // only the last part says how
-        // The last part is on the phone a moment before the courier says so.
-        await Until(() => asked.IsCompleted || !a.Take(Message("approve " + id)));
+        a.Take(Message("approve " + id));
         Assert.Null(await asked);
+        Assert.Equal(0, a.Count);
     }
 
     /// <summary>What fills three messages.</summary>
@@ -397,26 +396,42 @@ public sealed class ApprovalTests : IDisposable
         _courier = text => text.Contains("(2/3)") ? rest.Task : Task.FromResult(Handover.Sent);
         var a = Make();
         var asked = a.Ask("Helper", Long, CancellationToken.None);
-        var id = await Request(2);
-        var yes = quotes ? Message("yes", quotes: "request " + id) : Message("approve " + id);
-        Assert.True(a.Take(yes));
+        var first = await Request(2);
+        Assert.All(_said.ToList(), s => Assert.EndsWith($"To deny it now: *deny {first}*.", s.Text));
+        Incoming Yes() => quotes ? Message("yes", quotes: "request " + first) : Message("approve " + first);
+        Assert.True(a.Take(Yes()));
         await Until(() => Said == 3);
-        Assert.Contains("Not all of this request was here", Last.Text);
+        Assert.Contains("only a part of the request", Last.Text);
         Assert.Equal((false, 1), (asked.IsCompleted, a.Count));
         rest.SetResult(Handover.Sent);
         await Until(() => Said == 4);
+        var id = Last.Project.Split(' ')[^1];
+        Assert.NotEqual(first, id);
         Assert.Contains($"Answer *approve {id}*", Last.Text);
-        // Written before the last part, and heard only now.
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        a.Take(Message("yes", quotes: "request " + id, id: $"{DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds()}-abc"));
+        Assert.DoesNotContain(id, string.Concat(_said.Take(3).Select(s => s.Text)));
+        // Written before the last part and heard only now, or written now by whoever stopped at the first one: there is no clock in this.
+        a.Take(Yes());
         await Until(() => Said == 5);
-        a.Take(Message("yes", quotes: "request " + id, written: $"{DateTime.Now.AddMinutes(-5):yyyy-MM-dd HH:mm:ss}"));
-        await Until(() => Said == 6);
-        Assert.Contains("Not all of this request was here", Last.Text);
+        Assert.Contains("only a part of the request", Last.Text);
         Assert.False(asked.IsCompleted);
-        // After it, any part may be quoted.
-        a.Take(Message("yes", quotes: "request " + id, id: $"{DateTimeOffset.UtcNow.AddSeconds(1).ToUnixTimeMilliseconds()}-abd"));
+        // With the name of the last part, any part may be quoted.
+        a.Take(Message("approve " + id, quotes: "request " + first));
         Assert.Null(await asked);
+        Assert.Equal(0, a.Count);
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task After_the_last_part_both_names_deny(bool old)
+    {
+        var a = Make();
+        var asked = a.Ask("Helper", Long, CancellationToken.None);
+        var id = await Request(3);
+        a.Take(Message("deny " + (old ? _said[0].Project.Split(' ')[^1] : id)));
+        Assert.Equal("The owner said no.", await asked);
+        await Until(() => Said == 4);
+        a.Take(Message("approve " + id));
+        await Until(() => Said == 5);
+        Assert.Contains("no longer open", Last.Text);
     }
 
     [Fact]

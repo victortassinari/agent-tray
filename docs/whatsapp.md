@@ -140,8 +140,8 @@ person and the conversation, the agent or terminal that asked, or someone at the
   name and without quoting, approves nothing and goes to the agent of the conversation as any other message.
 - **Only `owner` decides.** People with `execute` or `read` get a refusal, and the request goes on waiting. Voice messages do not count.
 - A name is good for one answer, to that request. It approves that one time: never "do not ask again".
-- A long request comes in several messages, and only the last one says how to answer. A yes that was written before the last one arrived approves nothing, and you are
-  told; a no counts at any time. If a part does not go out, or waits for the end of the quiet hours, there is no yes to that request from the phone.
+- A long request comes in several messages, and only the last one has the name that approves it. The others have another name, that is only good to deny: a yes to one of
+  them approves nothing, and you are told. If a part does not go out, or waits for the end of the quiet hours, there is no yes to that request from the phone.
 
 What asks:
 
