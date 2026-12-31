@@ -113,6 +113,7 @@ public sealed partial class Hub : IDisposable
             try
             {
                 await Task.Delay(DateTime.UtcNow < _fastUntil ? 1500 : 10_000, _end.Token);
+                WakeAll();
                 Refresh();
                 List<Agent> agents;
                 lock (_lock) agents = [.. _agents.Values];
@@ -123,6 +124,17 @@ public sealed partial class Hub : IDisposable
             catch (OperationCanceledException) { return; }
             catch (Exception e) { _store.Log($"watch: {e}"); }
         }
+    }
+
+    /// <summary>If one of the loops that carry messages fell, what waits there does not wait for the next message. One that runs, or has nothing to do, stays as it is.</summary>
+    internal void WakeAll()
+    {
+        List<Agent> agents;
+        lock (_lock) agents = [.. _agents.Values];
+        List<(string Who, Action Wake)> loops = [("deliveries", _deliveries.Wake), ("notices", _notices.Wake), .. agents.Select(a => (a.Id, (Action)a.Wake))];
+        foreach (var (who, wake) in loops)
+            try { wake(); }
+            catch (Exception e) { _store.LogOnce($"waking {who}", e); }
     }
 
     private string AgentsStamp()

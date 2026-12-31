@@ -67,6 +67,153 @@ public sealed class SilenceTests : IDisposable
         Assert.False(await Say("2|REFUSED: it looks like a password", true)); // the same goes in writing, and then the reason comes
     }
 
+    // ---------------------------------------------------------------- a disk that does not write
+
+    /// <summary>A folder in the place of the file: nobody writes there, in any system.</summary>
+    private static void Block(string file)
+    {
+        for (var i = 0; ; i++) try { File.Delete(file); Directory.CreateDirectory(file); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 50) { Thread.Sleep(5); }
+    }
+    private static void Free(string file) => Directory.Delete(file);
+    private static string Disk(string file) { try { return Store.ReadShared(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; } }
+
+    private static LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
+    private LiveSession? _live = Now("idle");
+    private Slipped _how = Slipped.Sent;
+    private readonly List<string> _typed = [], _slipped = [], _sent = [];
+    private Deliveries Terminal(Func<LiveSession?>? look = null, Action<Delivery>? tell = null, Func<string?>? said = null) => new(_store)
+    {
+        Look = _ => look is null ? _live : look(), Open = _ => Task.CompletedTask, Type = (_, line) => { _typed.Add(line); _live = Now("working"); }, Slip = (_, line) => { _slipped.Add(line); return _how; },
+        Send = (_, text, _) => { _sent.Add(text); return Task.FromResult(true); }, Tell = tell ?? (_ => { }), Said = (_, _, _) => said?.Invoke(), Step = TimeSpan.FromMilliseconds(10),
+    };
+    private static QueuedMessage From(string id, string? text = null) => new() { Id = id, Text = text ?? $"<{id}>", From = "phone/team", At = DateTimeOffset.Now };
+    private string DeliveriesFile => _store.PathOf("deliveries.json");
+
+    [Fact]
+    public void A_file_that_another_program_holds_for_a_moment_is_written_all_the_same()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows keeps others from replacing a file that is open.");
+        var file = Path.Combine(_dir, "x.json");
+        File.WriteAllText(file, "old");
+        var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+        using var later = new Timer(_ => held.Dispose(), null, 200, Timeout.Infinite);
+        Store.WriteText(file, "new");
+        Assert.Equal("new", File.ReadAllText(file));
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.True(Record.Exception(() => Store.WriteText(file, "newer")) is IOException or UnauthorizedAccessException);
+        Assert.Equal("new", File.ReadAllText(file));
+        Assert.False(File.Exists(file + ".tmp"));
+    }
+
+    [Fact]
+    public void What_cannot_be_written_leaves_nothing_behind()
+    {
+        var file = Path.Combine(_dir, "x.json");
+        Block(file);
+        Assert.True(Record.Exception(() => Store.WriteText(file, "new")) is IOException or UnauthorizedAccessException);
+        Assert.False(File.Exists(file + ".tmp"));
+    }
+
+    [Fact]
+    public async Task An_error_that_nobody_expected_does_not_stop_the_messages()
+    {
+        var failed = false;
+        var d = Terminal(() => { if (failed) return _live; failed = true; throw new NotSupportedException("odd"); });
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        Assert.Contains("<m1>", _typed[0]);
+        Assert.Contains("odd", File.ReadAllText(_store.PathOf("agent-tray.log")));
+    }
+
+    [Fact]
+    public async Task What_could_not_be_written_down_is_not_typed_and_goes_later()
+    {
+        _live = Now("working");
+        var d = Terminal();
+        var id = d.Give("a1b2c3", "build it", "terminal:ffffff", "Boss", null);
+        Block(DeliveriesFile);
+        _live = Now("idle");
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Empty(_typed);
+        Assert.Equal("queued", d.Task(id, "", false)!.State); // it does not pass for one that ended
+        Free(DeliveriesFile);
+        await Until(() => _typed.Count == 1);
+        Assert.Contains("build it", _typed[0]);
+        Assert.Equal("working", d.Task(id, "", false)!.State);
+    }
+
+    [Fact]
+    public async Task In_the_middle_of_a_turn_too()
+    {
+        (_live, _how) = (Now("working"), Slipped.NotNow);
+        var d = Terminal();
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _slipped.Count > 0);
+        Block(DeliveriesFile);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        _slipped.Clear();
+        _how = Slipped.Sent;
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Empty(_slipped);
+        Assert.Equal(1, d.Waiting("a1b2c3"));
+        Free(DeliveriesFile);
+        await Until(() => _slipped.Count == 1);
+        Assert.Equal(0, d.Waiting("a1b2c3"));
+    }
+
+    [Fact]
+    public async Task The_news_that_nobody_heard_are_told_again()
+    {
+        var (tries, told) = (0, new List<string>());
+        var d = Terminal(null, x => { if (++tries == 1) throw new IOException("disk"); told.Add(x.Id); }, () => "done it");
+        var id = d.Give("a1b2c3", "build it", "terminal:ffffff", "Boss", null);
+        await Until(() => _typed.Count == 1);
+        _live = Now("idle");
+        await Until(() => told.Count == 1);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal([id], told);
+    }
+
+    [Fact]
+    public async Task An_answer_goes_out_without_the_disk_and_is_written_down_when_it_comes_back()
+    {
+        var d = Terminal();
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        Block(DeliveriesFile);
+        await d.Reply(_typed[0].Split(" reply ")[1][..6], "the answer");
+        Assert.Equal(["the answer"], _sent);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Free(DeliveriesFile);
+        await Until(() => Disk(DeliveriesFile) is var now && now.Contains("m1") && !now.Contains("\"owed\": true"));
+    }
+
+    [Fact]
+    public async Task The_notices_go_on_when_the_disk_does_not_write()
+    {
+        var (sent, gate, file) = (new List<string>(), new TaskCompletionSource(), _store.PathOf("notices.json"));
+        var n = new Notices(_store) { Retry = TimeSpan.FromMilliseconds(20), Send = async (id, _) => { await gate.Task; if (id == "m1") Block(file); lock (sent) sent.Add(id); return true; } };
+        n.Add("m1", "phone/team", "one");
+        n.Add("m2", "phone/team", "two");
+        gate.SetResult();
+        await Until(() => sent.Count == 2);
+        Assert.Equal(["m1", "m2"], sent);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Free(file);
+        await Until(() => Disk(file).Trim() == "[]"); // or they would go out again after a restart
+    }
+
+    [Fact]
+    public async Task The_watch_wakes_what_stopped()
+    {
+        var file = _store.PathOf("notices.json");
+        Store.Write(_store.PathOf("settings.json"), new Settings { AgentsFolder = _dir, CourierFolder = _dir }, FileJson.Default.Settings);
+        Store.Write(file, [new Notice { Id = "m1", From = "phone/team", Text = "x", Since = DateTime.UtcNow.AddDays(-2) }], FileJson.Default.ListNotice);
+        using var hub = new Hub(_store); // not started: nothing else wakes it
+        hub.WakeAll();
+        await Until(() => Disk(file).Trim() == "[]"); // tried, and given up for its age
+    }
+
     /// <summary>On Windows there may be only the one that opens the store.</summary>
     private static bool HasPython()
     {

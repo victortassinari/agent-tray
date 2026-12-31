@@ -31,6 +31,8 @@ internal sealed class Notices
     private readonly Lock _lock = new();
     private readonly Dictionary<string, DateTime> _told = [];
     private Task _loop = Task.CompletedTask;
+    /// <summary>What is here is ahead of what is on disk, and is written again at that time. The loop does not end like this.</summary>
+    private DateTime? _unsaved;
 
     /// <summary>Sends it as the answer to that message. False: refused for good. It throws when it is worth trying again.</summary>
     internal required Func<string, string, Task<bool>> Send { get; init; }
@@ -60,32 +62,40 @@ internal sealed class Notices
         Wake();
     }
 
-    internal void Wake() { lock (_lock) if (_loop.IsCompleted && _items.Count > 0) _loop = Task.Run(Work); }
+    internal void Wake() { lock (_lock) if (_loop.IsCompleted && (_items.Count > 0 || _unsaved is not null)) _loop = Task.Run(Work); }
 
     private async Task Work()
     {
         while (true)
+            try { if (!await Next()) return; }
+            // Whatever happens, this does not end while someone waits to be told.
+            catch (Exception e) { _store.LogOnce("notices", e); await Task.Delay(Retry); }
+    }
+
+    /// <summary>The one that is due first. False when nothing is left.</summary>
+    private async Task<bool> Next()
+    {
+        Notice? n;
+        lock (_lock)
         {
-            Notice n;
-            lock (_lock)
-            {
-                if (_items.Count == 0) { _loop = Task.CompletedTask; return; }
-                n = _items.MinBy(x => x.Due)!;
-            }
-            // In short steps: one that is due sooner may arrive meanwhile.
-            if (n.Due - DateTime.UtcNow is var left && left > TimeSpan.Zero) { await Task.Delay(left < TimeSpan.FromSeconds(1) ? left : TimeSpan.FromSeconds(1)); continue; }
-            var over = true;
-            try { await Say(n); }
-            catch (Exception e)
-            {
-                over = DateTime.UtcNow - n.Since > TimeSpan.FromDays(1);
-                n.Due = DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(Retry.Ticks << Math.Min(n.Tries++, 10), TimeSpan.FromMinutes(10).Ticks));
-                if (over) _store.Trail.Put(n.Id, n.From, "untold", null, "the notice did not go out in a day");
-                if (over || n.Tries == 1) _store.Log($"notice about {n.Id}: {(over ? "given up" : "not sent yet")}: {e.Message}");
-            }
-            try { lock (_lock) { if (over) _items.Remove(n); Save(); } }
-            catch (IOException e) { _store.Log($"notices: {e.Message}"); }
+            if (_unsaved <= DateTime.UtcNow) SaveOrLater();
+            if (_items.Count == 0 && _unsaved is null) { _loop = Task.CompletedTask; return false; }
+            n = _items.MinBy(x => x.Due);
         }
+        // In short steps: one that is due sooner may arrive meanwhile.
+        if (((n?.Due ?? _unsaved) - DateTime.UtcNow) is { } left && left > TimeSpan.Zero) { await Task.Delay(left < TimeSpan.FromSeconds(1) ? left : TimeSpan.FromSeconds(1)); return true; }
+        if (n is null) return true;
+        var over = true;
+        try { await Say(n); }
+        catch (Exception e)
+        {
+            over = DateTime.UtcNow - n.Since > TimeSpan.FromDays(1);
+            n.Due = DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(Retry.Ticks << Math.Min(n.Tries++, 10), TimeSpan.FromMinutes(10).Ticks));
+            if (over) _store.Trail.Put(n.Id, n.From, "untold", null, "the notice did not go out in a day");
+            if (over || n.Tries == 1) _store.Log($"notice about {n.Id}: {(over ? "given up" : "not sent yet")}: {e.Message}");
+        }
+        lock (_lock) { if (over) _items.Remove(n); SaveOrLater(); }
+        return true;
     }
 
     private async Task Say(Notice n)
@@ -109,7 +119,14 @@ internal sealed class Notices
         _store.Trail.Put(n.Id, n.From, sent ? "told" : "untold", null, sent ? null : "the courier refused the notice");
     }
 
-    private void Save() => Store.Write(_file, _items, FileJson.Default.ListNotice);
+    private void Save() { Store.Write(_file, _items, FileJson.Default.ListNotice); _unsaved = null; }
+
+    /// <summary>For what already happened: it is written as soon as it can be. Under the lock.</summary>
+    private void SaveOrLater()
+    {
+        try { Save(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _unsaved = DateTime.UtcNow + Retry; _store.LogOnce("notices.json", e); Wake(); }
+    }
 
     // ---------------------------------------------------------------- what it says
 
