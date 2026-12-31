@@ -141,7 +141,7 @@ public sealed partial class Hub : IDisposable
     }
 
     /// <summary>What the owner wrote decides something, or answers a question: no agent gets it.</summary>
-    private bool Decides(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
+    internal bool Decides(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
 
     /// <summary>Says something to the owner, in the conversation of the approvals. It throws when it is worth trying again.</summary>
     private async Task<bool> Inform(string text)
@@ -167,7 +167,7 @@ public sealed partial class Hub : IDisposable
 
     private Agent Scheduler(string id)
     {
-        var a = AgentOf(id);
+        var a = Working(id);
         return a.Config.Service is { Enabled: true } ? throw new ArgumentException("An agent that serves other people only answers: it has no schedule.") : a;
     }
 
@@ -281,6 +281,7 @@ public sealed partial class Hub : IDisposable
                         finally { Volatile.Write(ref _ticking, 0); }
                     });
                 foreach (var a in agents) { a.Neglected(TimeSpan.FromMinutes(2)); a.Overdue(DateTimeOffset.Now); }
+                AskAboutNew(DateTime.UtcNow);
                 var now = AgentsStamp();
                 if (now != agentsSeen || Doubtful) { agentsSeen = now; LoadAgents(); }
             }
@@ -653,17 +654,89 @@ public sealed partial class Hub : IDisposable
 
     private bool Moved(Agent a) => !Path.TrimEndingDirectorySeparator(Path.GetFullPath(_settings.AgentsFolder)).Equals(Path.GetDirectoryName(Path.GetFullPath(a.Folder)), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The agents that work without a yes of the owner: the ones that were there when this began to be asked, or in the folder when the owner chose it.</summary>
+    private HashSet<string>? _known;
+    private bool _chosen;
+    private string KnownFile => _store.PathOf("known-agents.json");
+
+    /// <summary>Under the lock.</summary>
+    private void Recognize(bool there)
+    {
+        if (_known is null && File.Exists(KnownFile))
+            try { _known = [.. Store.Read(KnownFile, FileJson.Default.KnownAgents).Ids]; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.LogOnce("known agents", e); return; } // what each one was granted is kept apart
+        if (_known is not null && !(_chosen && there)) return;
+        // Who had an agent before the update, and whose folder is not here yet, is known by what is kept of it.
+        var data = _store.PathOf("agents");
+        var had = _known is null && Directory.Exists(data) ? Directory.EnumerateDirectories(data).Select(d => Path.GetFileName(d)!.ToLowerInvariant()).ToList() : [];
+        var here = there ? Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))).Select(d => Path.GetFileName(d)!.ToLowerInvariant()).ToList() : [];
+        if (_known is null && !there && had.Count > 0) return; // the disk where they are may still come
+        _known = [.. _known ?? [], .. had, .. here];
+        _chosen = false;
+        try { Store.Write(KnownFile, new() { Ids = [.. _known.Order()] }, FileJson.Default.KnownAgents); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.LogOnce("known agents", e); }
+    }
+
+    private sealed class Newcomer { public string Seal = ""; public DateTime Next; public int Times; public CancellationTokenSource? End; }
+    private readonly Dictionary<string, Newcomer> _new = [];
+    /// <summary>How long its file stays the same before the owner is asked: somebody may still be writing it.</summary>
+    internal TimeSpan Settled { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Asks the owner about each agent whose folder was made by hand. Called every few seconds.</summary>
+    internal void AskAboutNew(DateTime now)
+    {
+        lock (_lock)
+        {
+            foreach (var (id, n) in _new.ToList())
+                if (_agents.GetValueOrDefault(id) is not { Waits: true, Denied: false }) { n.End?.Cancel(); _new.Remove(id); } // decided on the computer, or gone
+            foreach (var a in _agents.Values.Where(a => a is { Waits: true, Denied: false, Problem: null, Asked.Enabled: true }))
+            {
+                if (!_new.TryGetValue(a.Id, out var n)) _new[a.Id] = n = new() { Seal = a.Seal, Next = now + Settled };
+                if (n.Seal != a.Seal) { n.End?.Cancel(); (n.Seal, n.Next) = (a.Seal, now + Settled); }
+                // A few at a time, and not for ever: its card in the window goes on saying it.
+                if (n.End is not null || now < n.Next || n.Times >= 5 || a.Approve is null || _new.Values.Count(x => x.End is not null) >= 5) continue;
+                n.Times++;
+                n.End = CancellationTokenSource.CreateLinkedTokenSource(_end.Token);
+                var (its, shown, what) = (n.End, Grants.Clone(a.Asked), a.Introduction);
+                _ = Task.Run(() => AskAbout(a, n, its, shown, what));
+            }
+        }
+    }
+
+    private async Task AskAbout(Agent a, Newcomer n, CancellationTokenSource end, AgentConfig shown, string what)
+    {
+        try
+        {
+            var no = await _approvals.Ask(Approvals.Signature, what, end.Token, patience: TimeSpan.FromDays(1));
+            lock (_lock)
+            {
+                if (end.IsCancellationRequested || _agents.GetValueOrDefault(a.Id) != a) return;
+                if (no is null) a.Answered(shown);
+                else if (no == Approvals.SaidNo) a.Answered(null);
+                else if (no == Approvals.Unreached) { n.Times--; n.Next = DateTime.UtcNow.AddMinutes(5); } // nobody saw it
+                else if (no != Approvals.Late) n.Times = int.MaxValue; // it cannot be shown there: the message says so
+            }
+            LoadAgents();
+        }
+        catch (Exception e) { _store.LogOnce($"asking about {a.Id}", e); }
+        finally { lock (_lock) { n.End = null; end.Dispose(); } }
+    }
+
+    /// <summary>One that waits for the owner is not opened, asked nor scheduled by anybody.</summary>
+    private Agent Working(string id) => AgentOf(id) is { Waits: true } a ? throw new InvalidOperationException(a.Wants) : AgentOf(id);
+
     internal void LoadAgents(DateTime? at = null)
     {
         lock (_lock)
         {
             var found = new Dictionary<string, Agent>();
             var there = Directory.Exists(_settings.AgentsFolder);
+            Recognize(there);
             if (there)
                 foreach (var d in Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))))
                 {
                     var id = Path.GetFileName(d).ToLowerInvariant();
-                    if ((_agents.TryGetValue(id, out var a) || _parted.TryGetValue(id, out a)) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d)).EndLeftovers();
+                    if ((_agents.TryGetValue(id, out var a) || _parted.TryGetValue(id, out a)) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d, _known?.Contains(id) != true)).EndLeftovers();
                     if (_parted.Remove(id)) a.Back();
                     _absent.Remove(id);
                     found[id] = a;
@@ -910,7 +983,7 @@ public sealed partial class Hub : IDisposable
             }
             case "ask":
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
-                AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = by is null ? r.Text : Asked(by, r.Text), By = by is null ? null : $"{by.Name} ({KindOf(by)})", At = DateTimeOffset.Now });
+                Working(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = by is null ? r.Text : Asked(by, r.Text), By = by is null ? null : $"{by.Name} ({KindOf(by)})", At = DateTimeOffset.Now });
                 return new();
             case "scheduled": return new() { Scheduled = _agenda.Items, Text = _agenda.Listed() };
             case "schedule":
@@ -936,8 +1009,15 @@ public sealed partial class Hub : IDisposable
                     await new Courier(_settings.CourierFolder, _store).CreateGroup(id, id, group);
                     c.Inbox = new() { Conversation = id, Project = id };
                 }
-                var made = Path.GetFileName(Agent.Create(_settings.AgentsFolder, c)).ToLowerInvariant();
-                LoadAgents();
+                string made;
+                lock (_lock)
+                {
+                    Recognize(Directory.Exists(_settings.AgentsFolder));
+                    made = Path.GetFileName(Agent.Create(_settings.AgentsFolder, c)).ToLowerInvariant();
+                    var before = _known?.Contains(made) == true;
+                    (_known ??= []).Add(made); // made here: nobody has to ask about it
+                    try { LoadAgents(); } finally { if (!before) _known.Remove(made); }
+                }
                 lock (_lock)
                     if (_agents.GetValueOrDefault(made) is { Wants: not null } again) // one with this name was here before, with less
                         if (NotTheirs(by, again, c).Count == 0) again.Give(c); else return new() { Id = made, Text = again.AllWanted };
@@ -1028,6 +1108,7 @@ public sealed partial class Hub : IDisposable
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
                 lock (_lock)
                 {
+                    _chosen |= n2.AgentsFolder != _settings.AgentsFolder; // choosing it is saying yes to what is there
                     _settings = n2;
                     Store.Write(SettingsFile, _settings, FileJson.Default.Settings);
                     // A group that changed its name takes what is inside with it.
@@ -1107,6 +1188,7 @@ public sealed partial class Hub : IDisposable
         }
         if (agent is not null)
         {
+            _ = Working(agent.Id);
             id = TerminalId(agent);
             if (_terminals.Find(id) is var open and not 0) { Desktop.Current.Show(open); return; }
             // A copy of the conversation: the agent keeps using the original when a message arrives.
@@ -1211,6 +1293,7 @@ public sealed partial class Hub : IDisposable
 
     private async Task Browser(string id, bool hide)
     {
+        if (!id.StartsWith("group:")) _ = Working(id);
         var (key, b) = BrowserOf(id);
         if (hide) _browsers.Hide(key); else await _browsers.Show(key, b);
     }

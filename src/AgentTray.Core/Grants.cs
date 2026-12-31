@@ -16,7 +16,14 @@ public sealed class Grant
     public AgentConfig? Config { get; set; }
     /// <summary>The seal of what the owner already heard that it asks for beyond this, so that they hear it once, and grant that and nothing else.</summary>
     public string Told { get; set; } = "";
+    /// <summary>Somebody made its folder by hand, and the owner did not say yes to it yet: it does nothing.</summary>
+    public bool Waits { get; set; }
+    /// <summary>The owner said no. It is not asked again; saving it on the computer still lets it work.</summary>
+    public bool Denied { get; set; }
 }
+
+/// <summary>The agents that were there before a folder made by hand had to wait for the owner.</summary>
+public sealed class KnownAgents { public List<string> Ids { get; set; } = []; }
 
 internal static partial class Grants
 {
@@ -30,6 +37,9 @@ internal static partial class Grants
         c.ExtraArgs = [];
         return c;
     }
+
+    /// <summary>What one that waits for the owner has: how it is shown, and nothing that works, listens or opens.</summary>
+    internal static AgentConfig Stopped(AgentConfig asked) => new() { Name = asked.Name, Description = asked.Description, Group = asked.Group, Cli = asked.Cli, Permission = Permissions.Safe, Enabled = false };
 
     /// <summary>What an agent has when nothing at all was given to it, to tell what these settings have.</summary>
     internal static AgentConfig Nothing(AgentConfig asked) => new() { Enabled = false, Service = asked.Service is { Enabled: true } ? new() { Enabled = true, MessagesPerDay = 0, TokensPerDay = 0 } : null };

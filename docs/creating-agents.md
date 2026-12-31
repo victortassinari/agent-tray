@@ -12,7 +12,8 @@ agents/
     .agents/skills/     skills for the other CLIs
 ```
 
-Create one with **Add, New agent**, or write the folder by hand: it shows up in up to 10 seconds, and so do later changes. A change that gives the agent more power
+Create one with **Add, New agent**, or write the folder by hand: it shows up in up to 10 seconds, stopped, and
+[waits for your yes](#a-folder-made-by-hand). Later changes show up as fast. A change that gives the agent more power
 [waits for you](#what-you-granted).
 
 ```json
@@ -86,9 +87,22 @@ more than that, the agent goes on with what it had, and you are told once, in it
   refused if the file asks for something else by then. What you change in the window or with `atray edit-agent` is granted by that. An agent can only do it within its own
   permission, and without touching the other fields of the list; one with `full`, as you. Nor can it create an agent with `extraArgs`.
 - **Asking for less** counts at once. To have it back later, it has to be granted again.
-- The first time that Agent Tray sees an agent, and the first time that it runs after the update that brought this, what is in the file is what you granted.
+- For an agent that was already there the first time that Agent Tray ran after the update that brought this, what is in the file is what you granted.
 - If what you granted cannot be read, and its copy neither, the agent goes on with `safe` and no `extraArgs`, and its card lists what else came from the file, for you to
   check. If it cannot be written, its card says so: until then it only counts while Agent Tray runs.
+
+### A folder made by hand
+
+Any program that can write in the agents folder could make an agent there. So one that nobody made through the window or `atray new-agent` does nothing until you say yes: it
+does not run, listen, open nor get requests. About half a minute after its file stops changing, a question arrives in the conversation of the approvals, with the folder and all
+that it gets.
+
+- **Yes** gives it what was shown. What was written in the file after that waits, as above.
+- **No** is kept, and it is not asked again. To change your mind, open **Edit** and save, or run `atray edit-agent home --grant`.
+- Without an answer in a day it is asked again, up to five times while Agent Tray runs. Its card says it all the time. Without a conversation of the approvals, or if a part of
+  it looks like a password, say yes on the computer. One with `"enabled": false` is not asked about until that changes.
+- The agents that were in the folder when Agent Tray was updated go on as they were, and so do the ones in a folder that you choose in the settings. One whose folder you rename is
+  a new one.
 
 A new name cannot read the same as the name or the id of another agent, nor as "Agent Tray": case, accents, spaces and signs do not make it another one. Agents that already
 have the same name go on working; their cards say it, and their requests for approval come with the id.

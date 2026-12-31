@@ -238,24 +238,26 @@ internal sealed partial class Approvals(Store store)
         return hidden ? Private : tooLong ? TooLong : held ? Partly : null;
     }
 
+    internal const string SaidNo = "The owner said no.", Late = "The owner did not answer in time. It was not approved.", Unreached = "The owner could not be reached. It was not approved.";
+
     /// <summary>Waits for the decision about something an agent asked for. Null: the owner said yes. Otherwise, what to tell the agent.</summary>
-    internal async Task<string?> Ask(string who, string what, CancellationToken end, string from = "")
+    internal async Task<string?> Ask(string who, string what, CancellationToken end, string from = "", TimeSpan? patience = null)
     {
         var decided = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var a = Add(who, true, false, yes => Task.FromResult(decided.TrySetResult(yes) ? null : Gone), from);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(end);
-        limit.CancelAfter(Patience);
+        limit.CancelAfter(patience ?? Patience);
         try
         {
             // Nobody has this one on a screen: what cannot be shown in the conversation cannot be approved anywhere.
             if (await Tell(a, what, true) is { } why) return why;
-            return await decided.Task.WaitAsync(limit.Token) ? null : "The owner said no.";
+            return await decided.Task.WaitAsync(limit.Token) ? null : SaidNo;
         }
-        catch (OperationCanceledException) { return "The owner did not answer in time. It was not approved."; }
+        catch (OperationCanceledException) { return Late; }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
         {
             store.Log($"approval of {who}: {e.Message}");
-            return "The owner could not be reached. It was not approved.";
+            return Unreached;
         }
         finally { Remove(a); }
     }
