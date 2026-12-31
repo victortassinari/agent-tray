@@ -3,6 +3,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  workflow_call: # the release only goes out after these
 permissions:
   contents: read
 jobs:
@@ -14,8 +15,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
       - run: dotnet build --nologo
@@ -37,7 +38,7 @@ jobs:
             sudo sqlite3 "$db" "create temp table t as select * from access where service='kTCCServiceAppleEvents'; update t set indirect_object_identifier='com.apple.Terminal', indirect_object_code_identity=null, auth_value=2; insert or ignore into access select distinct * from t; select client from access where indirect_object_identifier='com.apple.Terminal';"
           done
           python3 tests/smoke/smoke.py "dist/agent-tray-osx-arm64/Agent Tray.app/Contents/MacOS" results
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os != 'Windows'
         with:
           name: results-${{ matrix.os }}
