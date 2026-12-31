@@ -47,6 +47,10 @@ public sealed class ConversationTests : IDisposable
         var (d, e) = (With(A, "all done here"), With(B, "all done here"));
         Conversations.Match([d, e], new() { [A] = ["All done here"], [B] = ["All done here"] });
         Assert.Equal((A, B), (d.SessionId, e.SessionId));
+        // Unless one of them is from before the terminals opened.
+        var (g, h) = (With(B, "all done here"), With(A, "read the prices"));
+        Conversations.Match([g, h], new() { [A] = ["All done here"], [B] = ["Read the prices"], [C] = ["All done here"] }, [A, B]);
+        Assert.Equal((A, B), (g.SessionId, h.SessionId));
         // One that moved to a conversation nobody had.
         var f = With(A, "a brand new subject");
         Conversations.Match([f, With(B, "")], new() { [A] = ["old"], [C] = ["A brand new subject"] });
@@ -67,6 +71,127 @@ public sealed class ConversationTests : IDisposable
         Assert.Equal((A, B), (first.SessionId, second.SessionId));
         talks.Fill([first, second], []);
         Assert.Equal((A, B), (first.SessionId, second.SessionId));
+    }
+
+    private void Codex(params string[] more) => Database(".codex/state_5.sqlite", ["create table threads (id text, cwd text, created_at integer, updated_at integer, title text, name text, source text)", .. more]);
+    private string Thread(string id, int created, int updated, string source = "cli") => $"insert into threads values ('{id}', 'C:\\code\\shop', {Seconds(created)}, {Seconds(updated)}, '', null, '{source}')";
+
+    [Fact]
+    public void The_log_of_Codex_says_which_conversation_is_in_each_process()
+    {
+        // The times alone would swap them. The process is a child of the one that was opened, and a helper has a conversation of its own.
+        Codex(Thread(A, 3, 9), Thread(B, 2, 8), Thread(C, 4, 9, "{\"subagent\":1}"));
+        string Line(int id, int minute, string thread, int pid) => $"insert into logs values ({id}, {Seconds(minute)}, '{thread}', 'pid:{pid}:x')";
+        Database(".codex/logs_2.sqlite", "create table logs (id integer, ts integer, thread_id text, process_uuid text)",
+            Line(1, -60, B, 100), Line(2, 3, A, 100), Line(3, 4, B, 110), Line(4, 5, C, 100), Line(5, 5, B, 1000));
+        var (first, second, blank) = (Terminal("codex", 10, 0), Terminal("codex", 11, 1), Terminal("codex", 12, 1));
+        List<LiveSession> live = [first, second, blank];
+        blank.SessionId = A; // a guess of a moment before
+        var all = new[] { new ProcInfo(10, 1, "node"), new ProcInfo(11, 1, "node"), new ProcInfo(12, 1, "node"), new ProcInfo(100, 10, "codex"), new ProcInfo(110, 11, "codex"), new ProcInfo(120, 12, "codex") }.ToDictionary(p => p.Pid);
+        var talks = new Conversations(_home);
+        talks.Fill(live, all);
+        Assert.Equal((A, B, null), (first.SessionId, second.SessionId, blank.SessionId));
+        Assert.Equal((false, false, true), (first.Blank, second.Blank, blank.Blank)); // nothing was said in it: it comes back empty
+        (first.Seen, second.Seen) = ("the same", "the same");
+        talks.Settle(live, (_, id) => id == B ? "the same" : null);
+        Assert.Equal((A, B), (first.SessionId, second.SessionId)); // what is known for sure does not change by the screen
+    }
+
+    [Fact]
+    public void The_log_of_Antigravity_says_it_too_and_follows_the_person_to_another_one()
+    {
+        Database(".gemini/antigravity-cli/conversation_summaries.db", ["create table conversation_summaries (conversation_id text, workspace_uris text, last_modified_time text, title text, nesting_depth integer)",
+            .. new[] { A, B, C }.Select(id => $"insert into conversation_summaries values ('{id}', '[\"file:///C:/code/shop\"]', '2026-05-04 12:09:00+00:00', '', {(id == C ? 1 : 0)})")]);
+        var log = Directory.CreateDirectory(Path.Combine(_home, ".gemini", "antigravity-cli", "log")).FullName;
+        File.WriteAllText(Path.Combine(log, "cli-1.log"), $"I Starting language server process with pid 10\nI Created conversation {A} (x)\nI Resuming conversation {B}\nI Created conversation {C} (a helper)\n");
+        File.WriteAllText(Path.Combine(log, "cli-2.log"), $"I Starting language server process with pid 101\nI Created conversation {A} (x)\n");
+        var (first, second) = (Terminal("agy", 10, 0), Terminal("agy", 101, 1));
+        Fill(first, second);
+        Assert.Equal((B, A), (first.SessionId, second.SessionId));
+    }
+
+    [Fact]
+    public void Two_of_Antigravity_that_share_a_log_do_not_give_the_conversation_to_the_one_where_nothing_was_said()
+    {
+        Database(".gemini/antigravity-cli/conversation_summaries.db", ["create table conversation_summaries (conversation_id text, workspace_uris text, last_modified_time text, title text, nesting_depth integer)",
+            .. new[] { A, B }.Select(id => $"insert into conversation_summaries values ('{id}', '[\"file:///C:/code/shop\"]', '2026-05-04 12:09:00+00:00', '', 0)")]);
+        var log = Directory.CreateDirectory(Path.Combine(_home, ".gemini", "antigravity-cli", "log")).FullName;
+        File.WriteAllText(Path.Combine(log, "cli-1.log"), $"I Starting language server process with pid 11\nI Created conversation {A} (x)\n"); // the one of 10 was written over
+        File.WriteAllText(Path.Combine(log, "cli-2.log"), "I Starting language server process with pid 12\n");
+        var (lost, told, blank) = (Terminal("agy", 10, 0), Terminal("agy", 11, 0), Terminal("agy", 12, 1));
+        Fill(lost, told, blank);
+        Assert.Equal((B, A, null), (lost.SessionId, told.SessionId, blank.SessionId));
+        Assert.Equal((false, false, true), (lost.Blank, told.Blank, blank.Blank));
+    }
+
+    [Fact]
+    public void What_was_written_about_a_process_that_ended_is_not_about_the_one_with_the_same_number()
+    {
+        Directory.CreateDirectory(Path.Combine(_home, ".grok"));
+        File.WriteAllText(Path.Combine(_home, ".grok", "active_sessions.json"), $$"""[{"session_id":"{{A}}","pid":10,"opened_at":"2026-05-04T11:00:00.5Z"},{"session_id":"{{B}}","pid":11,"opened_at":"2026-05-04T12:00:03.123456789Z"}]""");
+        Directory.CreateDirectory(Path.Combine(_home, ".qwen", "sessions"));
+        File.WriteAllText(Path.Combine(_home, ".qwen", "sessions", "20.json"), $$"""{"pid":20,"sessionId":"{{A}}","startedAt":{{Seconds(-60)}}000}""");
+        File.WriteAllText(Path.Combine(_home, ".qwen", "sessions", "21.json"), $$"""{"pid":21,"sessionId":"{{B}}","startedAt":{{Seconds(1)}}000}""");
+        LiveSession[] live = [Terminal("grok", 10, 0), Terminal("grok", 11, 0), Terminal("qwen", 20, 0), Terminal("qwen", 21, 0)];
+        Fill(live);
+        Assert.Equal([null, B, null, B], live.Select(l => l.SessionId));
+    }
+
+    [Fact]
+    public void A_conversation_of_Qwen_where_nothing_was_said_is_not_one_to_come_back_to()
+    {
+        var chats = Path.Combine(_home, ".qwen", "projects", "c--code-shop", "chats");
+        Directory.CreateDirectory(Path.Combine(_home, ".qwen", "sessions"));
+        Directory.CreateDirectory(chats);
+        foreach (var (pid, id) in new[] { (20, A), (21, B), (22, C) }) File.WriteAllText(Path.Combine(_home, ".qwen", "sessions", $"{pid}.json"), $$"""{"pid":{{pid}},"sessionId":"{{id}}"}""");
+        File.WriteAllText(Path.Combine(chats, A + ".runtime.json"), "{}");
+        File.WriteAllText(Path.Combine(chats, B + ".runtime.json"), "{}");
+        File.WriteAllText(Path.Combine(chats, B + ".jsonl"), "{}");
+        LiveSession[] live = [Terminal("qwen", 20, 0), Terminal("qwen", 21, 0), Terminal("qwen", 22, 0)]; // of the last one nothing is known
+        Fill(live);
+        Assert.Equal([null, B, C], live.Select(l => l.SessionId));
+        Assert.Equal([true, false, false], live.Select(l => l.Blank));
+        File.WriteAllText(Path.Combine(chats, A + ".jsonl"), "{}");
+        Fill(live);
+        Assert.Equal((A, false), (live[0].SessionId, live[0].Blank));
+    }
+
+    [Fact]
+    public void The_first_screen_of_opencode_shows_the_titles_of_others_and_has_no_conversation()
+    {
+        if (Environment.GetEnvironmentVariable("XDG_DATA_HOME") is not null) return;
+        const string One = "ses_aaaaaaaaaaaa", Two = "ses_bbbbbbbbbbbb";
+        Database(".local/share/opencode/opencode.db", "create table session_v2 (id text, directory text, parent_id text, time_created integer, time_updated integer, title text)",
+            "create table session_message (session_id text, type text, seq integer, data text)",
+            $"insert into session_v2 values ('{One}', 'C:/code/shop', null, {Seconds(3)}000, {Seconds(8)}000, 'Cart of the shop'), ('{Two}', 'C:/code/shop', null, {Seconds(4)}000, {Seconds(9)}000, 'Prices of the shop')",
+            $$"""insert into session_message values ('{{One}}', 'user', 1, '{"text":"fix the cart please"}'), ('{{Two}}', 'user', 1, '{"text":"read the prices please"}')""");
+        const string Tabs = " 6  • Cart of the shop • Prices of the shop  + New session\n";
+        var (one, two, blank) = (Terminal("opencode", 10, 0), Terminal("opencode", 11, 0), Terminal("opencode", 12, 0));
+        (one.Seen, two.Seen, blank.Seen) = (Tabs + "  ┃  fix the cart please\n  ┃\n  ok", Tabs + "  ┃  read the prices\n  ┃  please\n  ok", Tabs + "  ┃\n  ┃  Ask anything… \"Fix broken tests\"\n  ┃  Build");
+        List<LiveSession> live = [one, two, blank];
+        var talks = new Conversations(_home);
+        for (var i = 0; i < 2; i++)
+        {
+            talks.Fill(live, []);
+            talks.Settle(live, (_, _) => "ok");
+        }
+        Assert.Equal((One, Two, null), (one.SessionId, two.SessionId, blank.SessionId));
+        Assert.Equal((false, false, true), (one.Blank, two.Blank, blank.Blank));
+        // It started to talk: it is like the others from here on.
+        blank.Seen = Tabs + "  ┃  something else";
+        talks.Settle(live, (_, _) => "ok");
+        Assert.False(blank.Sure);
+    }
+
+    [Fact]
+    public void One_that_asked_for_the_last_conversation_and_said_nothing_yet_is_in_it()
+    {
+        Codex(Thread(A, -90, -30), Thread(B, -80, -60));
+        var (last, fresh) = (Terminal("codex", 10, 0, @"C:\code\shop", "resume", "--last"), Terminal("codex", 11, 0));
+        Fill(last);
+        Fill(fresh);
+        Assert.Equal((A, null), (last.SessionId, fresh.SessionId));
+        Assert.True(fresh.Blank);
     }
 
     [Fact]

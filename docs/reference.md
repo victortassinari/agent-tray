@@ -27,7 +27,17 @@ Agent Tray writes down which terminals are open and which conversation each one 
 restarts, it opens them again, hidden unless you change that in Settings, with the same conversation, account, model and permission. A session that is
 already open is not opened twice.
 
-With several terminals of Codex, opencode or Antigravity in one folder, what is on each screen tells which conversation is its own. Two that show the same words may trade places; both come back.
+Several terminals of one CLI may be in the same folder. How each one is told from the others:
+
+| CLI | Where the conversation of a terminal is read |
+| --- | --- |
+| Claude Code, Grok, Qwen Code | the file where the CLI writes the process and its conversation |
+| Antigravity | its log, that says the same. When two opened in the same second they share one log, and the one left without is told by the times and the screen |
+| Codex | its log. When several share the Codex service, the screen |
+| opencode | the screen: the last message, the last answer and the title, compared with its database |
+
+By the screen it takes up to half a minute after the conversation starts, and two terminals that show the same words may trade places; both come back. A terminal of
+Codex, opencode, Antigravity or Qwen Code where nothing was said yet opens again empty.
 
 It waits first for the network (5 minutes at most) and for the courier (3), and opens the browsers of agents and groups that were open. A terminal that opens
 and ends by itself is tried three more times.

@@ -132,6 +132,8 @@ public sealed class SavedSession
     public string? OpenedBy { get; set; }
     /// <summary>The other options the person opened it with, to give them again. Taken from the running program, never from a request.</summary>
     public List<string>? Flags { get; set; }
+    /// <summary>Nothing was said in it yet. It opens again empty, and not in the last conversation of the folder, which is of another one.</summary>
+    public bool Blank { get; set; }
     /// <summary>Names of the options that are not kept, because they carry a secret or are not known.</summary>
     public List<string>? Omitted { get; set; }
 }

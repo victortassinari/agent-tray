@@ -25,6 +25,10 @@ public sealed class LiveSession
     public bool Ready { get; set; }
     /// <summary>Its turn is over, and something it started goes on: a command, a monitor.</summary>
     public bool Background { get; set; }
+    /// <summary>The CLI itself wrote which conversation is in this process: it is not a guess.</summary>
+    public bool Sure { get; set; }
+    /// <summary>Nothing was said in it yet, so there is no conversation to come back to.</summary>
+    public bool Blank { get; set; }
     /// <summary>What was on its screen the last time it was looked at. Not for Claude Code, that writes down what is needed.</summary>
     public string Seen { get; set; } = "";
     private CommandFlags? _said;

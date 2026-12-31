@@ -4,8 +4,9 @@ namespace AgentTray.Core;
 
 /// <summary>What a command line says, apart from the conversation, the model and the first message.</summary>
 /// <param name="Keep">The options to give again, as they were written.</param>
+/// <param name="Last">It asked for the last conversation of the folder.</param>
 /// <param name="Omitted">Names of the ones that are not kept: with a secret, or that this version does not know and so cannot tell where they end.</param>
-public sealed record CommandFlags(List<string> Keep, List<string> Omitted, string? Model, string? Folder);
+public sealed record CommandFlags(List<string> Keep, List<string> Omitted, string? Model, string? Folder, bool Last = false);
 
 /// <summary>
 /// The options a person opened a CLI with, so that its terminal comes back with the same ones. The tables were taken from the --help of each program:
@@ -67,7 +68,7 @@ public static partial class Flags
             if (o.Kind == Kind.Unknown && (o.Values.Count > 0 || Secrets.IsName(o.Name)) || o.Kind == Kind.Keep && Private(o)) omitted.Add(o.Name);
             else if (o.Kind is Kind.Keep or Kind.Permission or Kind.Unknown) keep.AddRange(o.Words);
         var folder = options.LastOrDefault(o => o.Kind == Kind.Folder)?.Values.FirstOrDefault() ?? (cli == "opencode" ? loose.FirstOrDefault(Directory.Exists) : null);
-        return new(keep, [.. omitted.Distinct()], options.LastOrDefault(o => o.Kind == Kind.Model)?.Values.FirstOrDefault(), folder);
+        return new(keep, [.. omitted.Distinct()], options.LastOrDefault(o => o.Kind == Kind.Model)?.Values.FirstOrDefault(), folder, options.Any(o => o.Kind == Kind.Ours && o.Name is "--continue" or "-c" or "--last" && o.Kind == Kind.Ours));
     }
 
     /// <summary>

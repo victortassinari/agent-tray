@@ -143,7 +143,8 @@ public sealed partial class Hub : IDisposable
             {
                 if (LiveOf(s) is not { } l) continue;
                 if (l.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
-                if (Learn(s, l)) SaveSaved();
+                if (l is { Sure: true, Blank: true } && s.SessionId is not null) { s.SessionId = null; changed = true; SaveSaved(); }
+                if (Learn(s, l) | s.Blank != (s.Blank = l.Blank)) SaveSaved();
             }
         }
         if (!_closing) _ = Task.Run(() => Approve(live));
@@ -190,7 +191,7 @@ public sealed partial class Hub : IDisposable
     }
 
     private string? _written;
-    internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}|{string.Join('\0', s.Flags ?? [])}").Order());
+    internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}|{s.Blank}|{string.Join('\0', s.Flags ?? [])}").Order());
 
     private static string KeyOf(SavedSession s) => $"{s.Id}|{s.Cli}|{s.SessionId}|{s.Folder}".ToLowerInvariant();
     private static bool Same(SavedSession a, SavedSession b) => a.Id == b.Id || a.Cli == b.Cli && a.Host == b.Host && (a.SessionId is not null && a.SessionId == b.SessionId
@@ -210,7 +211,7 @@ public sealed partial class Hub : IDisposable
         var found = new SavedSession
         {
             Id = l.TrayId ?? $"p{l.Pid}", Name = NameOf(l), Cli = l.Cli, Folder = l.Folder, SessionId = l.SessionId, Group = GroupOf(l.Folder), Account = l.Account,
-            Permission = PermissionOf(l.Args), Model = l.Said.Model,
+            Permission = PermissionOf(l.Args), Model = l.Said.Model, Blank = l.Blank,
         };
         Learn(found, l);
         return found;
@@ -289,7 +290,7 @@ public sealed partial class Hub : IDisposable
             {
                 lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; }
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
-                var resume = s.SessionId is not null || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
+                var resume = s.SessionId is not null || s.Blank || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
                 if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); continue; }
                 try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); opened.Add(s); }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); failed[s.Id] = e.Message; }
@@ -343,6 +344,7 @@ public sealed partial class Hub : IDisposable
             }
             else
             {
+                if (s is { Blank: true, SessionId: null }) fresh = true;
                 if (s.Cli == "claude" && !fresh && !Recent.Exists(s.Folder, s.SessionId)) (fresh, fork, s.SessionId) = (true, false, null);
                 var (exe, left) = (Cli.Get(s.Cli).Find() ?? "", new List<string>());
                 var args = Flags.Open(Cli.Get(s.Cli), s.OpenedBy is null ? s.Flags : null, s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork, a => Desktop.Current.Fits(exe, a), left);
@@ -544,7 +546,7 @@ public sealed partial class Hub : IDisposable
                 var s = r.Session ?? throw new ArgumentException("session");
                 _ = Cli.Get(s.Cli);
                 s.Id = Store.NewId();
-                (s.OpenedBy, s.Asleep, s.Flags, s.Omitted) = (by?.Who, false, null, null);
+                (s.OpenedBy, s.Asleep, s.Flags, s.Omitted, s.Blank) = (by?.Who, false, null, null, false);
                 if (by is not null)
                 {
                     if (s.Group.Length == 0) s.Group = by.Group;
