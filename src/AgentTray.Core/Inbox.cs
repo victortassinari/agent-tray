@@ -4,6 +4,9 @@ using System.Text.Json;
 
 namespace AgentTray.Core;
 
+/// <summary>The courier read the text and will never send it, as when it looks like it has a password. The message says why. Trying again is no use: only another text goes.</summary>
+internal sealed class CourierRefused(string why) : InvalidOperationException(why);
+
 /// <summary>Talks to whatsapp-agent-courier, which carries the messages of WhatsApp and Telegram.</summary>
 public sealed class Courier(string folder, Store store)
 {
@@ -32,7 +35,8 @@ public sealed class Courier(string folder, Store store)
 
     /// <summary>
     /// Sends one message, to a conversation or as the answer to a message: then the courier takes it back to the account and the conversation it came
-    /// from, which is the only way to reach someone who is not in its list. False when it was refused.
+    /// from, which is the only way to reach someone who is not in its list. False when it was refused; <see cref="CourierRefused"/> when it says that the
+    /// text is the reason. By voice it is always false: the same goes in writing.
     /// </summary>
     public async Task<bool> Say(string agent, string project, string? to, string? answers, string text, bool voice)
     {
@@ -42,7 +46,9 @@ public sealed class Courier(string folder, Store store)
         if (r.Code is 0 or 3) return true; // 3: the courier has it, and sends it when it can
         var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
         store.Log($"courier {(voice ? "speak" : "notify")}: exit {r.Code}");
-        return r.Code == 1 || voice ? false : throw new InvalidOperationException(why);
+        if (voice) return false;
+        if (r.Error.StartsWith("REFUSED")) throw new CourierRefused(why);
+        return r.Code == 1 ? false : throw new InvalidOperationException(why);
     }
 
     /// <summary>Shows on received messages that an agent read them, or finished: "read" or "done".</summary>

@@ -241,10 +241,13 @@ public sealed class Agent
             var part = voice ? a.Text : Courier.Split(a.Text).FirstOrDefault() ?? "";
             try
             {
-                var sent = part.Length == 0 || await Reply!(a.To, part, voice);
+                bool sent;
+                var why = "";
+                try { sent = part.Length == 0 || await Reply!(a.To, part, voice); }
+                catch (CourierRefused e) { (sent, why) = (false, $" ({e.Message})"); } // for good: the ones behind it do not wait for this one
                 if (!sent && !voice)
                 {
-                    Note("error", $"The answer was refused by the courier: {Short(a.Text, 200)}");
+                    Note("error", $"The answer was refused by the courier{why}: {Short(a.Text, 200)}");
                     if (!a.Receipt) { Track(a, "failed", "the courier refused the answer"); Warn(a.To, Notices.Refused); }
                 }
                 var over = false;
