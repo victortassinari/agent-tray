@@ -226,6 +226,8 @@ public sealed class AgentState
     /// <summary>What the owner gave today beyond the limit, and up to where they already heard that it is near.</summary>
     public long Extra { get; set; }
     public long Near { get; set; }
+    /// <summary>When the owner heard that this agent has little room in its conversations.</summary>
+    public DateTimeOffset Tight { get; set; }
     public Dictionary<string, int> Messages { get; set; } = [];
     public List<QueuedMessage> Queue { get; set; } = [];
     /// <summary>Written, and not sent yet: an answer that cost a run is not lost because the courier was off.</summary>

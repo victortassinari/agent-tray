@@ -21,6 +21,7 @@ while ($null -ne ($line = $in.ReadLine())) {
     elseif ($text -match 'end helper') { Tasks @(); Say @{ type = 'result'; result = 'helper ended' }; Say @{ type = 'result'; result = 'its news' } }
     elseif ($text -match 'spend') { Say @{ type = 'result'; result = 'spent'; usage = @{ input_tokens = 2500; output_tokens = 2500 } } }
     elseif ($text -match 'three seconds') { Say @{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash' }) } }; Start-Sleep 3; Say @{ type = 'result'; result = 'rested'; usage = @{ input_tokens = 10 } } }
+    elseif ($text -match 'heavy') { Say @{ type = 'assistant'; message = @{ model = 'm'; content = @(@{ type = 'text'; text = 'ok' }); usage = @{ input_tokens = 2; cache_read_input_tokens = 120000 } } }; Say @{ type = 'result'; result = 'ok'; modelUsage = @{ m = @{ contextWindow = 200000 } } } }
     elseif ($text -match 'freeze') { Say @{ type = 'assistant'; message = @{ content = @(@{ type = 'tool_use'; name = 'Bash' }) } }; Start-Sleep 60 }
     else { Say @{ type = 'result'; result = "answer to $text"; usage = @{ input_tokens = 10 } } }
 }
