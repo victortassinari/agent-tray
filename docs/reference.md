@@ -54,7 +54,8 @@ It never happens while the terminal works, waits for an answer or an approval, h
 while anything of its own goes on: a command or a monitor in the background, a helper, a program it started, a schedule, a goal. What cannot be read counts as a reason to stay
 open, and `agent-tray.log` says the reason. One limit: a text typed and not sent, with the cursor moved back to its start, looks like a suggestion of the CLI.
 
-It works in Claude Code, Codex, opencode, Qwen Code and Grok, on Windows and Linux. Antigravity, terminals on another computer and macOS stay open.
+It works in Claude Code, Codex, opencode, Qwen Code and Grok, on Windows and Linux. Antigravity, terminals on another computer and macOS stay open. Codex and opencode keep
+a service of their own running, shared by all their terminals: Agent Tray does not end it.
 
 To keep one always open: `atray open --keep-open`, `atray edit <id> --hibernate off`, or the option in its window. Terminals from before this version stay open until
 you turn it on. For all of them: `atray settings hibernate off`, or a number of minutes.
