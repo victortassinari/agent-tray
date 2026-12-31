@@ -112,6 +112,7 @@ public sealed partial class Hub
                     var (status, background, _) = _terminals.OnScreen(l);
                     lock (_seen) _seen[l.Pid] = (l.Started, background || status is "working" or "waiting");
                 }
+                _terminals.Settle(live);
                 lock (_seen) foreach (var gone in _seen.Keys.Where(p => !live.Any(l => l.Pid == p)).ToList()) _seen.Remove(gone);
                 _nextSeen = DateTime.UtcNow.AddSeconds(9);
             }

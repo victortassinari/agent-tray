@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 namespace AgentTray.Core;
 
 /// <summary>A conversation as its CLI recorded it.</summary>
-public sealed record Conversation(string Id, DateTime Created, DateTime Updated);
+public sealed record Conversation(string Id, DateTime Created, DateTime Updated)
+{
+    /// <summary>Its title and how it began, when the CLI records them.</summary>
+    public string[] Names { get; init; } = [];
+}
 
 /// <summary>
 /// Finds which conversation is in each terminal, to resume that one and not just the last of the folder. Grok and Qwen Code record it by
@@ -50,6 +54,52 @@ public sealed partial class Conversations(string? home = null)
             s.SessionId = c?.Id ?? asked ?? s.SessionId;
         }
     }
+
+    /// <summary>
+    /// With several terminals of a CLI in one folder, <see cref="Assign"/> only guesses. What is on the screen of each one tells: the last words of its
+    /// conversation, or its title. Two that were swapped change places. <paramref name="last"/> gives the last answer of a conversation.
+    /// </summary>
+    internal void Settle(List<LiveSession> live, Func<string, string, string?> last)
+    {
+        foreach (var group in live.Where(s => s.Cli is "codex" or "opencode" or "agy" && s.Remote is null).GroupBy(s => (s.Cli, Folder: Plain(s.Folder))).Where(g => g.Count() > 1))
+        {
+            var since = group.Min(s => s.Started).ToUniversalTime().AddSeconds(-2);
+            var mine = group.Select(s => s.SessionId).ToHashSet();
+            var talks = Recorded(group.Key.Cli, group.Key.Folder).Where(c => c.Updated >= since || mine.Contains(c.Id)).ToList();
+            Match([.. group], talks.ToDictionary(c => c.Id, c =>
+            {
+                if (!_words.TryGetValue(c.Id, out var w) || w.Updated != c.Updated) _words[c.Id] = w = (c.Updated, [.. c.Names, last(group.Key.Cli, c.Id) ?? ""]);
+                return w.Words;
+            }));
+        }
+    }
+
+    private readonly Dictionary<string, (DateTime Updated, string[] Words)> _words = [];
+
+    internal static void Match(List<LiveSession> terminals, Dictionary<string, string[]> words)
+    {
+        var pairs = terminals.SelectMany(s => { var screen = Bare(s.Seen); return words.Select(w => (Terminal: s, Id: w.Key, Score: w.Value.Sum(x => Shown(screen, x)))); }).Where(p => p.Score > 0).ToList();
+        while (pairs.Count > 0)
+        {
+            var best = pairs.MaxBy(p => p.Score);
+            var rivals = pairs.Where(p => p != best && (p.Terminal == best.Terminal || p.Id == best.Id)).ToList();
+            pairs.RemoveAll(p => p.Terminal == best.Terminal || p.Id == best.Id);
+            if (rivals.Any(p => p.Score == best.Score) || best.Terminal.SessionId == best.Id) continue; // it does not tell one from the other, or it is already right
+            foreach (var other in terminals.Where(s => s.SessionId == best.Id)) other.SessionId = best.Terminal.SessionId;
+            best.Terminal.SessionId = best.Id;
+        }
+    }
+
+    /// <summary>How much of a text is on a screen: its beginning or its end, whatever the screen did to its lines.</summary>
+    private static int Shown(string screen, string text)
+    {
+        var t = Bare(text);
+        if (t.Length < 4) return 0;
+        var size = Math.Min(t.Length, 60);
+        return screen.Contains(t[..size]) || screen.Contains(t[^size..]) ? size : 0;
+    }
+
+    private static string Bare(string s) => new([.. s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant)]);
 
     /// <summary>The conversation the command line asks for. A fork starts another one.</summary>
     internal static string? IdIn(List<string> args)
@@ -108,13 +158,19 @@ public sealed partial class Conversations(string? home = null)
     {
         var (file, queries) = cli switch
         {
-            "codex" => (Newest(Path.Combine(_home, ".codex"), "state_*.sqlite"), new[] { "select id, cwd, created_at, updated_at from threads where source <> 'exec' and source not like '{%' order by updated_at desc limit 200" }),
+            "codex" => (Newest(Path.Combine(_home, ".codex"), "state_*.sqlite"), new[]
+            {
+                "select id, cwd, created_at, updated_at, title, name from threads where source <> 'exec' and source not like '{%' order by updated_at desc limit 200",
+                "select id, cwd, created_at, updated_at from threads where source <> 'exec' and source not like '{%' order by updated_at desc limit 200",
+            }),
             "opencode" => (Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(_home, ".local", "share"), "opencode", "opencode.db"), new[]
             {
+                "select id, directory, time_created, time_updated, title from session_v2 where parent_id is null order by time_updated desc limit 200",
+                "select id, directory, time_created, time_updated, title from session where parent_id is null order by time_updated desc limit 200",
                 "select id, directory, time_created, time_updated from session_v2 where parent_id is null order by time_updated desc limit 200",
                 "select id, directory, time_created, time_updated from session where parent_id is null order by time_updated desc limit 200",
             }),
-            "agy" => (Path.Combine(_home, ".gemini", "antigravity-cli", "conversation_summaries.db"), new[] { "select conversation_id, workspace_uris, last_modified_time, last_modified_time from conversation_summaries where nesting_depth = 0 order by last_modified_time desc limit 200" }),
+            "agy" => (Path.Combine(_home, ".gemini", "antigravity-cli", "conversation_summaries.db"), new[] { "select conversation_id, workspace_uris, last_modified_time, last_modified_time, title from conversation_summaries where nesting_depth = 0 order by last_modified_time desc limit 200", "select conversation_id, workspace_uris, last_modified_time, last_modified_time from conversation_summaries where nesting_depth = 0 order by last_modified_time desc limit 200" }),
             _ => (null, []),
         };
         if (file is null || !File.Exists(file)) return [];
@@ -124,7 +180,7 @@ public sealed partial class Conversations(string? home = null)
         if (_cache.TryGetValue(key, out var known) && known.Stamp == stamp) return known.Found;
         var rows = queries.Select(q => Sqlite.Read(file, q)).FirstOrDefault(r => r is { Count: > 0 });
         if (rows is null) return known.Found ?? [];
-        var found = rows.Where(r => Id().IsMatch(r[0]) && Folders(r[1]).Any(f => Plain(f) == folder)).Select(r => new Conversation(r[0], Time(r[2]), Time(r[3]))).ToList();
+        var found = rows.Where(r => Id().IsMatch(r[0]) && Folders(r[1]).Any(f => Plain(f) == folder)).Select(r => new Conversation(r[0], Time(r[2]), Time(r[3])) { Names = r[4..] }).ToList();
         _cache[key] = (stamp, found);
         return found;
     }

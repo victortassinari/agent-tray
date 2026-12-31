@@ -25,6 +25,8 @@ public sealed class LiveSession
     public bool Ready { get; set; }
     /// <summary>Its turn is over, and something it started goes on: a command, a monitor.</summary>
     public bool Background { get; set; }
+    /// <summary>What was on its screen the last time it was looked at. Not for Claude Code, that writes down what is needed.</summary>
+    public string Seen { get; set; } = "";
     private CommandFlags? _said;
     /// <summary>What its command line says.</summary>
     internal CommandFlags Said => _said ??= Flags.Of(Cli, Args);
@@ -91,7 +93,7 @@ public sealed class Terminals(Store store)
         // What an agent of ours runs is shown as the agent, not as a terminal.
         if (Desktop.Ancestors(p.Pid, all).Contains(Environment.ProcessId)) return null;
         var parents = cli.Id != "claude" ? [] : Desktop.Ancestors(p.Pid, all).Take(6).Where(all.ContainsKey).Select(Desktop.Current.Details).OfType<ProcDetails>().Select(x => x.Args);
-        return new() { Pid = p.Pid, Cli = cli.Id, Folder = Flags.Of(cli.Id, args).Folder is { } own ? Path.GetFullPath(own, d.Folder) : d.Folder, Args = args, SessionId = cli.Id == "claude" ? Conversations.IdIn(args) : null, TrayId = d.TrayId, Started = d.Started, ConfigFolder = d.ConfigFolder, Account = Accounts.Of(d.ConfigFolder, parents) };
+        return new() { Pid = p.Pid, Cli = cli.Id, Folder = Flags.Of(cli.Id, args).Folder is { } own ? Path.GetFullPath(own, d.Folder) : d.Folder, Args = args, SessionId = cli.Id == "claude" ? Conversations.IdIn(args) : null, TrayId = d.TrayId, Started = d.Started, ConfigFolder = d.ConfigFolder, Account = cli.Id == "claude" ? Accounts.Of(d.ConfigFolder, parents) : null };
     }
 
     /// <summary>Claude Code writes the name, id and status of each session in a small file.</summary>
@@ -133,8 +135,12 @@ public sealed class Terminals(Store store)
     internal (string? Status, bool Background, string Text) OnScreen(LiveSession l)
     {
         var text = Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid);
+        l.Seen = text;
         return (ScreenState.Read(l.Cli, text), ScreenState.Background(l.Cli, text), text);
     }
+
+    private readonly Answers _answers = new();
+    internal void Settle(List<LiveSession> live) => _conversations.Settle(live, (cli, id) => _answers.Last(cli, id, null));
 
     // ---------------------------------------------------------------- opening
 
@@ -146,7 +152,7 @@ public sealed class Terminals(Store store)
         var remote = s.Host is not null;
         if (!remote && !Directory.Exists(s.Folder)) throw new InvalidOperationException($"The folder does not exist: {s.Folder}");
         var (exe, args) = remote ? Remote.Prepare(store, s, [.. cliArgs])
-            : Accounts.Through(s.Account, s.Cli, Cli.Get(s.Cli).Find() ?? throw new InvalidOperationException($"{Cli.Get(s.Cli).Label} was not found in PATH."), cliArgs);
+            : Accounts.Through(s.Cli == "claude" ? s.Account : null, s.Cli, Cli.Get(s.Cli).Find() ?? throw new InvalidOperationException($"{Cli.Get(s.Cli).Label} was not found in PATH."), cliArgs);
         await Clear(s.Id);
         Desktop.Current.OpenTerminal(store, s.Id, $"{TitleOf(s.Name)} {Mark(s.Id)}", remote ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : s.Folder, exe, args, environment);
         for (var i = 0; i < 300; i++)

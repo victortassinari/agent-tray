@@ -120,12 +120,18 @@ public static partial class Flags
                     values.Add(args[i]);
                 }
             if (k.Takes == '=' && values.Count == 0) continue;
+            // `--add-dir ../a "fix the build"`: the program takes the message for one more value. It is still the message.
+            while (k.Takes is '*' or '?' && values.Count > 0 && Message(values[^1])) { values.RemoveAt(values.Count - 1); words.RemoveAt(words.Count - 1); }
+            if (k.Takes == '*' && values.Count == 0) continue;
             // Written here at each opening.
             if (cli == "codex" && k.Kind == Kind.Keep && values is ["check_for_update_on_startup=false"]) continue;
             r.Add(new(name, k.Kind, words, values));
         }
         return (r, loose);
     }
+
+    /// <summary>Words with spaces between them that are neither a rule, as Bash(git *), nor settings, nor a path.</summary>
+    private static bool Message(string v) => v.Any(char.IsWhiteSpace) && !v.Contains('(') && !v.StartsWith('{') && !Path.Exists(v);
 
     private static bool Private(Option o) => o.Name != "--remote-auth-token-env" && o.Values.Count > 0 && (Secrets.IsName(o.Name)
         || o.Values.Any(v => !Path.Exists(v) && !Number().IsMatch(v) && (Secrets.Hide(v) != v || o.Name is "--mcp-config" or "--settings" or "--agents" or "-c" or "--config" && Environments().IsMatch(v))));

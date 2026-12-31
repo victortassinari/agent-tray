@@ -33,6 +33,43 @@ public sealed class ConversationTests : IDisposable
     }
 
     [Fact]
+    public void The_screen_tells_which_conversation_is_in_each_terminal_of_a_folder()
+    {
+        LiveSession With(string? id, string screen) { var t = Terminal("codex", 10, 0); (t.SessionId, t.Seen) = (id, screen); return t; }
+        // The one that was opened first was the last one to be written to: the guess swapped them.
+        var (a, b, c) = (With(B, "> fix the\n  cart\n* The cart now adds\n  up. Anything else?"), With(A, "* Prices are read from\n the new table\n  shop · Prices"), With(C, "nothing known"));
+        Dictionary<string, string[]> words = new() { [A] = ["fix the cart", "The cart now adds up. Anything else?"], [B] = ["Prices", "Prices are read from the new table"], [C] = ["", "ok"] };
+        Conversations.Match([a, b, c], words);
+        Assert.Equal((A, B, C), (a.SessionId, b.SessionId, c.SessionId));
+        Conversations.Match([a, b, c], words);
+        Assert.Equal((A, B, C), (a.SessionId, b.SessionId, c.SessionId));
+        // The same words in both tell nothing: what was there stays.
+        var (d, e) = (With(A, "all done here"), With(B, "all done here"));
+        Conversations.Match([d, e], new() { [A] = ["All done here"], [B] = ["All done here"] });
+        Assert.Equal((A, B), (d.SessionId, e.SessionId));
+        // One that moved to a conversation nobody had.
+        var f = With(A, "a brand new subject");
+        Conversations.Match([f, With(B, "")], new() { [A] = ["old"], [C] = ["A brand new subject"] });
+        Assert.Equal(C, f.SessionId);
+    }
+
+    [Fact]
+    public void Two_swapped_terminals_of_Codex_change_places_with_what_it_records()
+    {
+        Database(".codex/state_5.sqlite", "create table threads (id text, cwd text, created_at integer, updated_at integer, title text, name text, source text)",
+            $"insert into threads values ('{A}', 'C:\\code\\shop', {Seconds(3)}, {Seconds(9)}, 'fix the cart', null, 'cli'), ('{B}', 'C:\\code\\shop', {Seconds(2)}, {Seconds(8)}, 'read the prices', 'Prices of the shop', 'cli')");
+        var (first, second) = (Terminal("codex", 10, 0), Terminal("codex", 11, 1));
+        var talks = new Conversations(_home);
+        talks.Fill([first, second], []);
+        Assert.Equal((B, A), (first.SessionId, second.SessionId));
+        (first.Seen, second.Seen) = ("› fix the cart", "gpt · Prices of the shop");
+        talks.Settle([first, second], (_, _) => null);
+        Assert.Equal((A, B), (first.SessionId, second.SessionId));
+        talks.Fill([first, second], []);
+        Assert.Equal((A, B), (first.SessionId, second.SessionId));
+    }
+
+    [Fact]
     public void One_terminal_gets_the_conversation_it_is_in_even_an_old_one()
     {
         var t = Terminal("codex", 10, 0);

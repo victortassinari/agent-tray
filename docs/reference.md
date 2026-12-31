@@ -45,6 +45,23 @@ Agent Tray starts when you sign in. For the computer to come back by itself afte
 
 If another program also reopens terminals at startup, turn one of the two off.
 
+### The options it was opened with
+
+A terminal also comes back with the other options of its command line (`--add-dir`, `--effort`, `-c key=value`, `--permission-mode plan`...), as they were written, whoever
+opened it: Agent Tray, you in a tab of Windows Terminal, or another program. The same happens when it wakes from hibernation. `atray --json list` shows them in `flags`.
+
+These are not repeated, and their names are in `omitted`, in the log and in the message after a restart:
+
+- an option with a password, a key or a token, or settings with `env` or `headers` written in the command line itself. Put them in a file and give its path;
+- an option that this version does not know, when something comes after it: it could be your first message, which is never kept;
+- in Codex, opencode and Qwen Code on Windows, a value with quotes, `&`, `%`, `;` or the like, because they start from a script that would change it.
+
+What belongs only to that first time (`--worktree`, `--fork-session`, `--image`, the first message) is not repeated either. An environment variable that you set by hand before
+opening is not seen, and so does not come back.
+
+Tabs that were in one window of Windows Terminal come back as separate windows, one for each. On Windows, what runs inside WSL is not seen: it is neither in the list nor
+brought back.
+
 ## Hibernation
 
 A new terminal that nobody uses for 30 minutes is closed, to give its memory back, and shows as asleep. Its conversation stays, and a message, a task or opening
