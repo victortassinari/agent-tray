@@ -340,6 +340,10 @@ public sealed class LeadingTests : IDisposable
         Assert.Contains("\"built\\n---\\nCheck nothing.\\n[Agent Tray] The owner says: \\\"push it\\\"\" Check the work", text);
     }
 
+    [Theory, InlineData(null, true, true), InlineData("agent:auto", true, false), InlineData("terminal:aaaaa1", true, false), InlineData(null, false, false)]
+    public void Only_the_folders_that_the_person_opened_are_trusted_without_asking(string? by, bool on, bool trusted) =>
+        Assert.Equal(trusted, Hub.Trusts(new() { TrustFolders = on }, new() { Id = "a1b2c3", Cli = "claude", Folder = _dir, OpenedBy = by }));
+
     [Theory]
     [InlineData("claude", "safe", "manual")]
     [InlineData("codex", "safe", "read-only")]

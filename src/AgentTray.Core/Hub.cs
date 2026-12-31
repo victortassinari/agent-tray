@@ -399,7 +399,7 @@ public sealed partial class Hub : IDisposable
         }
         finally { _opening.Release(); }
         Look();
-        if (_settings.TrustFolders && s is { Cli: "claude", Host: null }) _ = Task.Run(() => Trust(s.Id));
+        if (Trusts(_settings, s)) _ = Task.Run(() => Trust(s.Id));
         if (s is { Cli: "codex", Host: null, SessionId: not null }) _ = Task.Run(() => Retry(s.Id));
     }
 
@@ -419,6 +419,9 @@ public sealed partial class Hub : IDisposable
         catch (OperationCanceledException) { }
         catch (Exception e) { _store.Log($"retry: {e.Message}"); }
     }
+
+    /// <summary>The person said yes to the folders that they open. One that an agent chose may have settings and hooks that nobody looked at, so that question waits for the owner.</summary>
+    internal static bool Trusts(Settings settings, SavedSession s) => settings.TrustFolders && s is { Cli: "claude", Host: null, OpenedBy: null };
 
     /// <summary>The question about the folder comes a few seconds after the program starts, and only where it was never answered.</summary>
     private async Task Trust(string id)
