@@ -202,6 +202,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
             Item(r.V.Saved ? Texts.T("Edit", "Editar") : Texts.T("Keep in Agent Tray", "Guardar no Agent Tray"), MaterialIconKind.PencilOutline, () => Dialog(new SessionDialog(_state, r.V)));
             if (r.V.HasBrowser) Item(Texts.T("Open its browser", "Abrir o navegador dele"), MaterialIconKind.Web, () => Send(new() { Command = "browser", Id = r.V.Id }));
             if (r.V.Host is null) Item(Texts.T("Open folder", "Abrir a pasta"), MaterialIconKind.FolderOutline, () => { OpenFolder(r.V.Folder); return Task.CompletedTask; });
+            if (r.V.Status == "working") Item(Texts.T("Stop", "Parar"), MaterialIconKind.StopCircleOutline, () => Send(new() { Command = "stop", Id = r.V.Id }));
             if (r.V.Managed) Item(Texts.T("Close the terminal", "Fechar o terminal"), MaterialIconKind.Close, () => Send(new() { Command = "close", Id = r.V.Id }));
             if (r.V.Saved) Item(Texts.T("Remove from Agent Tray", "Tirar do Agent Tray"), MaterialIconKind.PinOffOutline, () => Send(new() { Command = "forget", Id = r.V.Id }, Texts.T("Removed. The conversation itself is kept.", "Removida. A conversa continua guardada.")));
         }

@@ -96,11 +96,14 @@ public sealed partial class Courier(string folder, Store store)
     internal async Task<bool> Notify(string project, string? to, string? answers, string text, bool now) => await Hand(project, to, answers, text, now) != Handover.Refused;
 
     /// <summary>Asks for an approval, or answers about one, and tells whether it is already there. It throws when it did not go out: <see cref="CourierRefused"/> when it never will.</summary>
-    internal async Task<Handover> Hand(string project, string? to, string? answers, string text, bool now)
+    internal async Task<Handover> Hand(string project, string? to, string? answers, string text, bool now, IReadOnlyList<(string Label, string Answer)>? buttons = null)
     {
         var where = answers is not null ? new[] { "--reply-to", answers } : ["--to", to!];
-        Task<(int Code, string Output, string Error)> Give(string? how) => Run(Client(["--agent", Approvals.Signature, "--project", project, "notify", .. where, .. how is null ? [] : new[] { how }, "--", text]), TimeSpan.FromMinutes(2));
+        string[] touch = [.. (buttons ?? []).SelectMany(b => new[] { "--button", $"{b.Label.Replace('=', ' ')}={b.Answer}" })];
+        Task<(int Code, string Output, string Error)> Give(string? how) => Run(Client(["--agent", Approvals.Signature, "--project", project, "notify", .. where, .. how is null ? [] : new[] { how }, .. touch, "--", text]), TimeSpan.FromMinutes(2));
         var r = await Give(now ? "--now" : null);
+        // Without buttons, the text still says how to answer.
+        if (touch.Length > 0 && r.Code == 2 && r.Error.Contains("unrecognized arguments") && r.Error.Contains("--button") || touch.Length > 0 && r.Code == 4 && r.Error.Contains("Button ")) { touch = []; r = await Give(now ? "--now" : null); }
         if (r.Code == 2 && r.Error.Contains("unrecognized arguments: --now")) r = await Give("--urgent"); // a courier from before that
         if (r.Code is 0 or 3) return r.Code == 0 ? Handover.Sent : Handover.Later;
         if (Hopeless(r.Code, r.Error) && r.Error.StartsWith("REFUSED")) return Handover.Refused;
@@ -202,7 +205,7 @@ internal readonly record struct Incoming(string Account, string Conversation, st
         if (Get("id") is not { } id || Get("conversation") is not { } conversation) return null;
         var authority = Get("authority") is "owner" or "execute" or "read" or "guest" ? Get("authority") : null;
         var text = (Get("text") ?? "").Trim().ToLowerInvariant();
-        var command = authority is "owner" or "execute" && text is "/stop" or "/new" or "/status" ? text : null;
+        var command = authority is "owner" or "execute" && !text.Any(char.IsWhiteSpace) && text.Split('@')[0] is var said && (said is "/stop" or "/parar" or "/new" or "/status") ? said == "/parar" ? "/stop" : said : null;
         var to = e.TryGetProperty("for", out var f) && f.ValueKind == JsonValueKind.Object && f.TryGetProperty("agent", out var a) && a.GetString() is { Length: > 0 } name && name != "*" ? name : null;
         return new(Get("account") ?? "", conversation, authority, command, to, to is not null && f.TryGetProperty("project", out var j2) ? j2.GetString() : null, Get("text") ?? "", new()
         {

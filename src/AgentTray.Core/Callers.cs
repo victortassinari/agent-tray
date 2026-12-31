@@ -128,6 +128,11 @@ public sealed partial class Hub
                     || !n.Routes.Select(x => (x.Account, x.Conversation, x.Agent, x.Permission)).SequenceEqual(_settings.Routes.Select(x => (x.Account, x.Conversation, x.Agent, x.Permission))))
                     throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, changes this setting.");
                 break;
+            case "stop":
+                bool agent;
+                lock (_lock) agent = _agents.ContainsKey(r.Id ?? "");
+                if (!agent) Terminal(r.Id ?? "");
+                break;
             case "quit" or "startup": Needs(Permissions.Full, "Agent Tray itself"); break;
         }
     }

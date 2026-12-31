@@ -43,6 +43,9 @@ internal sealed partial class Approvals(Store store)
     internal required Func<ApprovalConfig?> Where { get; init; }
     /// <summary>Project that signs it, message it answers (null: a new one), text, and whether it breaks the quiet hours. It throws when it did not go out.</summary>
     internal required Func<string, string?, string, bool, Task<Handover>> Send { get; init; }
+    /// <summary>The same for a new message with buttons: what each one shows, and the answer that touching it writes. Null when there are none.</summary>
+    internal Func<string, string, bool, IReadOnlyList<(string Label, string Answer)>, Task<Handover>>? SendButtons { get; init; }
+    private Task<Handover> Touch(string project, string text, bool now, List<(string, string)> buttons) => buttons.Count > 0 && SendButtons is not null ? SendButtons(project, text, now, buttons) : Send(project, null, text, now);
     internal Func<LiveSession, string> NameOf { get; init; } = l => l.Name ?? l.Folder;
     internal Func<LiveSession, string> Screen { get; init; } = _ => "";
     /// <summary>The same terminal now, or null when it ended.</summary>
@@ -108,12 +111,14 @@ internal sealed partial class Approvals(Store store)
             if (a.OnlyNo is { } no) _open.Remove(no);
         }
     }
+    /// <summary>The open ones, for the panel.</summary>
+    internal List<(string Id, string Who)> Open { get { lock (_lock) return [.. _open.Values.Distinct().Select(a => (a.OnlyNo ?? a.Id, a.Who))]; } }
     internal int Count { get { lock (_lock) return _open.Values.Distinct().Count(); } }
 
     // ---------------------------------------------------------------- asking
 
     /// <summary>What a person reads is what is there: nothing invisible.</summary>
-    private static string Clean(string text) => string.Concat(text.ReplaceLineEndings("\n").EnumerateRunes().Select(r =>
+    internal static string Clean(string text) => string.Concat(text.ReplaceLineEndings("\n").EnumerateRunes().Select(r =>
         r.Value is not ('\n' or Secrets.Broken or Secrets.Hidden) && Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
             or UnicodeCategory.ParagraphSeparator or UnicodeCategory.PrivateUse ? "·" : r.ToString()));
 
@@ -149,9 +154,9 @@ internal sealed partial class Approvals(Store store)
 
     [GeneratedRegex("`{3,}")] private static partial Regex Ticks();
     /// <summary>Three together would end the block where the text is, and what comes after them would look like words of Agent Tray.</summary>
-    private static string Apart(string text) => Ticks().Replace(text, m => string.Join<char>('·', m.Value));
+    internal static string Apart(string text) => Ticks().Replace(text, m => string.Join<char>('·', m.Value));
     /// <summary>One at the edge would join the three of the block.</summary>
-    private static string Block(string part) => $"```{(part.StartsWith('`') ? " " : "")}{part}{(part.EndsWith('`') ? " " : "")}```";
+    internal static string Block(string part) => $"```{(part.StartsWith('`') ? " " : "")}{part}{(part.EndsWith('`') ? " " : "")}```";
 
     /// <summary>What is too long for messages goes whole in a file, and here only how it begins. Null when it did not go, or is not certain to be there.</summary>
     private async Task<string?> InFile(string id, string body, bool now)
@@ -202,7 +207,10 @@ internal sealed partial class Approvals(Store store)
             var end = i == parts.Count - 1;
             var text = $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{(end ? Foot() : More(i))}";
             Handover how;
-            try { how = await Send(Project(end && a.CanAllow ? a.Id : no), null, text, now); }
+            // The text says it all: the buttons only write the same answer.
+            List<(string, string)> buttons = !end ? [] : [.. a.CanAllow ? [(Texts.T("✅ Approve", "✅ Aprovar"), $"{Texts.T("approve", "aprovar")} {a.Id}")] : Array.Empty<(string, string)>(),
+                .. a.CanAllow || a.OnScreen ? [(Texts.T("🚫 Deny", "🚫 Negar"), $"{Texts.T("deny", "negar")} {no}")] : Array.Empty<(string, string)>()];
+            try { how = await Touch(Project(end && a.CanAllow ? a.Id : no), text, now, buttons); }
             catch (Exception e) when (i > 0 && e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
             {
                 store.Log($"approval {a.Id}: part {i + 1} of {parts.Count} did not go out: {e.Message}");
@@ -432,7 +440,10 @@ internal sealed partial class Approvals(Store store)
             var end = i == parts.Count;
             if (end && together) break;
             var body = end ? $"{head}\n{Last()}" : $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}{(i == parts.Count - 1 && together ? "\n" + Last() : "")}";
-            var how = await Send(end || together && i == parts.Count - 1 ? project : before, null, body, false);
+            var last = end || together && i == parts.Count - 1;
+            List<(string, string)> buttons = !last ? [] : [.. a.Options.Keys.Order().Where(k => k > 0).Take(7).Select(k => ($"{k}. {Agent.Short(Hidden(c.Options[k - 1].Label).ReplaceLineEndings(" "), 34)}", $"{a.Id} {k}")),
+                .. esc is null ? Array.Empty<(string, string)>() : [($"0. {Agent.Short(Hidden(esc).ReplaceLineEndings(" "), 34)}", $"{a.Id} 0")]];
+            var how = await Touch(last ? project : before, body, false, buttons);
             // What was not seen cannot be chosen there: a part that waits for its time may come after the list.
             if (how == Handover.Later && !end && !(together && i == parts.Count - 1)) NoChoice();
             if (how != Handover.Refused) continue;
