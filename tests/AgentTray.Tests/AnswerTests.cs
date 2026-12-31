@@ -98,6 +98,57 @@ public sealed class AnswerTests : IDisposable
         Assert.Equal(["long", "brief"], tried);
     }
 
+    // ---------------------------------------------------------------- the answers of an agent
+
+    private static QueuedMessage To(string id, string who) => new() { Id = id, From = who, Reply = true };
+
+    [Fact]
+    public async Task A_conversation_that_cannot_be_reached_now_does_not_hold_the_others_and_keeps_its_order()
+    {
+        var (said, off) = (new List<string>(), true);
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Enabled = false }))
+        {
+            RetryAfter = TimeSpan.FromMilliseconds(20),
+            Reply = (m, text, _) => { if (off && m.From == "phone/ana") throw new InvalidOperationException("off"); lock (said) said.Add($"{m.From} {text}"); return Task.FromResult(true); },
+        };
+        a.Say(To("m1", "phone/ana"), "one");
+        a.Say(To("m2", "phone/ana"), "two");
+        a.Say(To("m3", "phone/team"), "three");
+        a.Say(To("m4", "phone/team"), "four");
+        await Until(() => said.Count == 2);
+        Assert.Equal(["phone/team three", "phone/team four"], said);
+        off = false;
+        await Until(() => said.Count == 4);
+        Assert.Equal(["phone/ana one", "phone/ana two"], said[2..]);
+        await Until(() => Steps("m2") == "answered");
+        Assert.Empty(Store.Read(_store.PathOf("agents", "helper", "state.json"), FileJson.Default.AgentState).Answers);
+        a.Say(To("m5", "phone/ana"), "five"); // its line ended, and begins again
+        await Until(() => said.Count == 5);
+    }
+
+    [Fact]
+    public async Task Only_a_few_answers_leave_at_the_same_time()
+    {
+        var (now, most, ended, gate, count) = (0, 0, 0, new TaskCompletionSource(), new Lock());
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Enabled = false }))
+        {
+            Reply = async (_, _, _) =>
+            {
+                lock (count) most = Math.Max(most, ++now);
+                await gate.Task;
+                lock (count) { now--; ended++; }
+                return true;
+            },
+        };
+        for (var i = 0; i < 10; i++) a.Say(To($"m{i}", $"phone/p{i}"), "hi");
+        await Until(() => now == Agent.Senders);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(Agent.Senders, most);
+        gate.SetResult();
+        await Until(() => ended == 10);
+        Assert.Equal(Agent.Senders, most);
+    }
+
     private static bool HasPython()
     {
         if (Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") is not { } python) return false;

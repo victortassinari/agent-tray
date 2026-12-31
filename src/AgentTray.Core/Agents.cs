@@ -45,7 +45,11 @@ public sealed class Agent
     }
 
     private sealed class Handed(string text, List<QueuedMessage> messages) { public string Text => text; public List<QueuedMessage> Messages => messages; public bool Taken; }
-    private Task _sending = Task.CompletedTask;
+    /// <summary>What sends the answers of each conversation: one that cannot go now does not hold the others.</summary>
+    private readonly Dictionary<string, Task> _sending = [];
+    /// <summary>How many programs of the courier it runs at once to send them.</summary>
+    internal const int Senders = 3;
+    private readonly SemaphoreSlim _senders = new(Senders);
 
     public string Folder { get; }
     public string Id { get; }
@@ -194,7 +198,9 @@ public sealed class Agent
                     if (!lane.Loop.IsCompleted) Hand(key, lane);
                     else if (_lanes.Values.Count(l => !l.Loop.IsCompleted) < Lanes) lane.Loop = Task.Run(() => Work(key, lane));
                 }
-            if (_sending.IsCompleted && _state.Answers.Count > 0 && Reply is not null) _sending = Task.Run(Send);
+            if (Reply is null) return;
+            foreach (var to in _state.Answers.Select(a => a.To.From).Distinct().ToList())
+                if (!_sending.TryGetValue(to, out var going) || going.IsCompleted) _sending[to] = Task.Run(() => Send(to));
         }
     }
 
@@ -236,17 +242,17 @@ public sealed class Agent
         Wake();
     }
 
-    /// <summary>One at a time and in order. What was already sent of a long answer is not sent again.</summary>
-    private async Task Send()
+    /// <summary>The answers of one conversation, one at a time and in order. What was already sent of a long one is not sent again.</summary>
+    private async Task Send(string to)
     {
         var wait = RetryAfter;
         while (true)
         {
-            Answer a;
+            Answer? a;
             lock (_lock)
             {
-                if (_state.Answers.Count == 0) { _sending = Task.CompletedTask; return; }
-                a = _state.Answers[0];
+                a = _state.Answers.FirstOrDefault(x => x.To.From == to);
+                if (a is null) { _sending.Remove(to); return; }
             }
             var voice = a.Voice && a.Text.Length <= 1000;
             var part = voice ? a.Text : Courier.Split(a.Text).FirstOrDefault() ?? "";
@@ -254,8 +260,11 @@ public sealed class Agent
             {
                 bool sent;
                 var why = "";
+                // Only while it sends: one that waits to try again takes the place of nobody.
+                await _senders.WaitAsync();
                 try { sent = part.Length == 0 || await Reply!(a.To, part, voice); }
                 catch (CourierRefused e) { (sent, why) = (false, $" ({e.Message})"); } // for good: the ones behind it do not wait for this one
+                finally { _senders.Release(); }
                 if (!sent && !voice)
                 {
                     Note("error", $"The answer was refused by the courier{why}: {Short(a.Text, 200)}");
