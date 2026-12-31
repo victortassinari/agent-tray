@@ -156,6 +156,31 @@ public sealed class ReturnTests : IDisposable
         Assert.Equal(2, Queue("two"));
     }
 
+    // ---------------------------------------------------------------- started from inside a session
+
+    [Fact]
+    public void What_identifies_the_session_that_started_it_is_not_given_to_the_terminals()
+    {
+        const string Swap = "/home/ana/.claude-swap-backup/sessions/2-ana_example.com";
+        Dictionary<string, string?> Changes(Dictionary<string, string> now, Dictionary<string, string> lasting, bool windows) => Inherited.Changes(n => now.GetValueOrDefault(n), n => lasting.GetValueOrDefault(n), windows);
+        Dictionary<string, string> inside = new() { ["CLAUDECODE"] = "1", ["AGENT_TRAY_ID"] = "a1b2c3", ["CLAUDE_CONFIG_DIR"] = Swap, ["PATH"] = "x" };
+
+        var gone = Changes(inside, [], true);
+        Assert.Equal(["AGENT_TRAY_ID", "CLAUDECODE", "CLAUDE_CONFIG_DIR"], gone.Keys.Order(StringComparer.Ordinal));
+        Assert.All(gone.Values, Assert.Null);
+        Assert.Equal(3, Changes(inside, [], false).Count);
+
+        // What the person set for good comes back, or stays.
+        Assert.Equal("D:/claude", Changes(inside, new() { ["CLAUDE_CONFIG_DIR"] = "D:/claude" }, true)["CLAUDE_CONFIG_DIR"]);
+        inside["CLAUDE_CONFIG_DIR"] = "D:/claude";
+        Assert.DoesNotContain("CLAUDE_CONFIG_DIR", Changes(inside, new() { ["CLAUDE_CONFIG_DIR"] = "D:/claude" }, true).Keys);
+        Assert.DoesNotContain("CLAUDE_CONFIG_DIR", Changes(inside, [], false).Keys); // it may come from the shell of the person
+
+        // Not from inside a session: nothing changes.
+        Assert.Empty(Changes(new() { ["CLAUDE_CONFIG_DIR"] = "D:/claude" }, [], true));
+        Assert.Equal(["CLAUDE_CONFIG_DIR"], Changes(new() { ["CLAUDE_CONFIG_DIR"] = Swap }, [], true).Keys);
+    }
+
     [Fact]
     public void A_list_from_before_has_nobody_missing() => Assert.Empty(JsonSerializer.Deserialize("""{"boot":5,"sessions":[{"id":"a1b2c3"}]}""", FileJson.Default.OpenSnapshot)!.Missing);
 }

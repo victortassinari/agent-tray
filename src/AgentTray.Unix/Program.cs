@@ -17,6 +17,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Inherited.Clean();
         var store = new Store();
         // One per user and per data folder. The system lets go of the file however the program ends.
         FileStream only;

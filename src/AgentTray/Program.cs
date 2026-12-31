@@ -15,6 +15,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        Inherited.Clean();
         Store = new Store();
         // One per user and per data folder.
         using var only = new Mutex(true, $"Local\\AgentTray-{Store.KeyOf(Store.Folder)}", out var first);
