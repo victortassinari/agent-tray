@@ -259,9 +259,10 @@ try
         }
         case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
-        case "window" or "trust" or "type" or "screen" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window" or "trust" or "retry" or "type" or "screen" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
+        case "retry": return OperatingSystem.IsWindows() && Native.Retry(int.Parse(Needs(1))) ? 0 : 1;
         case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1;
         case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1;
         case "caret": return OperatingSystem.IsWindows() ? PrintText(Native.Caret(int.Parse(Needs(1)))) : 1;

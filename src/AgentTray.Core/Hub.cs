@@ -333,6 +333,24 @@ public sealed partial class Hub : IDisposable
         finally { _opening.Release(); }
         Look();
         if (_settings.TrustFolders && s is { Cli: "claude", Host: null }) _ = Task.Run(() => Trust(s.Id));
+        if (s is { Cli: "codex", Host: null, SessionId: not null }) _ = Task.Run(() => Retry(s.Id));
+    }
+
+    /// <summary>The service of Codex holds a conversation for a while after its window closed, and the screen would wait for a key forever.</summary>
+    private async Task Retry(string id)
+    {
+        try
+        {
+            for (var (i, tries) = (0, 0); i < 240; i++)
+            {
+                await Task.Delay(5000, _end.Token);
+                if (_terminals.Scan().FirstOrDefault(l => l.TrayId == id) is not { } live) { if (i > 5) return; continue; }
+                if (_terminals.OnScreen(live).Status is "idle" or "working") { if (tries > 0) _store.Log($"terminal {id}: Codex gave the conversation back after {tries} tries"); return; }
+                if (Desktop.Current.Retry(_terminals.Find(id), live.Pid)) tries++;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { _store.Log($"retry: {e.Message}"); }
     }
 
     /// <summary>The question about the folder comes a few seconds after the program starts, and only where it was never answered.</summary>

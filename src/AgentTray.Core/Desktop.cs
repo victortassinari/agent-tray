@@ -32,6 +32,8 @@ public abstract class Desktop
     public abstract void Type(nint window, int pid, string line);
     /// <summary>Says yes if Claude Code is asking whether to trust the folder. False: it is not asking, or this system cannot tell.</summary>
     public virtual bool Trust(nint window, int pid) => false;
+    /// <summary>Codex says that another app holds the conversation: tries again. False when that is not on its screen.</summary>
+    public virtual bool Retry(nint window, int pid) => false;
     /// <summary>Whether <see cref="Screen"/> works here.</summary>
     public virtual bool ReadsScreen => true;
     /// <summary>What the terminal shows now, or nothing where this system cannot tell.</summary>
@@ -134,9 +136,13 @@ public sealed class WindowsDesktop : Desktop
     private static Process Helper(string what, int pid, params string[] more) => Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "atray.exe"), [what, pid.ToString(), .. more])
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(false), StandardOutputEncoding = System.Text.Encoding.UTF8 })!;
 
-    public override bool Trust(nint window, int pid)
+    public override bool Retry(nint window, int pid) => Did("retry", pid);
+
+    public override bool Trust(nint window, int pid) => Did("trust", pid);
+
+    private static bool Did(string what, int pid)
     {
-        using var p = Helper("trust", pid);
+        using var p = Helper(what, pid);
         if (p.WaitForExit(10_000)) return p.ExitCode == 0;
         p.Kill();
         return false;

@@ -38,7 +38,9 @@ public static partial class ScreenState
     }
 
     /// <summary>Codex does not take a message here: each letter is a command.</summary>
-    [GeneratedRegex("This conversation is open in another app")] private static partial Regex Elsewhere();
+    [GeneratedRegex(@"This conversation is open in another app\s+r to retry")] private static partial Regex Elsewhere();
+
+    public static bool HeldElsewhere(string screen) => screen.Split('\n').Where(l => l.Trim().Length > 0).TakeLast(8).Any(Elsewhere().IsMatch);
     [GeneratedRegex(@"\b\d+ background terminals? running\b")] private static partial Regex CodexBackground();
     [GeneratedRegex(@"^\s*[▾▸▴▹▿]\s*Tasks \d+")] private static partial Regex GrokTasks();
     [GeneratedRegex(@"\b\d+ shells?\b")] private static partial Regex Shells();
