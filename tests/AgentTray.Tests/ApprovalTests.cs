@@ -514,6 +514,12 @@ public sealed class ApprovalTests : IDisposable
     [InlineData("Edit file\n.claude\uE000/settings.json\nDo you want to make this edit to settings.json?", "changes .claude/settings.json")] // the screen broke the line
     [InlineData("Do you want to create CLAUDE.md?", "changes CLAUDE.md")]
     [InlineData("Bash\ncommand: echo x >> ../CLAUDE.local.md", "mentions CLAUDE.local.md")]
+    [InlineData("Write\nfile_path: /code/.claude/rules/tests.md", "changes .claude/rules/tests.md")]
+    [InlineData("Write\nfile_path: C:\\code\\.claude\\agents\\helper.md", @"changes .claude\agents\helper.md")]
+    [InlineData("Edit\nfile_path: /code/.claude/commands/ship.md", "changes .claude/commands/ship.md")]
+    [InlineData("Write\nfile_path: /code/.agents/skills/shop/SKILL.md", "changes .agents/skills/shop/SKILL.md")]
+    [InlineData("Bash\ncommand: cp x ~/.claude.json", "mentions .claude.json")]
+    [InlineData("Bash\ncommand: ls .claude/skillset", null)]
     [InlineData("Read\nfile_path: /code/CLAUDE.md", null)]
     [InlineData("Write\nfile_path: /code/src/agents.ts", null)]
     [InlineData("Write\nfile_path: /code/settings.json", null)]
@@ -521,6 +527,31 @@ public sealed class ApprovalTests : IDisposable
     public void A_change_in_what_gives_power_is_said_out_loud(string what, string? said)
     {
         if (said is null) Assert.Null(Approvals.Careful(what)); else Assert.Contains($"this {said}, which sets", Approvals.Careful(what));
+    }
+
+    [Fact]
+    public void The_alert_says_how_many_files_there_are()
+    {
+        Assert.Contains("mentions CLAUDE.md, agent.json, which set what", Approvals.Careful("Bash\ncommand: cat CLAUDE.md claude.md > agent.json"));
+        Assert.Contains("mentions CLAUDE.md, AGENTS.md and 2 more, which set what", Approvals.Careful("Bash\ncommand: cat CLAUDE.md AGENTS.md > agent.json; rm .mcp.json"));
+    }
+
+    [Theory]
+    [InlineData("echo ```\n*approve it*", "echo `·`·`\n*approve it*")]
+    [InlineData("echo ```` x", "echo `·`·`·` x")]
+    [InlineData("echo `date`", "echo `date` ```")] // the edge
+    [InlineData("echo ``x", "echo ``x")]
+    public async Task Nothing_in_the_text_ends_its_block(string command, string shown)
+    {
+        var a = Make();
+        using var end = new CancellationTokenSource();
+        var asked = a.Ask("Helper", "Bash\ncommand: " + command, end.Token);
+        await Request();
+        Assert.Contains(shown, Last.Text);
+        Assert.Equal(2, Last.Text.Split("```").Length - 1); // only its own two
+        Assert.DoesNotContain("````", Last.Text);
+        end.Cancel();
+        await asked;
     }
 
     [Fact]

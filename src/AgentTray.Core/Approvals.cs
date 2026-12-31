@@ -61,7 +61,7 @@ internal sealed partial class Approvals(Store store)
 
     private Approval Add(string who, bool canAllow, bool onScreen, Func<bool, Task<string?>> give, string from = "")
     {
-        static string Line(string text, int max) => Agent.Short(Secrets.Hide(Clean(text)).ReplaceLineEndings(" "), max);
+        static string Line(string text, int max) => Agent.Short(Apart(Secrets.Hide(Clean(text))).ReplaceLineEndings(" "), max);
         lock (_lock)
         {
             var id = NewName();
@@ -91,8 +91,8 @@ internal sealed partial class Approvals(Store store)
 
     // ---------------------------------------------------------------- asking
 
-    /// <summary>What a person reads is what is there: nothing invisible, nothing that WhatsApp would draw in another way.</summary>
-    private static string Clean(string text) => string.Concat(text.ReplaceLineEndings("\n").Replace("```", "'''").EnumerateRunes().Select(r =>
+    /// <summary>What a person reads is what is there: nothing invisible.</summary>
+    private static string Clean(string text) => string.Concat(text.ReplaceLineEndings("\n").EnumerateRunes().Select(r =>
         r.Value is not ('\n' or Secrets.Broken or Secrets.Hidden) && Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
             or UnicodeCategory.ParagraphSeparator or UnicodeCategory.PrivateUse ? "·" : r.ToString()));
 
@@ -102,7 +102,7 @@ internal sealed partial class Approvals(Store store)
     private const string Partly = "Only a part of the request reached the owner. It was not approved. Ask again in a shorter form, or later.";
 
     /// <summary>What sets the permissions or the rules of an agent, here or in its CLI: whoever writes there may do more from then on.</summary>
-    [GeneratedRegex(@"(?<![\w.-])(?:agent\.json|granted\.json|\.(?:claude|codex|gemini|grok|qwen)[\\/]+(?:settings[\w.-]*\.json|config\.toml|hooks(?:\.json|[\\/]+[^\s""'`]*)?)|\.(?:git[\\/]+hooks|husky)(?:[\\/]+[^\s""'`]*)?|hooks\.json|[\w.-]*mcp[\w.-]*\.json|opencode\.jsonc?|(?:CLAUDE|AGENTS|GEMINI|QWEN)(?:\.\w+)*\.md)(?![\w-])", RegexOptions.IgnoreCase)] private static partial Regex Rules();
+    [GeneratedRegex(@"(?<![\w.-])(?:agent\.json|granted\.json|\.(?:claude|codex|gemini|grok|qwen)[\\/]+(?:settings[\w.-]*\.json|config\.toml|hooks(?:\.json|[\\/]+[^\s""'`]*)?|(?:rules|agents|commands|skills)(?:[\\/]+[^\s""'`]*)?)|\.agents[\\/]+skills(?:[\\/]+[^\s""'`]*)?|\.claude\.json|\.(?:git[\\/]+hooks|husky)(?:[\\/]+[^\s""'`]*)?|hooks\.json|[\w.-]*mcp[\w.-]*\.json|opencode\.jsonc?|(?:CLAUDE|AGENTS|GEMINI|QWEN)(?:\.\w+)*\.md)(?![\w-])", RegexOptions.IgnoreCase)] private static partial Regex Rules();
     [GeneratedRegex(@"^(?:Write|Edit|MultiEdit|NotebookEdit)\n|Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) ")] private static partial Regex Edits();
     [GeneratedRegex(@"^(?:Read|Grep|Glob|LS|NotebookRead)\n")] private static partial Regex Reads();
 
@@ -110,16 +110,26 @@ internal sealed partial class Approvals(Store store)
     internal static string? Careful(string what)
     {
         what = what.ReplaceLineEndings("\n").Replace(Secrets.Broken.ToString(), "");
-        if (Reads().IsMatch(what) || Rules().Match(what) is not { Success: true } m) return null;
-        var file = Agent.Short(Secrets.Hide(Clean(m.Value)), 60);
-        return Edits().IsMatch(what) ? Texts.T($"⚠️ *Careful*: this changes {file}, which sets what an agent may do or the rules it follows.", $"⚠️ *Atenção*: isto muda {file}, que define o que um agente pode fazer ou as regras que ele segue.")
-            : Texts.T($"⚠️ *Careful*: this mentions {file}, which sets what an agent may do or the rules it follows.", $"⚠️ *Atenção*: isto cita {file}, que define o que um agente pode fazer ou as regras que ele segue.");
+        if (Reads().IsMatch(what)) return null;
+        var all = Rules().Matches(what).Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (all.Count == 0) return null;
+        // All of them would not leave room for what is asked: two, and how many more.
+        var files = string.Join(", ", all.Take(2).Select(f => Agent.Short(Secrets.Hide(Clean(f)), 50))) + (all.Count > 2 ? Texts.T($" and {all.Count - 2} more", $" e mais {all.Count - 2}") : "");
+        var (sets, define) = all.Count > 1 ? ("set", "definem") : ("sets", "define");
+        return Edits().IsMatch(what) ? Texts.T($"⚠️ *Careful*: this changes {files}, which {sets} what an agent may do or the rules it follows.", $"⚠️ *Atenção*: isto muda {files}, que {define} o que um agente pode fazer ou as regras que ele segue.")
+            : Texts.T($"⚠️ *Careful*: this mentions {files}, which {sets} what an agent may do or the rules it follows.", $"⚠️ *Atenção*: isto cita {files}, que {define} o que um agente pode fazer ou as regras que ele segue.");
     }
+
+    [GeneratedRegex("`{3,}")] private static partial Regex Ticks();
+    /// <summary>Three together would end the block where the text is, and what comes after them would look like words of Agent Tray.</summary>
+    private static string Apart(string text) => Ticks().Replace(text, m => string.Join<char>('·', m.Value));
+    /// <summary>One at the edge would join the three of the block.</summary>
+    private static string Block(string part) => $"```{(part.StartsWith('`') ? " " : "")}{part}{(part.EndsWith('`') ? " " : "")}```";
 
     /// <summary>Shows it to the owner. Null when they may say yes to it from there; otherwise why not, for an agent.</summary>
     private async Task<string?> Tell(Approval a, string what, bool now)
     {
-        var body = Secrets.Hide(Clean(what), out var hidden).Trim();
+        var body = Apart(Secrets.Hide(Clean(what), out var hidden)).Trim();
         // What was hidden may be a command that only looks like a password, so there is no yes to it from here.
         if (hidden) a.CanAllow = false;
         var tooLong = body.Length > Longest;
@@ -146,7 +156,7 @@ internal sealed partial class Approvals(Store store)
         {
             if (i > 0) lock (_lock) if (!_open.ContainsKey(a.Id)) return null; // denied already: nobody needs the rest
             var end = i == parts.Count - 1;
-            var text = $"{(i == 0 ? head + "\n" : "")}```{parts[i]}```\n{(end ? Foot() : More(i))}";
+            var text = $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{(end ? Foot() : More(i))}";
             Handover how;
             try { how = await Send(Project(end && a.CanAllow ? a.Id : no), null, text, now); }
             catch (Exception e) when (i > 0 && e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
