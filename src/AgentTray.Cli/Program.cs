@@ -40,7 +40,7 @@ const string help = """
       atray new-agent <name> [--new-group "Name of the WhatsApp group"] [the options of edit-agent]
                                                    with --new-group, creates the group too, and what is written there wakes the agent
       atray edit-agent <agent> [--name N] [--about text] [--group G] [--cli C] [--model M] [--effort E] [--permission P]
-                       [--account A] [--timeout minutes] [--enabled on|off] [--browser on|off] [--browser-port N]
+                       [--account A] [--timeout minutes] [--enabled on|off] [--browser on|off] [--browser-port N] [--browser-keep-open on|off]
                        [--conversation <courier conversation> --project <courier project>]
                        [--service on|off] [--messages-per-day 40] [--tokens-per-day 500000] [--limit-text text]
                                                    --service: for customers. It only talks: no files, commands or your settings
@@ -48,7 +48,7 @@ const string help = """
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop | new <agent>                     stops what it is doing; starts another conversation
       atray activity <agent>                       what it did lately
-      atray browser <agent or group:Name> [--hide] its own browser
+      atray browser <agent or group:Name> [--hide|--close]  its own browser; closed, it keeps the logins
 
     WhatsApp and Telegram (with whatsapp-agent-courier)
       atray routes                                 every conversation, and the agent that answers it
@@ -63,7 +63,7 @@ const string help = """
 
     Groups
       atray groups
-      atray group <name> [--rename N] [--color #7C4DFF] [--folder F]... [--browser on|off] [--remove]
+      atray group <name> [--rename N] [--color #7C4DFF] [--folder F]... [--browser on|off] [--browser-keep-open on|off] [--remove]
 
     --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running, 3 not finished (wait).
     """;
@@ -127,7 +127,7 @@ void List(StateView s)
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
 }
 
-string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group"];
+string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group"];
 
 void Change(AgentConfig c)
 {
@@ -144,6 +144,7 @@ void Change(AgentConfig c)
     c.Enabled = Switch("--enabled") ?? c.Enabled;
     if (Switch("--browser") is { } on) (c.Browser ??= new()).Enabled = on;
     if (Option("--browser-port") is { } port) (c.Browser ??= new()).Port = int.TryParse(port, out var p) ? p : throw new ArgumentException("--browser-port is a number.");
+    if (Switch("--browser-keep-open") is { } keep) (c.Browser ??= new()).KeepOpen = keep;
     if (Option("--conversation") is { } talk) { if (Clear(talk) is null) c.Inbox = null; else (c.Inbox ??= new()).Conversation = talk; }
     if (Option("--project") is { } project && c.Inbox is not null) c.Inbox.Project = project;
     if (Switch("--service") is { } service) (c.Service ??= new()).Enabled = service;
@@ -281,7 +282,7 @@ try
         case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Words(2) }));
         case "stop": return Print(await Ask(new() { Command = "stop", Id = Needs(1) }));
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
-        case "browser": return Print(await Ask(new() { Command = "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
+        case "browser": return Print(await Ask(new() { Command = args.Contains("--close") ? "close-browser" : "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
         case "routes":
         {
             var r = await Ask(new() { Command = "conversations" });
@@ -307,7 +308,7 @@ try
         }
         case "group":
         {
-            Known(2, "--rename", "--color", "--folder", "--browser", "--remove");
+            Known(2, "--rename", "--color", "--folder", "--browser", "--browser-keep-open", "--remove");
             var name = Needs(1);
             var s = (await State()).Settings;
             var g = s.Groups.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -319,6 +320,7 @@ try
             var folders = args.Select((a, i) => a == "--folder" && i + 1 < args.Length ? args[i + 1] : null).OfType<string>().ToList();
             if (folders.Count > 0) g.Folders = [.. folders.Where(f => f.Length > 0).Select(Path.GetFullPath)];
             if (Switch("--browser") is { } on) (g.Browser ??= new()).Enabled = on;
+            if (Switch("--browser-keep-open") is { } keep) (g.Browser ??= new()).KeepOpen = keep;
             return Print(await Ask(new() { Command = "settings", Settings = s, Text = old, Id = g.Name }));
         }
         case "settings":

@@ -50,6 +50,13 @@ public abstract class Desktop
     public abstract string? FindBrowser();
     /// <summary>The window of the browser started with this argument, or 0.</summary>
     public abstract nint BrowserWindow(string profileArgument);
+    /// <summary>Asks the browser started with this argument to end by itself, as a person would: what it keeps is saved.</summary>
+    public virtual void CloseBrowser(string profileArgument)
+    {
+        if (BrowserWindow(profileArgument) is < 0 and var h) using (var p = Process.Start("/bin/kill", ["-TERM", (-h).ToString()])) p.WaitForExit(5000);
+    }
+    /// <summary>What its windows show, and whether the person has one of them in front. A system that cannot tell says that it is in front.</summary>
+    public virtual (string Titles, bool InFront) BrowserUse(string profileArgument) => ("", true);
 
     public abstract bool StartsWithComputer { get; set; }
 
@@ -200,8 +207,14 @@ public sealed class WindowsDesktop : Desktop
         return new[] { @"Google\Chrome\Application\chrome.exe", @"Microsoft\Edge\Application\msedge.exe" }.SelectMany(t => roots.Select(r => Path.Combine(r, t))).FirstOrDefault(File.Exists);
     }
 
-    public override nint BrowserWindow(string profileArgument) => Native.Windows(BrowserClass)
-        .FirstOrDefault(w => w.Title.Length > 0 && Details(w.Pid)?.Args.Contains(profileArgument, StringComparer.OrdinalIgnoreCase) == true)?.Handle ?? 0;
+    private IEnumerable<Native.Window> BrowserWindows(string profileArgument) => Native.Windows(BrowserClass).Where(w => w.Title.Length > 0 && Details(w.Pid)?.Args.Contains(profileArgument, StringComparer.OrdinalIgnoreCase) == true);
+    public override nint BrowserWindow(string profileArgument) => BrowserWindows(profileArgument).FirstOrDefault()?.Handle ?? 0;
+    public override void CloseBrowser(string profileArgument) { foreach (var w in BrowserWindows(profileArgument).ToList()) Native.Close(w.Handle); }
+    public override (string Titles, bool InFront) BrowserUse(string profileArgument)
+    {
+        var all = BrowserWindows(profileArgument).ToList();
+        return (string.Join('\n', all.Select(w => w.Title).Order()), all.Any(w => w.Handle == Native.InFront()));
+    }
 
     public override bool StartsWithComputer
     {

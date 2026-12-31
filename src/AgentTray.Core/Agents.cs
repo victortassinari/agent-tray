@@ -5,9 +5,13 @@ using System.Text.Json;
 
 namespace AgentTray.Core;
 
+/// <summary>A run of an agent: its process, the message it works on and the most it may do for it.</summary>
+internal readonly record struct AgentRun(int Pid, QueuedMessage For, string Permission, bool Talks);
+
 /// <summary>
 /// An agent: a folder with rules, skills and an agent.json. It has no process while it waits: each request runs the CLI once, resuming the same
-/// conversation, and the program ends with the answer.
+/// conversation, and the program ends with the answer. Each conversation has its own line, so none waits for another; and what arrives in one that is at
+/// work is handed to it right there, when the CLI can take it.
 /// </summary>
 public sealed class Agent
 {
@@ -16,18 +20,38 @@ public sealed class Agent
     private readonly Lock _lock = new();
     private readonly AgentState _state;
     private readonly LinkedList<ActivityEntry> _activity = [];
-    private Process? _running;
-    private bool _stopped;
-    private string? _runningFrom;
-    private QueuedMessage? _runningFor;
-    private Task _loop = Task.CompletedTask;
+    /// <summary>How many conversations it works on at once. The others wait, and are told.</summary>
+    internal const int Lanes = 3;
+    private readonly Dictionary<string, Lane> _lanes = [];
+    private readonly Dictionary<string, DateTimeOffset> _told = [];
+
+    /// <summary>One conversation at work. Everything here is under the lock.</summary>
+    private sealed class Lane
+    {
+        public Task Loop = Task.CompletedTask;
+        public Process? Process;
+        /// <summary>The message it works on now.</summary>
+        public QueuedMessage? For;
+        public string Doing = "", Permission = "";
+        public bool Stopped;
+        /// <summary>It takes no more messages: they wait for the next run.</summary>
+        public bool Closed = true;
+        /// <summary>The conversation was left behind: it ends with this answer, whatever still goes on.</summary>
+        public bool Leaving;
+        /// <summary>What was handed to it and has no answer yet.</summary>
+        public readonly List<Handed> Open = [];
+        public Func<string, Task<bool>>? Send;
+        public DateTimeOffset Since, Heard;
+    }
+
+    private sealed class Handed(string text, List<QueuedMessage> messages) { public string Text => text; public List<QueuedMessage> Messages => messages; public bool Taken; }
     private Task _sending = Task.CompletedTask;
 
     public string Folder { get; }
     public string Id { get; }
     public AgentConfig Config { get; private set; } = new();
     public string? Problem { get; private set; }
-    public string Doing { get; private set; } = "";
+    public string Doing { get { lock (_lock) return string.Join(" · ", _lanes.Values.Where(l => l.Process is not null).Select(l => l.Doing).Where(d => d.Length > 0).Distinct()); } }
     /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
     public Func<QueuedMessage, string, bool, Task<bool>>? Reply { get; set; }
     /// <summary>Asks the owner about something it needs approval for. Null when it may, or why not. Not set: whatever needs approval is refused.</summary>
@@ -44,6 +68,8 @@ public sealed class Agent
     internal Func<string, bool> Pending { get; set; } = _ => false;
     /// <summary>For the tests: answers in place of the CLI.</summary>
     internal Func<string, Task<string>>? Pretend { get; init; }
+    /// <summary>For the tests: another program in place of the CLI.</summary>
+    internal Func<string, string?, RunCommand>? Fake { get; init; }
     /// <summary>How long until an answer that did not go out is tried again.</summary>
     internal TimeSpan RetryAfter { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -54,17 +80,24 @@ public sealed class Agent
         _state = Store.Read(_stateFile, FileJson.Default.AgentState);
         LoadActivity();
         Reload();
+        foreach (var (key, m) in _state.Behind)
+            // Whoever waits in the queue there is told the same by its own run.
+            if (!_state.Queue.Any(q => q.Begun && SessionKey(q) == key))
+                _state.Queue.Insert(0, new() { Id = $"cut-{Guid.NewGuid():n}", From = m.From, Permission = m.Permission, Guest = m.Guest, Reply = m.Reply, Answers = m.Answers ?? m.Id, At = DateTimeOffset.Now, Text = Cut });
+        if (_state.Behind.Count > 0) { _state.Behind.Clear(); Save(); }
     }
 
-    public bool Working { get { lock (_lock) return _running is not null; } }
-    /// <summary>What runs now: its process, the message it works on and the most it may do for it. Null when it is resting.</summary>
-    internal (int Pid, QueuedMessage For, string Permission, bool Talks)? Running
+    internal const string Cut = "[Agent Tray: the computer or the program stopped while something that you had started was still running in the background: a helper, a command or a monitor. It no longer runs. See what is already done, start again what is missing, and tell how it ended. If nothing is missing, answer [silent].]";
+
+    public bool Working { get { lock (_lock) return _lanes.Values.Any(l => l.Process is not null); } }
+    /// <summary>What runs now. Nothing when it is resting.</summary>
+    internal List<AgentRun> Runs
     {
         get
         {
             lock (_lock)
-                return _running is null || _runningFor is not { } m ? null
-                    : (_running.Id, m, m.Permission is { } p && Permissions.Rank(p) < Permissions.Rank(Reach) ? Permissions.Clean(p) : Reach, OnlyTalks(m.Permission));
+                return [.. _lanes.Values.Where(l => l is { Process: not null, For: not null }).Select(l => new AgentRun(l.Process!.Id, l.For!,
+                    l.For!.Permission is { } p && Permissions.Rank(p) < Permissions.Rank(Reach) ? Permissions.Clean(p) : Reach, OnlyTalks(l.For.Permission)))];
         }
     }
     /// <summary>What it may do, with what its own options for the CLI give it.</summary>
@@ -102,7 +135,6 @@ public sealed class Agent
             _state.Queue.Add(m);
             Save();
             Track(m, "queued");
-            if (!_loop.IsCompleted) Receive(m, Received.Busy);
         }
         Wake();
         return true;
@@ -111,36 +143,80 @@ public sealed class Agent
     /// <summary>A step of a message of a conversation, in the record. What was asked at the computer, and the news of a task, are not one.</summary>
     internal void Track(QueuedMessage m, string what, string? why = null) { if (m.Reply && m.Answers is null) _store.Trail.Put(m, what, Id, why); }
 
-    /// <summary>Tells a conversation that its message arrived: once for all that is waiting from there. Under the lock.</summary>
-    private void Receive(QueuedMessage m, string text)
+    /// <summary>
+    /// Nobody waits in silence: who wrote hears that the message arrived, then every ten minutes that it is still being worked on, and whether it looks
+    /// stuck. Called every few seconds.
+    /// </summary>
+    internal void Overdue(DateTimeOffset now)
     {
-        // The news of a task come from a terminal: nobody in the conversation wrote them.
-        if (ReceivedAfter() <= TimeSpan.Zero || !m.Reply || m.Answers is not null || !_state.Queue.Contains(m)) return;
-        var mine = _state.Queue.Where(x => x.Reply && x.From == m.From && x.Answers is null).ToList();
-        var told = mine.Any(x => x.Received);
-        foreach (var x in mine) x.Received = true;
-        if (!told) _state.Answers.Add(new() { To = m, Text = text, At = DateTimeOffset.Now, Receipt = true });
-        Save();
+        var said = false;
+        lock (_lock)
+        {
+            // The news of a task come from a terminal: nobody in the conversation wrote them.
+            foreach (var talk in _state.Queue.Where(m => m.Reply && m.Answers is null).GroupBy(m => m.From).ToList())
+            {
+                var last = talk.Last();
+                var lane = _lanes.GetValueOrDefault(SessionKey(last)) is { Loop.IsCompleted: false } l ? l : null;
+                var told = _told.GetValueOrDefault(talk.Key);
+                var waited = now - talk.Min(m => m.At);
+                string? text = null;
+                if (ReceivedAfter() is var after && after > TimeSpan.Zero && talk.Any(m => !m.Received && now - m.At >= after) && now - told >= Between)
+                {
+                    text = lane is null ? Received.Busy : lane.Open.Any(h => h.Taken && h.Messages.Contains(last)) || !lane.Open.Any(h => h.Taken) ? Received.Slow : Received.Step((int)(now - lane.Since).TotalMinutes);
+                    foreach (var m in talk) m.Received = true;
+                }
+                else if (Config.Enabled && Problem is null && waited >= Long && now - told >= Long && !talk.Any(m => m.Warned))
+                    text = Received.Still((int)waited.TotalMinutes, lane is null || Serves ? 0 : (int)(now - lane.Heard).TotalMinutes);
+                if (text is null) continue;
+                _told[talk.Key] = now;
+                _state.Answers.Add(new() { To = last, Text = text, At = now, Receipt = true });
+                said = true;
+            }
+            if (said) Save();
+        }
+        if (said) Wake();
     }
 
-    private async Task ReceiveLater(QueuedMessage m, CancellationToken answered)
-    {
-        if (ReceivedAfter() is var after && after <= TimeSpan.Zero) return;
-        var left = after - (DateTimeOffset.Now - m.At);
-        try { await Task.Delay(left > TimeSpan.Zero ? left : TimeSpan.Zero, answered); } catch (OperationCanceledException) { return; }
-        lock (_lock) if (!answered.IsCancellationRequested) Receive(m, Received.Slow);
-        Wake();
-    }
+    /// <summary>The time between two notices about messages that keep coming, and about the same wait.</summary>
+    internal static readonly TimeSpan Between = TimeSpan.FromMinutes(1), Long = TimeSpan.FromMinutes(10);
 
-    /// <summary>Starts working on the queue, if there is one and nothing is running.</summary>
+    /// <summary>Starts working on the conversations that wait, and hands what arrived to the ones at work.</summary>
     public void Wake()
     {
         lock (_lock)
         {
-            if (_loop.IsCompleted && _state.Queue.Count > 0 && Config.Enabled && Problem is null) _loop = Task.Run(Work);
+            if (Config.Enabled && Problem is null && !_quit)
+                foreach (var key in _state.Queue.Select(SessionKey).Distinct().ToList())
+                {
+                    if (!_lanes.TryGetValue(key, out var lane)) _lanes[key] = lane = new();
+                    if (!lane.Loop.IsCompleted) Hand(key, lane);
+                    else if (_lanes.Values.Count(l => !l.Loop.IsCompleted) < Lanes) lane.Loop = Task.Run(() => Work(key, lane));
+                }
             if (_sending.IsCompleted && _state.Answers.Count > 0 && Reply is not null) _sending = Task.Run(Send);
         }
     }
+
+    /// <summary>In the middle of a run. One with another permission waits for a run of its own. Under the lock.</summary>
+    private void Hand(string key, Lane lane)
+    {
+        if (lane is { Closed: false, Stopped: false, Leaving: false, Send: { } send } && lane.Permission == Config.Permission && Next(key, lane) is { Count: > 0 } more)
+        {
+            var one = new Handed(string.Join("\n", more.Select(m => m.Text)), more);
+            lane.Open.Add(one);
+            foreach (var m in more) m.Begun = true;
+            Save();
+            foreach (var m in more) Track(m, "delivered");
+            Note("in", one.Text);
+            _ = Task.Run(async () =>
+            {
+                if (await send(Cli.Line(one.Text))) return;
+                lock (_lock) if (lane.Open.Remove(one)) foreach (var m in more) m.Begun = false; // it ended first: the next run takes them
+            });
+        }
+    }
+
+    /// <summary>What waits for the run of a conversation, and may go in it. Under the lock.</summary>
+    private List<QueuedMessage> Next(string key, Lane lane) => [.. _state.Queue.Where(m => SessionKey(m) == key && !lane.Open.Any(h => h.Messages.Contains(m))).TakeWhile(m => m.Permission == lane.For?.Permission && (!m.Guest || Serves))];
 
     /// <summary>Leaves an answer to be sent, without waiting for it.</summary>
     internal void Say(QueuedMessage to, string text, bool voice = false)
@@ -206,6 +282,7 @@ public sealed class Agent
         lock (_lock)
         {
             if (from is not { Length: > 0 }) _state.SessionId = null;
+            foreach (var (key, l) in _lanes) if (l.Process is not null && (from is null || key == from || key == from + TalkOnly)) { l.Leaving = true; if (l.Open.Count == 0) Kill(l); }
             if (from is null) _state.Sessions.Clear(); else { _state.Sessions.Remove(from); _state.Sessions.Remove(from + TalkOnly); }
             Save();
         }
@@ -247,15 +324,34 @@ public sealed class Agent
         lock (_lock)
         {
             foreach (var m in _state.Queue.Where(m => from is null || m.From == from)) Track(m, "failed", "it was stopped before it finished");
-            var mine = _running is not null && (from is null || _runningFrom == from);
-            var had = _state.Queue.RemoveAll(m => from is null || m.From == from) > 0 || mine;
+            var mine = _lanes.Values.Where(l => l.Process is not null && (from is null || l.For?.From == from)).ToList();
+            var had = _state.Queue.RemoveAll(m => from is null || m.From == from) > 0 || mine.Count > 0;
             Save();
-            if (!mine) return had;
-            _stopped = true;
-            try { _running?.Kill(true); } catch (InvalidOperationException) { /* ended by itself */ }
+            foreach (var l in mine) { l.Stopped = true; Kill(l); }
             return had;
         }
     }
+
+    /// <summary>
+    /// Agent Tray ends: what runs ends too, and stays in the queue as cut, for the next start. Left alone, it would go on without anyone to hear it, and the
+    /// same work would begin again beside it.
+    /// </summary>
+    internal void Quit() { lock (_lock) { _quit = true; foreach (var l in _lanes.Values) Kill(l); } }
+    private bool _quit;
+
+    /// <summary>Agent Tray fell and left runs behind: they end before the same work begins again. Only the very same processes.</summary>
+    internal void EndLeftovers()
+    {
+        lock (_lock)
+        {
+            foreach (var (pid, began) in _state.Pids)
+                try { using var p = Process.GetProcessById(pid); if (Math.Abs((p.StartTime.ToUniversalTime() - began).TotalSeconds) < 1) { p.Kill(true); Note("info", "Ended a run left by a fall of Agent Tray"); } }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { /* it is gone */ }
+            if (_state.Pids.Count > 0) { _state.Pids.Clear(); Save(); }
+        }
+    }
+
+    private static void Kill(Lane l) { try { l.Process?.Kill(true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { /* ended by itself */ } }
 
     /// <summary>Tells who waits that it cannot work: turned off, or with a mistake in its settings, after the message was already in the queue.</summary>
     internal void Neglected(TimeSpan after)
@@ -263,7 +359,7 @@ public sealed class Agent
         List<QueuedMessage> late;
         lock (_lock)
         {
-            if (Config.Enabled && Problem is null || !_loop.IsCompleted) return;
+            if (Config.Enabled && Problem is null || _lanes.Values.Any(l => !l.Loop.IsCompleted)) return;
             late = [.. _state.Queue.Where(m => m is { Reply: true, Warned: false } && DateTimeOffset.Now - m.At > after)];
             if (late.Count == 0) return;
             foreach (var m in late) m.Warned = true;
@@ -273,55 +369,53 @@ public sealed class Agent
         foreach (var talk in late.GroupBy(m => m.From)) Warn(talk.Last(), Problem is not null ? Notices.Broken(Config.Name) : Notices.Off(Config.Name));
     }
 
-    private async Task Work()
+    private async Task Work(string key, Lane lane)
     {
         while (true)
         {
             List<QueuedMessage> batch;
             string? session;
-            var full = false;
-            bool cut;
+            bool full = false, cut, beside;
             lock (_lock)
             {
                 foreach (var m in _state.Queue.Where(m => m.Guest && !Serves)) Track(m, "dropped", "the agent no longer serves other people");
                 if (_state.Queue.RemoveAll(m => m.Guest && !Serves) > 0) Save();
-                if (_state.Queue.Count == 0 || !Config.Enabled) { _loop = Task.CompletedTask; return; }
+                var mine = _state.Queue.Where(m => SessionKey(m) == key).ToList();
+                if (mine.Count == 0 || !Config.Enabled) { lane.Loop = Task.CompletedTask; break; }
                 // What arrived together is answered together: one run instead of several.
-                var head = _state.Queue[0];
-                batch = _state.Queue.TakeWhile(m => m.Reply == head.Reply && m.From == head.From && m.Permission == head.Permission).ToList();
-                var key = SessionKey(head);
+                var head = mine[0];
+                batch = mine.TakeWhile(m => m.Reply == head.Reply && m.Permission == head.Permission).ToList();
                 session = key.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(key);
                 if (Serves) { NewDay(); full = _state.Tokens >= Config.Service!.TokensPerDay; }
                 cut = batch.Any(m => m.Begun);
+                beside = !OnlyTalks(head.Permission) && _lanes.Values.Any(l => l != lane && l.Process is not null);
                 foreach (var m in batch) m.Begun = true;
+                (lane.For, lane.Since, lane.Heard, lane.Leaving, lane.Closed) = (head, DateTimeOffset.Now, DateTimeOffset.Now, false, true);
                 Save();
             }
             var prompt = string.Join("\n", batch.Select(m => m.Text));
             Note("in", prompt);
             foreach (var m in batch) Track(m, "delivered");
-            string text;
+            string? text = null;
             var failed = false;
-            using var answered = new CancellationTokenSource();
-            var seen = false;
-            void Began()
-            {
-                if (seen) return;
-                seen = true;
-                foreach (var m in batch) Track(m, "read");
-                Mark(Marks.Read, batch.Where(m => m.Reply && m.Answers is null).Select(m => m.Id));
-            }
-            _ = ReceiveLater(batch.FirstOrDefault(m => m.Answers is null) ?? batch[0], answered.Token);
             try
             {
                 if (full) throw new OverLimit();
                 if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
-                if (Pretend is not null) Began();
-                var r = Pretend is null ? await Run(prompt, session, batch[0], Began) : new(await Pretend(prompt), null, true);
-                if (r.Error is not null && session is not null && !r.Started && !_stopped)
+                if (beside) prompt = "[Agent Tray: at this moment you also work on something else, for another conversation. Do not repeat it nor change the files it may be changing; if this needs them, say so.]\n" + prompt;
+                if (Pretend is not null) Read(batch);
+                var r = Pretend is null ? await Run(prompt, session, lane, batch) : new(await Pretend(prompt), null, true);
+                if (r.Error is not null && session is not null && !r.Started && !lane.Stopped && !_quit)
                 {
-                    // The conversation no longer exists (deleted, expired): start another instead of failing forever.
-                    Note("info", $"Could not resume the conversation, starting a new one: {r.Error}");
-                    r = await Run(prompt, null, batch[0], Began);
+                    // A computer with too much to do may be the reason: losing the conversation for that would be worse than trying again.
+                    Note("info", $"Could not resume the conversation, trying again: {r.Error}");
+                    r = await Run(prompt, session, lane, batch);
+                    if (r.Error is not null && !r.Started && !lane.Stopped)
+                    {
+                        // The conversation no longer exists (deleted, expired): start another instead of failing forever.
+                        Note("info", $"Could not resume the conversation, starting a new one: {r.Error}");
+                        r = await Run(prompt, null, lane, batch);
+                    }
                 }
                 failed = r.Error is not null;
                 text = r.Error ?? r.Text;
@@ -329,37 +423,59 @@ public sealed class Agent
             catch (OverLimit) { text = LimitText; }
             catch (Exception e) { failed = true; text = e.Message; }
             bool stopped;
-            var answer = text.Trim();
-            // Nothing at all is not the same as choosing not to answer: someone waits.
-            if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, text, answer) = (true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
-            var reply = batch[0].Reply && answer.Length > 0 && answer != "[silent]";
-            List<string> done = failed || !batch[0].Reply ? [] : [.. batch.Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
-            // A customer does not read what went wrong here.
-            if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
-            else if (failed) answer = $"⚠️ {Short(answer, 400)}";
+            List<QueuedMessage> left;
             lock (_lock)
             {
-                answered.Cancel();
-                stopped = _stopped;
-                _stopped = false;
-                // One that did not go out in time says nothing after the answer.
-                _state.Answers.RemoveAll(a => a.Receipt && batch.Contains(a.To));
-                _state.Queue.RemoveAll(batch.Contains);
-                // In the same write: a crash here neither repeats the work nor loses the answer.
-                if (reply && !stopped) _state.Answers.Add(new() { To = batch[0], Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now, Done = done, Failed = failed, About = [.. batch.Select(m => m.Answers ?? m.Id).Distinct()] });
-                _state.LastRun = DateTimeOffset.Now;
-                _state.Runs++;
-                Save();
+                if (_quit) return;
+                (stopped, lane.Stopped) = (lane.Stopped, false);
+                // What was handed to it and it did not take goes to the next run, as if it had just arrived.
+                left = [.. batch.Where(_state.Queue.Contains).Union(lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages))];
+                foreach (var m in lane.Open.Where(h => !h.Taken).SelectMany(h => h.Messages).Except(left)) m.Begun = false;
+                lane.Open.Clear();
+                if (stopped) { _state.Queue.RemoveAll(left.Contains); Save(); }
             }
             if (stopped) { Note("info", "Stopped"); continue; }
-            if (!reply && !stopped && done.Count > 0)
-            {
-                foreach (var m in batch) Track(m, "closed", "it chose not to answer");
-                Mark(Marks.Done, done);
-            }
-            Note(failed ? "error" : "out", text);
-            Wake();
+            if (text is not null && (left.Count > 0 || failed)) Finish(left, batch[^1], text, failed);
         }
+        Wake(); // another conversation may have waited for this one to end
+    }
+
+    private void Read(List<QueuedMessage> batch)
+    {
+        foreach (var m in batch) Track(m, "read");
+        Mark(Marks.Read, batch.Where(m => m.Reply && m.Answers is null).Select(m => m.Id));
+    }
+
+    /// <summary>An answer: to the messages of <paramref name="batch"/> or, without any, something it says by itself in that conversation.</summary>
+    private void Finish(List<QueuedMessage> batch, QueuedMessage last, string text, bool failed)
+    {
+        var answer = text.Trim();
+        // Nothing at all is not the same as choosing not to answer: someone waits.
+        if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, text, answer) = (true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
+        var to = batch.FirstOrDefault(m => m.Reply) ?? last;
+        var reply = to.Reply && answer.Length > 0 && answer != "[silent]";
+        List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m.Reply).Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
+        // A customer does not read what went wrong here.
+        if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
+        else if (failed) answer = $"⚠️ {Short(answer, 400)}";
+        lock (_lock)
+        {
+            // One that did not go out in time says nothing after the answer.
+            _state.Answers.RemoveAll(a => a.Receipt && batch.Any(m => m.Id == a.To.Id));
+            _state.Queue.RemoveAll(batch.Contains);
+            // In the same write: a crash here neither repeats the work nor loses the answer.
+            if (reply) _state.Answers.Add(new() { To = to, Text = answer, Voice = !failed && batch.Any(m => m.Voice), At = DateTimeOffset.Now, Done = done, Failed = failed, About = [.. batch.Where(m => m.Reply).Select(m => m.Answers ?? m.Id).Distinct()] });
+            _state.LastRun = DateTimeOffset.Now;
+            _state.Runs++;
+            Save();
+        }
+        if (!reply && done.Count > 0)
+        {
+            foreach (var m in batch) Track(m, "closed", "it chose not to answer");
+            Mark(Marks.Done, done);
+        }
+        Note(failed ? "error" : "out", text);
+        Wake();
     }
 
     private sealed class OverLimit : Exception;
@@ -391,17 +507,19 @@ public sealed class Agent
         var c = !OnlyTalks(permission) ? cli.Run(config, prompt, session)
             : cli.RunService(config, File.Exists(Path.Combine(Folder, "AGENTS.md")) ? Store.ReadShared(Path.Combine(Folder, "AGENTS.md")) : Config.Description, prompt, session)
                 ?? throw new InvalidOperationException($"{cli.Label} cannot only talk: it was not proven that it stays away from the computer. For someone who may only read, or for other people, use Claude Code, Codex or opencode.");
+        if (!OnlyTalks(permission)) c = cli.Streaming(c) ?? c;
         if (Approve is not null && !OnlyTalks(permission) && config.Permission != Permissions.Full) c = cli.Asking(c) ?? c;
         return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
     }
 
     internal static string Personal(Cli cli, string file) => $"{cli.Label} always reads {file}, so other people could see what you wrote there. Empty that file, or use Claude Code for this agent.";
 
-    private async Task<Outcome> Run(string prompt, string? session, QueuedMessage from, Action began)
+    private async Task<Outcome> Run(string prompt, string? session, Lane lane, List<QueuedMessage> batch)
     {
+        var from = batch[0];
         var cli = Cli.Get(Config.Cli);
         var talks = OnlyTalks(from.Permission);
-        var c = Command(prompt, session, from.Permission);
+        var c = Fake?.Invoke(prompt, session) ?? Command(prompt, session, from.Permission);
         using var p = new Process { StartInfo = StartInfo(c, Folder) };
         foreach (var (k, v) in c.Environment ?? []) p.StartInfo.Environment[k] = v;
         p.StartInfo.Environment["AGENT_TRAY_AGENT"] = Id;
@@ -409,11 +527,19 @@ public sealed class Agent
         p.StartInfo.Environment.Remove("AGENT_TRAY_ID"); // if Agent Tray was started from a terminal of its own
         // A session that started this program does not pass its identity on to the agent.
         foreach (var k in p.StartInfo.Environment.Keys.Where(k => k.StartsWith("CLAUDECODE") || k.StartsWith("CLAUDE_CODE_S")).ToList()) p.StartInfo.Environment.Remove(k);
-        lock (_lock) { p.Start(); (_running, _runningFrom, _runningFor) = (p, from.From, from); }
+        var first = new Handed(prompt, batch);
+        lock (_lock)
+        {
+            p.Start();
+            lane.Open.Clear();
+            lane.Open.Add(first);
+            try { _state.Pids[p.Id] = p.StartTime.ToUniversalTime(); Save(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { /* it already ended */ }
+            (lane.Process, lane.For, lane.Doing, lane.Permission, lane.Heard, lane.Leaving) = (p, from, "", Config.Permission, DateTimeOffset.Now, false);
+        }
         long spent = 0;
         var size = prompt.Length;
-        Doing = "";
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(Math.Clamp(Config.TimeoutMinutes, 1, 24 * 60)));
+        var time = TimeSpan.FromMinutes(Math.Clamp(Config.TimeoutMinutes, 1, 24 * 60));
+        using var limit = new CancellationTokenSource(time);
         using var ended = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         using var _ = limit.Token.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
         try
@@ -422,22 +548,45 @@ public sealed class Agent
             // On its own task: a CLI may print before reading everything, and both pipes would fill up.
             var write = Task.Run(async () =>
             {
-                try { if (c.Stdin is not null) await p.StandardInput.WriteAsync(c.Stdin); if (c.Asks) await p.StandardInput.FlushAsync(); else p.StandardInput.Close(); }
+                try { if (c.Stdin is not null) await p.StandardInput.WriteAsync(c.Stdin); if (c.Asks || c.Streams) await p.StandardInput.FlushAsync(); else p.StandardInput.Close(); }
                 catch (IOException) { /* it ended without reading; the exit code tells */ }
             });
             string last = "", final = "";
             string? error = null;
             var started = false;
-            void Started() { started = true; began(); }
-            var questions = new Questions(this, p.StandardInput, write, ended.Token);
+            var settled = false;
+            void Started()
+            {
+                started = true;
+                if (!first.Taken) Take(first);
+            }
+            void Take(Handed h)
+            {
+                lock (_lock) { h.Taken = true; lane.For = h.Messages[^1]; }
+                Read(h.Messages);
+            }
+            var questions = new Questions(this, p.StandardInput, write, ended.Token)
+            {
+                Over = () => { lock (_lock) return lane.Closed = !c.Streams || lane.Leaving || lane.Open.Count == 0 && Next(SessionKey(from), lane).Count == 0; },
+            };
+            lock (_lock) (lane.Send, lane.Closed) = (questions.Send, !c.Streams);
+            Wake();
             while (await p.StandardOutput.ReadLineAsync() is { } line)
             {
+                lane.Heard = DateTimeOffset.Now;
                 if (line.Length == 0 || line[0] != '{') continue;
                 RunEvent e;
                 try
                 {
                     using var j = JsonDocument.Parse(line);
-                    if (c.Asks && questions.Take(j.RootElement)) { Started(); continue; }
+                    if ((c.Asks || c.Streams) && questions.Take(j.RootElement)) { Started(); continue; }
+                    if (c.Streams && Replayed(j.RootElement) is { } said)
+                    {
+                        Handed? h;
+                        lock (_lock) h = lane.Open.FirstOrDefault(x => !x.Taken && x.Text == said);
+                        if (h == first) Started(); else if (h is not null) Take(h);
+                        continue;
+                    }
                     if (talks && cli.Escaped(j.RootElement))
                     {
                         try { p.Kill(true); } catch (InvalidOperationException) { }
@@ -446,18 +595,38 @@ public sealed class Agent
                     e = cli.Read(j.RootElement);
                 }
                 catch (JsonException) { continue; }
-                if (e.SessionId is not null) Remember(e.SessionId, SessionKey(from));
+                if (e.SessionId is not null && !lane.Leaving) Remember(e.SessionId, SessionKey(from));
                 if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; }
                 size += e.Text?.Length ?? 0;
                 if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; Started(); }
-                if (e.Tool is not null) { Doing = e.Tool; Started(); Note("tool", e.Tool); }
+                if (e.Tool is not null) { lane.Doing = e.Tool; Started(); Note("tool", e.Tool); }
                 if (e.Final is not null) { final = e.Final; error = null; }
                 if (e.Error is not null) error = e.Error;
-                if (c.Asks && (e.Final ?? e.Error) is not null) await questions.Answered();
+                if (!c.Streams || (e.Final ?? e.Error) is null) continue;
+                if (e.Error is not null && !started) { lane.Leaving = true; await questions.Answered(); continue; } // it could not even begin: the caller decides
+                Started();
+                // Answered now, and not when the program ends: a helper or a command in the background may take an hour.
+                settled = true;
+                List<QueuedMessage> answers;
+                lock (_lock)
+                {
+                    answers = [.. lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages)];
+                    lane.Open.RemoveAll(h => h.Taken);
+                    lane.Doing = questions.Behind ? Texts.T("in the background", "em segundo plano") : "";
+                    if (questions.Behind && !lane.Leaving) _state.Behind[SessionKey(from)] = lane.For!; else _state.Behind.Remove(SessionKey(from));
+                }
+                var words = e.Error ?? (e.Final!.Trim().Length > 0 ? e.Final : last);
+                (final, last, error) = ("", "", null);
+                if (!lane.Stopped && (answers.Count > 0 || words.Trim().Length > 0)) Finish(answers, lane.For!, words, e.Error is not null);
+                limit.CancelAfter(time);
+                if (lane.Leaving) { Kill(lane); break; }
+                await questions.Answered();
             }
+            lock (_lock) (lane.Closed, lane.Send) = (true, null);
             await write;
             await p.WaitForExitAsync();
             if (limit.IsCancellationRequested) return new("", $"Stopped after {Config.TimeoutMinutes} minutes.", true);
+            if (settled && !lane.Open.Any(h => h.Taken)) return new("", null, true);
             var text = final.Trim().Length > 0 ? final : last;
             if (error is null && p.ExitCode != 0 && text.Length == 0) error = Short((await errors).Trim() is { Length: > 0 } s ? s : $"exit code {p.ExitCode}", 400);
             return new(text.Trim(), error, started);
@@ -467,12 +636,20 @@ public sealed class Agent
             ended.Cancel(); // nobody waits for the approvals of a run that ended
             lock (_lock)
             {
-                (_running, _runningFrom, _runningFor) = (null, null, null);
+                (lane.Process, lane.Doing, lane.Closed, lane.Send) = (null, "", true, null);
+                if (_state.Pids.Remove(p.Id) | (!_quit && _state.Behind.Remove(SessionKey(from)))) Save();
                 // Killed before saying what it spent: a guess from above, or a limit would be free to go around.
                 if (Serves && spent == 0) { NewDay(); _state.Tokens += size / 3 + 5000; Save(); }
             }
-            Doing = "";
         }
+    }
+
+    /// <summary>The CLI says a message back when the model gets it.</summary>
+    private static string? Replayed(JsonElement e)
+    {
+        if (!e.TryGetProperty("isReplay", out var replay) || replay.ValueKind != JsonValueKind.True || !e.TryGetProperty("message", out var m) || !m.TryGetProperty("content", out var c)) return null;
+        return c.ValueKind == JsonValueKind.String ? c.GetString() : c.ValueKind != JsonValueKind.Array ? null
+            : string.Concat(c.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("text", out var t) ? t.GetString() : ""));
     }
 
     internal static ProcessStartInfo StartInfo(RunCommand c, string folder)

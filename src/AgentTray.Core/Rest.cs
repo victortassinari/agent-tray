@@ -115,6 +115,12 @@ public sealed partial class Hub
                 lock (_seen) foreach (var gone in _seen.Keys.Where(p => !live.Any(l => l.Pid == p)).ToList()) _seen.Remove(gone);
                 _nextSeen = DateTime.UtcNow.AddSeconds(9);
             }
+            foreach (var (key, b) in BrowsersOf())
+            {
+                bool busy;
+                lock (_lock) busy = _agents.GetValueOrDefault(key)?.Working == true;
+                await _browsers.Rest(key, b, busy, TimeSpan.FromMinutes(_settings.HibernateAfter));
+            }
             if (DateTime.UtcNow >= _nextRest) { await _hibernation.Round(); _nextRest = DateTime.UtcNow.AddMinutes(1); }
         }
         catch (Exception e) { _store.Log($"survey: {e.Message}"); }

@@ -44,6 +44,8 @@ public sealed record RunCommand(string Exe, List<string> Args, string? Stdin, Di
 {
     /// <summary>It asks for approval in its output and takes the answer in its input, which stays open until the end.</summary>
     public bool Asks { get; init; }
+    /// <summary>It takes other messages while it works, one line each, and answers more than once.</summary>
+    public bool Streams { get; init; }
 }
 
 /// <summary>
@@ -67,6 +69,10 @@ public abstract class Cli
     public virtual RunCommand? RunService(AgentConfig a, string rules, string prompt, string? sessionId) => null;
     /// <summary>The same run, asking for approval instead of refusing by itself. Null for the ones that cannot.</summary>
     public virtual RunCommand? Asking(RunCommand c) => null;
+    /// <summary>The same run, taking other messages while it works. Null for the ones that cannot: there, a message waits for the end of the turn.</summary>
+    public virtual RunCommand? Streaming(RunCommand c) => null;
+    /// <summary>A message for a run that <see cref="Streaming"/> made.</summary>
+    internal static string Line(string text) => new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }.ToJsonString() + "\n";
     /// <summary>A file with instructions of the person that this CLI always reads, and that would show in what it says to others. Null when there is none.</summary>
     public virtual string? PersonalRules => null;
     protected static string? Written(string folder, params string[] names) => names.Select(n => Path.Combine(folder, n)).FirstOrDefault(f => File.Exists(f) && Store.ReadShared(f).Trim().Length > 0);
@@ -185,9 +191,12 @@ public abstract class Cli
 
         public override RunCommand Asking(RunCommand c)
         {
-            List<string> r = ["-p", "--input-format", "stream-json", "--permission-prompt-tool", "stdio", .. c.Args.Skip(1).Select(a => a == "dontAsk" ? "manual" : a)];
-            return c with { Args = r, Asks = true, Stdin = new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = c.Stdin } }.ToJsonString() + "\n" };
+            if (!c.Streams) c = Streaming(c);
+            return c with { Args = ["-p", "--permission-prompt-tool", "stdio", .. c.Args.Skip(1).Select(a => a == "dontAsk" ? "manual" : a)], Asks = true };
         }
+
+        /// <summary>Without this, the program only ends, and only then takes the next message, when the last helper or command in the background does.</summary>
+        public override RunCommand Streaming(RunCommand c) => c with { Args = ["-p", "--input-format", "stream-json", "--replay-user-messages", .. c.Args.Skip(1)], Stdin = Line(c.Stdin ?? ""), Streams = true };
 
         public override RunCommand RunService(AgentConfig a, string rules, string prompt, string? sessionId)
         {

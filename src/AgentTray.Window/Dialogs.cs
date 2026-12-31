@@ -298,7 +298,7 @@ public sealed class AgentDialog : FormDialog
         if (_service.IsChecked == true) _a.Service = new() { Enabled = true, MessagesPerDay = Count(_messages), TokensPerDay = Count(_tokens), LimitText = _limit.Text!.Trim() };
         else if (_a.Service is not null) _a.Service.Enabled = false;
         _a.Inbox = inbox ? new() { Conversation = _conversation.Text!.Trim(), Project = _project.Text!.Trim() } : null;
-        _a.Browser = _browser.IsChecked == true ? new() { Enabled = true, Port = port, StartPage = _a.Browser?.StartPage ?? "" } : null;
+        _a.Browser = _browser.IsChecked == true ? new() { Enabled = true, Port = port, StartPage = _a.Browser?.StartPage ?? "", KeepOpen = _a.Browser?.KeepOpen ?? false } : null;
         return Task.FromResult((new Request { Command = _id is null ? "create-agent" : "save-agent", Id = _id, Agent = _a, Text = newGroup }, _id is null ? Texts.T("Agent created", "Agente criado") : Texts.T("Saved", "Salvo")));
     }
 }
@@ -405,7 +405,7 @@ public sealed class GroupDialog : FormDialog
         var g = new GroupConfig
         {
             Name = name, Color = (_color.SelectedItem as ListBoxItem)?.Tag as string ?? _old?.Color ?? Colors[0], Folders = _folders.Text!.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
-            Browser = _browser.IsChecked == true ? new() { Enabled = true, Port = _old?.Browser?.Port ?? 0, StartPage = _old?.Browser?.StartPage ?? "" } : null,
+            Browser = _browser.IsChecked == true ? new() { Enabled = true, Port = _old?.Browser?.Port ?? 0, StartPage = _old?.Browser?.StartPage ?? "", KeepOpen = _old?.Browser?.KeepOpen ?? false } : null,
         };
         if (at >= 0) settings.Groups[at] = g; else settings.Groups.Add(g);
         return (new() { Command = "settings", Settings = settings, Text = _old?.Name, Id = name }, Texts.T("Saved", "Salvo"));

@@ -115,7 +115,7 @@ public sealed partial class Hub : IDisposable
                 Refresh();
                 List<Agent> agents;
                 lock (_lock) agents = [.. _agents.Values];
-                foreach (var a in agents) a.Neglected(TimeSpan.FromMinutes(2));
+                foreach (var a in agents) { a.Neglected(TimeSpan.FromMinutes(2)); a.Overdue(DateTimeOffset.Now); }
                 var now = AgentsStamp();
                 if (now != agentsSeen) { agentsSeen = now; LoadAgents(); }
             }
@@ -383,7 +383,7 @@ public sealed partial class Hub : IDisposable
                 foreach (var d in Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))))
                 {
                     var id = Path.GetFileName(d).ToLowerInvariant();
-                    if (_agents.TryGetValue(id, out var a) && a.Folder == d) a.Reload(); else a = new Agent(_store, d);
+                    if (_agents.TryGetValue(id, out var a) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d)).EndLeftovers();
                     found[id] = a;
                 }
             foreach (var gone in _agents.Where(x => !found.ContainsKey(x.Key))) gone.Value.Stop();
@@ -670,6 +670,7 @@ public sealed partial class Hub : IDisposable
             }
             case "save-agent": Store.Write(Path.Combine(AgentOf(r.Id!).Folder, "agent.json"), Checked(r.Agent), FileJson.Default.AgentConfig); LoadAgents(); return new();
             case "browser": await Browser(r.Id!, r.Flag); return new();
+            case "close-browser": if (!await _browsers.Close(BrowserOf(r.Id!).Key)) throw new InvalidOperationException("The browser is still open: a page or a download may be asking something."); return new();
             case "settings":
                 var n2 = r.Settings ?? throw new ArgumentException("settings");
                 if (!Path.IsPathFullyQualified(n2.AgentsFolder)) throw new ArgumentException("The agents folder needs a full path.");
@@ -816,15 +817,18 @@ public sealed partial class Hub : IDisposable
         else throw new InvalidOperationException("Close this one in its own window.");
     }
 
-    private async Task Browser(string id, bool hide)
+    private (string Key, BrowserConfig Config) BrowserOf(string id)
     {
-        string key;
-        BrowserConfig b;
         lock (_lock)
         {
             var group = id.StartsWith("group:") ? _settings.Groups.FirstOrDefault(g => g.Name == id[6..]) : null;
-            (key, b) = group is not null ? ("group-" + Store.Slug(group.Name), group.Browser ?? new()) : (AgentOf(id).Id, AgentOf(id).Config.Browser ?? new());
+            return group is not null ? ("group-" + Store.Slug(group.Name), group.Browser ?? new()) : (AgentOf(id).Id, AgentOf(id).Config.Browser ?? new());
         }
+    }
+
+    private async Task Browser(string id, bool hide)
+    {
+        var (key, b) = BrowserOf(id);
         if (hide) _browsers.Hide(key); else await _browsers.Show(key, b);
     }
 
@@ -835,6 +839,7 @@ public sealed partial class Hub : IDisposable
         _terminals.RevealAll();
         lock (_lock)
         {
+            foreach (var a in _agents.Values) a.Quit();
             foreach (var b in _inboxes.Values.Concat<Listener>(_routers.Values)) b.Dispose();
             if (_closing || !Desktop.Current.HasScreen) return;
             foreach (var w in _live.Select(l => _terminals.Find(l.TrayId ?? "-") is var own and not 0 ? own : _terminals.HostOf(l.Pid)).Where(w => w != 0).Distinct())

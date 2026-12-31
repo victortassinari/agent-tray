@@ -11,6 +11,10 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
     private readonly Dictionary<string, CancellationTokenSource> _open = [];
     private bool _closed, _answered;
     private int _turn, _helpers;
+    /// <summary>Whether nothing else is to be said to it. Asked right before the input closes, and from then on nothing is.</summary>
+    internal Func<bool> Over { get; init; } = () => true;
+    /// <summary>Something that it started goes on after its turn: a helper, or a command in the background.</summary>
+    public bool Behind => _helpers > 0;
     /// <summary>How long a new turn may take to begin after the last helper ended.</summary>
     internal TimeSpan Quiet { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -37,8 +41,8 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
                 return true;
             case "system" when Str(e, "subtype") == "init": _turn++; return false;
             case "system" when Str(e, "subtype") == "background_tasks_changed" && e.TryGetProperty("tasks", out var tasks) && tasks.ValueKind == JsonValueKind.Array:
-                // A server left running is not one of these: the program itself decides what to do with it.
-                _helpers = tasks.EnumerateArray().Count(t => Str(t, "task_type") is { } type && (type.Contains("agent") || type.Contains("workflow")));
+                // The program does not end while there is one, so the input stays open: with it closed, what arrives would wait for that end.
+                _helpers = tasks.EnumerateArray().Count(t => !(t.TryGetProperty("ambient", out var ambient) && ambient.ValueKind == JsonValueKind.True));
                 if (_helpers == 0 && _answered)
                 {
                     var turn = _turn;
@@ -83,11 +87,16 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
 
     private async Task Write(JsonObject response)
     {
-        var line = new JsonObject { ["type"] = "control_response", ["response"] = response }.ToJsonString() + "\n";
+        await Send(new JsonObject { ["type"] = "control_response", ["response"] = response }.ToJsonString() + "\n");
+    }
+
+    /// <summary>False when it no longer takes anything.</summary>
+    internal async Task<bool> Send(string line)
+    {
         await begun;
         await _writing.WaitAsync(CancellationToken.None);
-        try { if (!_closed) { await input.WriteAsync(line); await input.FlushAsync(CancellationToken.None); } }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { /* it ended */ }
+        try { if (_closed) return false; await input.WriteAsync(line); await input.FlushAsync(CancellationToken.None); return true; }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { return false; /* it ended */ }
         finally { _writing.Release(); }
     }
 
@@ -96,7 +105,7 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
     {
         await begun;
         await _writing.WaitAsync(CancellationToken.None);
-        try { if (!_closed) { _closed = true; input.Close(); } }
+        try { if (!_closed && Over()) { _closed = true; input.Close(); } }
         catch (IOException) { }
         finally { _writing.Release(); }
     }

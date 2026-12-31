@@ -41,6 +41,12 @@ internal static class Received
 {
     public static string Busy => Texts.T("👀 Got it. I am finishing something else, and your message is next in line.", "👀 Recebi. Estou terminando outra coisa e a sua mensagem está na fila.");
     public static string Slow => Texts.T("👀 Got it. I am working on it.", "👀 Recebi, estou avaliando.");
+    /// <summary>It is in the middle of a long step, and reads the message when that ends.</summary>
+    public static string Step(int minutes) => Texts.T($"👀 Got it. I am in the middle of something that began {Ago(minutes)}, and I read your message as soon as this step ends.",
+        $"👀 Recebi. Estou no meio de algo que começou {Ago(minutes)} e leio a sua mensagem assim que este passo acabar.");
+    public static string Still(int waiting, int quiet) => Texts.T($"⏳ Still on it: you have waited {waiting} min.", $"⏳ Ainda estou nisso: você espera há {waiting} min.")
+        + (quiet < 10 ? "" : " " + Texts.T($"I gave no sign for {quiet} min and may be stuck. To stop me, write /stop.", $"Estou sem dar sinal há {quiet} min e posso ter travado. Para me parar, escreva /stop."));
+    private static string Ago(int minutes) => minutes < 1 ? Texts.T("just now", "agora há pouco") : Texts.T($"{minutes} min ago", $"há {minutes} min");
 }
 
 public sealed class ApprovalConfig
@@ -97,6 +103,8 @@ public sealed class BrowserConfig
     /// <summary>Local debugging port that lets the agent drive this browser. 0: only a person uses it.</summary>
     public int Port { get; set; }
     public string StartPage { get; set; } = "";
+    /// <summary>It does not close by itself when nobody uses it.</summary>
+    public bool KeepOpen { get; set; }
 }
 
 /// <summary>A terminal kept in the tray.</summary>
@@ -206,6 +214,10 @@ public sealed class AgentState
     /// <summary>Written, and not sent yet: an answer that cost a run is not lost because the courier was off.</summary>
     public List<Answer> Answers { get; set; } = [];
     public List<string> Seen { get; set; } = [];
+    /// <summary>The conversations where something it started goes on in the background, with the last message of each. Still here at startup, it was cut.</summary>
+    public Dictionary<string, QueuedMessage> Behind { get; set; } = [];
+    /// <summary>What runs now: the processes and when each began.</summary>
+    public Dictionary<int, DateTime> Pids { get; set; } = [];
     public DateTimeOffset? LastRun { get; set; }
     public int Runs { get; set; }
 }

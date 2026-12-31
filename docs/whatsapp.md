@@ -103,11 +103,11 @@ message says.
 
 Agent Tray itself also tells who wrote, without a model:
 
-- at once, when the agent or the terminal is busy and the message has to wait;
-- after a minute, when there is still no answer.
+- after a minute without an answer, that the message arrived, or that the agent is in the middle of a long step and reads it next; a terminal that is busy says it at once;
+- then, for an agent, every ten minutes that it is still working, and that it may be stuck when it gave no sign for ten minutes. `/stop` ends it.
 
-It says it once for all that waits in that conversation, not once for each message. `atray settings received 120` changes the time, in seconds, and
-`atray settings received off` turns it off. It is also in Settings.
+What arrives together is told once. A message that comes later has its own notice. `atray settings received 120` changes the time, in seconds, and
+`atray settings received off` turns off the first one. It is also in Settings.
 
 ## Approving from the phone
 

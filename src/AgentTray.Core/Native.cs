@@ -212,6 +212,7 @@ public static partial class Native
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsIconic(nint h);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool ShowWindow(nint h, int how);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetForegroundWindow(nint h);
+    [LibraryImport("user32", EntryPoint = "GetForegroundWindow")] internal static partial nint InFront();
     [LibraryImport("user32", EntryPoint = "PostMessageW")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessage(nint h, uint m, nint w, nint l);
 
     public sealed record Window(nint Handle, int Pid, string Class, string Title);

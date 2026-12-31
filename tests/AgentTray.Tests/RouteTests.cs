@@ -531,18 +531,132 @@ public sealed class RouteTests : IDisposable
             Reply = (_, text, _) => { lock (said) said.Add(text); return Task.FromResult(true); }, ReceivedAfter = () => TimeSpan.FromMilliseconds(100), Pretend = _ => gate.Task,
         };
         a.Ask(new() { Id = "1", Text = "x", From = "phone/team", Reply = true, At = DateTimeOffset.Now });
-        await Until(() => said.Count == 1);
+        await Until(() => { a.Overdue(DateTimeOffset.Now); return said.Count == 1; });
         Assert.Equal(Received.Slow, said[0]);
         a.Ask(new() { Id = "2", Text = "y", From = "phone/team", Reply = true, At = DateTimeOffset.Now }); // the same wait
         a.Ask(new() { Id = "3", Text = "z", From = "phone/ana", Reply = true, At = DateTimeOffset.Now });
         a.Ask(new() { Id = "4", Text = "news of a task", From = "phone/bia", Reply = true, Answers = "0", At = DateTimeOffset.Now });
         a.Ask(new() { Id = "5", Text = "asked at the computer", At = DateTimeOffset.Now });
-        await Until(() => said.Count == 2);
+        await Until(() => { a.Overdue(DateTimeOffset.Now); return said.Count == 2; });
         await Task.Delay(200, TestContext.Current.CancellationToken);
-        Assert.Equal([Received.Slow, Received.Busy], said);
+        a.Overdue(DateTimeOffset.Now);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal([Received.Slow, Received.Slow], said);
         gate.SetResult("the answer");
         await Until(() => a.Queued == 0 && said.Count == 6);
         Assert.Equal(4, said.Count(x => x == "the answer")); // one for each time it worked, and nobody hears again that it arrived
+    }
+
+    private Agent Streaming(List<string> said) => new(_store, Agent.Create(_dir, new() { Name = "Helper" }))
+    {
+        Reply = (m, text, _) => { lock (said) said.Add($"{m.Id} {text}"); return Task.FromResult(true); },
+        Fake = (prompt, session) => new("pwsh", ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "fixtures", "fake-claude.ps1")], Cli.Line(prompt)) { Streams = true },
+    };
+
+    private static QueuedMessage From(string who, string id, string text) => new() { Id = id, Text = text, From = who, Reply = true, At = DateTimeOffset.Now };
+    private static async Task Slowly(Func<bool> done) { for (var i = 0; i < 1500 && !done(); i++) await Task.Delay(20, TestContext.Current.CancellationToken); Assert.True(done()); }
+
+    [Fact]
+    public async Task A_helper_in_the_background_holds_neither_the_answer_nor_the_next_messages()
+    {
+        var said = new List<string>();
+        var a = Streaming(said);
+        a.Ask(From("phone/team", "1", "start helper"));
+        await Slowly(() => said.Count == 1);
+        Assert.Equal("1 started", said[0]);
+        Assert.True(a.Working); // the helper goes on
+        // If the computer stopped now, that work would not be forgotten.
+        var asked = new List<string>();
+        var after = new Agent(_store, a.Folder) { Reply = (_, _, _) => Task.FromResult(true), Pretend = p => { lock (asked) asked.Add(p); return Task.FromResult("[silent]"); } };
+        Assert.Equal(1, after.Queued);
+        after.Wake();
+        await Slowly(() => after.Queued == 0);
+        Assert.Contains(Agent.Cut, Assert.Single(asked));
+        Assert.Equal(0, new Agent(_store, a.Folder).Queued); // once
+        var run = Assert.Single(a.Runs).Pid;
+        a.Ask(From("phone/team", "2", "hello"));
+        await Slowly(() => said.Count == 2);
+        Assert.Equal("2 answer to hello", said[1]);
+        Assert.Equal(run, Assert.Single(a.Runs).Pid); // in the same run
+        a.Ask(From("phone/team", "3", "end helper"));
+        await Slowly(() => said.Count == 4);
+        Assert.Equal(["3 helper ended", "3 its news"], said[2..]);
+        await Slowly(() => !a.Working);
+        Assert.Equal(0, a.Queued);
+        Assert.Equal("queued delivered read answered", Steps("2"));
+        a.Ask(From("phone/team", "4", "again"));
+        await Slowly(() => said.Count == 5 && !a.Working);
+        Assert.Equal("4 answer to again", said[4]);
+    }
+
+    [Fact]
+    public async Task What_arrives_in_the_middle_of_a_turn_is_read_there_and_another_conversation_does_not_wait()
+    {
+        var said = new List<string>();
+        var a = Streaming(said);
+        a.Ask(From("phone/team", "1", "a long step"));
+        await Slowly(() => a.Doing == "Bash");
+        a.Ask(From("phone/ana", "2", "hello"));
+        await Slowly(() => said.Count == 1);
+        Assert.StartsWith("2 answer to [Agent Tray: ", said[0]); // it knows that it also works elsewhere
+        Assert.EndsWith("hello", said[0]);
+        a.Ask(From("phone/team", "3", "and this"));
+        await Slowly(() => said.Count == 2);
+        Assert.Equal("1 both: and this", said[1]);
+        Assert.Equal("queued delivered read answered", Steps("3"));
+        await Slowly(() => !a.Working);
+        Assert.Equal(0, a.Queued);
+    }
+
+    [Fact]
+    public async Task When_agent_tray_ends_the_work_ends_and_waits_for_the_next_start()
+    {
+        var said = new List<string>();
+        var a = Streaming(said);
+        a.Ask(From("phone/team", "1", "freeze"));
+        await Slowly(() => a.Doing == "Bash");
+        a.Quit();
+        await Slowly(() => !a.Working);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Empty(said);
+        var asked = new List<string>();
+        var after = new Agent(_store, a.Folder) { Pretend = p => { lock (asked) asked.Add(p); return Task.FromResult("done"); } };
+        after.Wake();
+        await Slowly(() => after.Queued == 0);
+        Assert.Contains("Check what was already done", Assert.Single(asked));
+    }
+
+    [Fact]
+    public async Task One_that_gives_no_sign_says_so_and_can_be_stopped()
+    {
+        var said = new List<string>();
+        var a = Streaming(said);
+        a.ReceivedAfter = () => TimeSpan.FromMinutes(1);
+        a.Ask(From("phone/team", "1", "freeze"));
+        await Slowly(() => a.Doing == "Bash");
+        a.Ask(From("phone/team", "2", "are you there?"));
+        var now = DateTimeOffset.Now;
+        a.Overdue(now);
+        Assert.Empty(said);
+        a.Overdue(now.AddMinutes(2));
+        a.Overdue(now.AddMinutes(2.5));
+        await Slowly(() => said.Count == 1);
+        Assert.Equal("2 " + Received.Step(2), said[0]);
+        a.Ask(From("phone/team", "3", "?????")); // the one before was told, and this one is too
+        a.Overdue(now.AddMinutes(4));
+        await Slowly(() => said.Count == 2);
+        Assert.Equal("3 " + Received.Step(4), said[1]);
+        a.Overdue(now.AddMinutes(13));
+        Assert.Equal(2, said.Count);
+        a.Overdue(now.AddMinutes(14.5));
+        await Slowly(() => said.Count == 3);
+        Assert.Contains("/stop", said[2]);
+        Assert.True(a.Stop("phone/team"));
+        await Slowly(() => !a.Working);
+        Assert.Equal(0, a.Queued);
+        a.Ask(From("phone/team", "4", "hello"));
+        await Slowly(() => said.Count == 4);
+        Assert.Equal("4 answer to hello", said[3]);
     }
 
     [Fact]
@@ -557,6 +671,7 @@ public sealed class RouteTests : IDisposable
         };
         a.Ask(new() { Id = "1", Text = "x", From = "phone/team", Reply = true, At = DateTimeOffset.Now });
         await Task.Delay(200, TestContext.Current.CancellationToken);
+        a.Overdue(DateTimeOffset.Now);
         gate.SetResult("late");
         await Until(() => a.Queued == 0);
         off = false;

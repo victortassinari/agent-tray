@@ -192,6 +192,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         {
             Item(Texts.T("Edit", "Editar"), MaterialIconKind.PencilOutline, () => EditAgent(r.V.Id));
             if (r.V.HasBrowser) Item(Texts.T("Open its browser", "Abrir o navegador dele"), MaterialIconKind.Web, () => Send(new() { Command = "browser", Id = r.V.Id }));
+            if (r.V.HasBrowser) Item(Texts.T("Close its browser", "Fechar o navegador dele"), MaterialIconKind.Close, () => Send(new() { Command = "close-browser", Id = r.V.Id }, Texts.T("Closed. The logins are kept.", "Fechado. Os logins continuam guardados.")));
             Item(Texts.T("Rules and skills folder", "Pasta de regras e skills"), MaterialIconKind.FolderOutline, () => { OpenFolder(r.V.Folder); return Task.CompletedTask; });
             Item(Texts.T("Start a new conversation", "Começar outra conversa"), MaterialIconKind.MessagePlusOutline, () => Send(new() { Command = "new-conversation", Id = r.V.Id }, Texts.T("The next request starts from scratch.", "O próximo pedido começa do zero.")));
             Item(Texts.T("Stop", "Parar"), MaterialIconKind.StopCircleOutline, () => Send(new() { Command = "stop", Id = r.V.Id }));

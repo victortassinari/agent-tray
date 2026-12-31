@@ -40,6 +40,39 @@ public sealed class Browsers(Store store)
     public void Hide(string key) { if (Window(key) is var h and not 0) Desktop.Current.Hide(h); }
     public bool IsVisible(string key) => Window(key) is var h and not 0 && Desktop.Current.IsWindowVisible(h);
 
+    /// <summary>Ends it, and says whether it did: a page with something not saved, or a download, may hold it. The profile stays, with its logins.</summary>
+    public async Task<bool> Close(string key)
+    {
+        if (Window(key) == 0) return true;
+        Desktop.Current.CloseBrowser(Argument(key));
+        for (var i = 0; i < 50; i++)
+        {
+            await Task.Delay(200);
+            _windows.Remove(key);
+            if (Window(key) != 0) continue;
+            // It is still writing the profile: started again now, it would open in the one that is ending.
+            for (var j = 0; j < 50 && File.Exists(Path.Combine(Profile(key), "lockfile")); j++) await Task.Delay(100);
+            return true;
+        }
+        return false;
+    }
+
+    private readonly Dictionary<string, (string Titles, DateTime Since)> _quiet = [];
+
+    /// <summary>Closes one that nobody uses: its agent rests, no program drives it, the person does not have it in front and no page changed for that long.</summary>
+    internal async Task Rest(string key, BrowserConfig b, bool busy, TimeSpan after)
+    {
+        if (after <= TimeSpan.Zero || b.KeepOpen || busy || Window(key) == 0) { _quiet.Remove(key); return; }
+        var (titles, front) = Desktop.Current.BrowserUse(Argument(key));
+        if (front || Driven(b.Port) || !_quiet.TryGetValue(key, out var q) || q.Titles != titles) { _quiet[key] = (titles, DateTime.UtcNow); return; }
+        if (DateTime.UtcNow - q.Since < after) return;
+        _quiet.Remove(key);
+        store.Log($"browser of {key}: {(await Close(key) ? "closed" : "did not close")} after {(int)after.TotalMinutes} minutes without use");
+    }
+
+    private static bool Driven(int port) => port > 0 && System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()
+        .Any(c => c.LocalEndPoint.Port == port && c.State == System.Net.NetworkInformation.TcpState.Established);
+
     /// <summary>Shown or hidden.</summary>
     public bool IsOpen(string key) => Window(key) != 0;
 

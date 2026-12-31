@@ -26,17 +26,20 @@ public sealed partial class Hub
             {
                 var all = Desktop.Current.Processes();
                 HashSet<int> above = [pid, .. Desktop.Ancestors(pid, all)];
-                found.AddRange(_agents.Values.Where(a => a.Running is { } now && above.Contains(now.Pid)).Select(Of));
+                found.AddRange(_agents.Values.SelectMany(a => a.Runs.Where(now => above.Contains(now.Pid)).Select(now => Of(a, now))));
                 if (_live.Any(l => !all.ContainsKey(l.Pid)) || !_live.Any(l => above.Contains(l.Pid))) _live = _terminals.Scan();
                 found.AddRange(_live.Where(l => above.Contains(l.Pid)).Select(l => Of(IdOf(l), l)));
             }
-            if (r.FromAgent is { Length: > 0 } agent) found.Add(_agents.TryGetValue(agent, out var a) ? Of(a) : new("agent:" + agent, agent, Permissions.Safe, "", true, null));
+            if (r.FromAgent is { Length: > 0 } agent && !found.Any(c => c.Who == "agent:" + agent)) found.Add(_agents.TryGetValue(agent, out var a) ? Of(a) : new("agent:" + agent, agent, Permissions.Safe, "", true, null));
             if (r.FromTerminal is { Length: > 0 } id) found.Add(Of(id, LiveBy(id)));
         }
         return found.Count == 0 ? null : found.Aggregate(found[0], (a, b) => a with { Permission = Permissions.Rank(b.Permission) < Permissions.Rank(a.Permission) ? b.Permission : a.Permission, Talks = a.Talks || b.Talks });
     }
 
-    private static Caller Of(Agent a) => a.Running is { } now ? new("agent:" + a.Id, a.Config.Name, now.Permission, a.Config.Group, now.Talks, now.For)
+    private static Caller Of(Agent a, AgentRun now) => new("agent:" + a.Id, a.Config.Name, now.Permission, a.Config.Group, now.Talks, now.For);
+
+    /// <summary>With more than one conversation at work it is not known which one asks, so it is taken for the one that may do less.</summary>
+    private static Caller Of(Agent a) => a.Runs.OrderBy(r => !r.Talks).ThenBy(r => Permissions.Rank(r.Permission)).ToList() is [var now, ..] ? Of(a, now)
         : new("agent:" + a.Id, a.Config.Name, a.Reach, a.Config.Group, a.Serves, null);
 
     private Caller Of(string id, LiveSession? l)

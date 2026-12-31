@@ -177,7 +177,7 @@ public sealed class ApprovalTests : IDisposable
         var q = new Questions(agent, new StreamWriter(written), Task.CompletedTask, CancellationToken.None) { Quiet = TimeSpan.FromMilliseconds(50) };
         bool Take(string line) { using var j = JsonDocument.Parse(line); return q.Take(j.RootElement); }
         static string Tasks(string types) => $$"""{"type":"system","subtype":"background_tasks_changed","tasks":[{{types}}]}""";
-        Assert.False(Take(Tasks("""{"task_type":"local_agent"},{"task_type":"local_bash"}""")));
+        Assert.False(Take(Tasks("""{"task_type":"local_agent"},{"task_type":"local_bash"},{"task_type":"local_bash","ambient":true}""")));
         await q.Answered();
         Assert.True(written.CanWrite);
         Assert.True(Take("""{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}"""));
@@ -186,6 +186,9 @@ public sealed class ApprovalTests : IDisposable
         Assert.Contains("\"request_id\":\"r1\"", answer);
         Assert.Contains("\"updatedInput\":{\"command\":\"ls\"}", answer);
         Take(Tasks("""{"task_type":"local_bash"}"""));
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.True(written.CanWrite); // the program would only end after this command, and what arrived would wait for it
+        Take(Tasks("""{"task_type":"local_bash","ambient":true}"""));
         await Until(() => !written.CanWrite); // nothing else began
     }
 

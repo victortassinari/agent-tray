@@ -47,8 +47,14 @@ Create one with **Add, New agent**, or write the folder by hand: it shows up in 
 ## How it runs
 
 A request goes to a queue on disk. Agent Tray runs the CLI once, without a window, resuming the agent's conversation, and the program ends with the
-answer. Requests that arrive together are answered together. If the computer goes off in the middle, the request runs again at the next start, with a
-warning to check what was already done.
+answer. Requests that arrive together are answered together.
+
+In Claude Code, what arrives while the agent works is handed to it there, as in a terminal, and each answer goes out as soon as it is written: a helper or a
+command that goes on in the background holds neither. In the other CLIs, a message of the same conversation waits for the end of the turn. Up to three
+conversations of an agent work at the same time, and each one knows when another is at work.
+
+If the computer goes off in the middle, the request runs again at the next start, with a
+warning to check what was already done. The same goes for what still ran in the background.
 
 The rules of your CLI for the whole computer, like `~/.claude/CLAUDE.md`, also apply.
 
@@ -102,3 +108,6 @@ the agent can drive it. In `mcp.json`:
 
 and in its rules: "before using the browser, run `atray browser home`". While that browser is open, **any program on this computer can use the port**,
 with everything the browser is signed in to. Leave the port out if the agent does not need it.
+
+`atray browser home --close` ends it, and the logins stay. It also closes by itself after 30 minutes when the agent rests, no program drives it, you do not have it
+in front and no page changed (on Windows; the time is the one of `atray settings hibernate`). To keep it open: `atray edit-agent home --browser-keep-open on`.
