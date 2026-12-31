@@ -386,6 +386,23 @@ public sealed class AnswerTests : IDisposable
         Assert.Equal(["m1 the answer"], asked.Where(x => x.StartsWith("m1")));
     }
 
+    [Fact]
+    public async Task The_same_answer_asked_again_while_it_leaves_goes_once()
+    {
+        var gate = new TaskCompletionSource<bool>();
+        var asked = 0;
+        var d = Terminal((_, _) => { Interlocked.Increment(ref asked); return gate.Task; });
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => Steps("m1").EndsWith("read"));
+        var id = IdIn(_typed[0]);
+        var (first, again) = (d.Reply(id, "the answer"), d.Reply(id, "the answer"));
+        gate.SetResult(true);
+        await Task.WhenAll(first, again);
+        Assert.Equal(1, asked);
+        Assert.Equal(["the answer"], _sent);
+        Assert.Equal("queued delivered read answered", Steps("m1"));
+    }
+
     private static bool HasPython()
     {
         if (Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") is not { } python) return false;

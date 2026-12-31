@@ -382,6 +382,35 @@ internal sealed class Deliveries
     /// </summary>
     public async Task<string?> Reply(string id, string text)
     {
+        // A CLI may give up on a command that takes long, and run it again while the first one is still sending: that is the same answer, and not a second one.
+        var mine = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string?>? same = null;
+        lock (_lock)
+        {
+            if (_replies.TryGetValue(id, out var now) && now.Text == text) same = now.End;
+            else _replies[id] = (text, mine.Task);
+        }
+        if (same is not null) return await same;
+        try
+        {
+            var said = await Answer(id, text);
+            mine.SetResult(said);
+            return said;
+        }
+        catch (Exception e)
+        {
+            mine.SetException(e);
+            _ = mine.Task.Exception; // seen, also when nobody else waits for it
+            throw;
+        }
+        finally { lock (_lock) if (_replies.TryGetValue(id, out var last) && last.End == mine.Task) _replies.Remove(id); }
+    }
+
+    /// <summary>The answers on their way out, by the id that was typed.</summary>
+    private readonly Dictionary<string, (string Text, Task<string?> End)> _replies = [];
+
+    private async Task<string?> Answer(string id, string text)
+    {
         Delivery d;
         lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
