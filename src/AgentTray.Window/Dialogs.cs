@@ -156,10 +156,12 @@ public abstract class FormDialog : UserControl
 
     protected static string? AccountOf(ComboBox account, ComboBox cli) => ValueOf(cli) == "claude" ? OrNull(ValueOf(account)) : null;
 
-    protected ComboBox PermissionPick(string? value) => Pick(Texts.T("Permission", "Permissão"), [
+    protected ComboBox PermissionPick(string? value) => Pick(Texts.T("Permission", "Permissão"), Levels, value ?? Permissions.Safe);
+
+    protected static List<Choice> Levels => [
         new(Permissions.Safe, Texts.T("Safe: asks, or refuses when nobody is there", "Segura: pergunta, ou recusa quando não há ninguém")),
         new(Permissions.Auto, Texts.T("Automatic: the CLI's reviewer decides", "Automática: o revisor do CLI decide")),
-        new(Permissions.Full, Texts.T("Full: does everything without asking", "Total: faz tudo sem perguntar"))], value ?? Permissions.Safe);
+        new(Permissions.Full, Texts.T("Full: does everything without asking", "Total: faz tudo sem perguntar"))];
 
     /// <summary>Turned off, the terminal is always open.</summary>
     protected CheckBox Rest(bool on, bool can = true)
@@ -188,7 +190,7 @@ public sealed class TerminalDialog : FormDialog
         _cli = CliPick(null);
         _account = AccountPick(_cli, null);
         _model = ModelPick(_cli, null);
-        _permission = PermissionPick(null);
+        _permission = PermissionPick(State.Settings.TerminalPermission);
         _group = GroupPick(group);
         _host = Pick(Texts.T("Computer", "Computador"), State.Hosts.Select(h => new Choice(h, h)).Prepend(new("", Texts.T("This one", "Este"))), "", true);
         Note(Texts.T("Another one: its SSH name, or user@address. The folder and the CLI are the ones there. It needs a key: passwords are not kept.", "Outro: o nome dele no SSH, ou usuario@endereco. A pasta e o CLI são os de lá. Precisa de chave: senhas não são guardadas."));
@@ -439,7 +441,7 @@ public sealed class RecentDialog : FormDialog
             _list.Items.Add(new ListBoxItem { Content = p, Tag = r });
         }
         if (recent.Count == 0) Note(Texts.T("No conversation was found.", "Nenhuma conversa foi encontrada."));
-        _permission = PermissionPick(null);
+        _permission = PermissionPick(State.Settings.TerminalPermission);
         _group = GroupPick(group);
     }
 
@@ -454,7 +456,7 @@ public sealed class SettingsDialog : FormDialog
 {
     private readonly CheckBox _windows, _restore, _hidden, _continue, _rest, _new, _trust, _written, _received;
     private readonly TextBox _agents, _courier;
-    private readonly ComboBox _theme, _language;
+    private readonly ComboBox _theme, _language, _permission;
     private readonly Dictionary<string, ComboBox> _models = [];
 
     public SettingsDialog(StateView? s) : base(s, Texts.T("Settings", "Configurações"), Texts.T("Save", "Salvar"), 520)
@@ -468,6 +470,8 @@ public sealed class SettingsDialog : FormDialog
         _new = Check(Texts.T("Open new terminals hidden", "Abrir terminais novos escondidos"), x.OpenHidden);
         _trust = Check(Texts.T("Always trust the folders I open", "Confiar sempre nas pastas que eu abrir"), x.TrustFolders);
         Note(Texts.T("Claude Code asks this in a new folder. Turned on, Agent Tray answers yes, and files there can run code. Not on macOS.", "O Claude Code pergunta isso numa pasta nova. Ligado, o Agent Tray responde que sim, e os arquivos de lá podem rodar código. Não funciona no macOS."));
+        _permission = Pick(Texts.T("Permission of new terminals", "Permissão dos terminais novos"), Levels, x.TerminalPermission);
+        Note(Texts.T("For the ones that do not choose one. What an agent opens never has more than the agent.", "Para os que não escolhem uma. O que um agente abre nunca tem mais do que ele."));
         _written = Check(Texts.T("Claude Code asks where you last spoke", "O Claude Code pergunta por onde você falou por último"), x.WrittenQuestions);
         Note(Texts.T("In the terminals opened here from now on: no box of questions that waits on the screen. The question arrives in the conversation of the approvals, and your answer goes back to the terminal.", "Nos terminais abertos aqui de agora em diante: sem caixa de pergunta parada na tela. A pergunta chega na conversa das aprovações, e a sua resposta volta para o terminal."));
         Put(new Border { Height = 8 });
@@ -495,6 +499,7 @@ public sealed class SettingsDialog : FormDialog
         x.HibernateAfter = _rest.IsChecked == true ? Minutes(x) : 0;
         (x.RestoreSessions, x.RestoreHidden, x.Theme, x.Language) = (_restore.IsChecked == true, _hidden.IsChecked == true, ValueOf(_theme), ValueOf(_language));
         x.ContinueWork = _continue.IsChecked == true;
+        x.TerminalPermission = ValueOf(_permission);
         x.WrittenQuestions = _written.IsChecked == true;
         (x.OpenHidden, x.TrustFolders) = (_new.IsChecked == true, _trust.IsChecked == true);
         (x.AgentsFolder, x.CourierFolder) = (_agents.Text!.Trim(), _courier.Text!.Trim());
