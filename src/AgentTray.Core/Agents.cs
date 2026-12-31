@@ -232,8 +232,11 @@ public sealed class Agent
         }
     }
 
-    /// <summary>What waits for the run of a conversation, and may go in it. Under the lock.</summary>
-    private List<QueuedMessage> Next(string key, Lane lane) => [.. _state.Queue.Where(m => SessionKey(m) == key && !lane.Open.Any(h => h.Messages.Contains(m))).TakeWhile(m => m.Permission == lane.For?.Permission && (!m.Guest || Serves))];
+    /// <summary>
+    /// What waits for the run of a conversation, and may go in it. What was asked at the computer and what came from the conversation do not mix, as in
+    /// the batch of a run: one answer to both would show there what was asked here. Under the lock.
+    /// </summary>
+    private List<QueuedMessage> Next(string key, Lane lane) => [.. _state.Queue.Where(m => SessionKey(m) == key && !lane.Open.Any(h => h.Messages.Contains(m))).TakeWhile(m => m.Permission == lane.For?.Permission && m.Reply == lane.For?.Reply && (!m.Guest || Serves))];
 
     /// <summary>Leaves an answer to be sent, without waiting for it. It goes out even if it cannot be written now: what it answers was already done.</summary>
     internal void Say(QueuedMessage to, string text, bool voice = false)

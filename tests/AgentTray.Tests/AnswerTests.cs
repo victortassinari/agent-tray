@@ -149,6 +149,34 @@ public sealed class AnswerTests : IDisposable
         Assert.Equal(Agent.Senders, most);
     }
 
+    [Fact]
+    public async Task What_is_asked_at_the_computer_does_not_enter_a_run_that_answers_the_conversation()
+    {
+        var (said, asked) = (new List<string>(), new List<string>());
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper" }))
+        {
+            Reply = (_, text, _) => { lock (said) said.Add(text); return Task.FromResult(true); },
+            Fake = (prompt, _) => new("pwsh", ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "fixtures", "fake-claude.ps1")], Cli.Line(prompt)) { Streams = true },
+        };
+        a.Ask(new() { Id = "1", Text = "a long step", Reply = true, At = DateTimeOffset.Now }); // it only goes on when something else is handed to it
+        for (var i = 0; i < 1500 && a.Doing != "Bash"; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        Assert.Equal("Bash", a.Doing);
+        a.Ask(new() { Id = "2", Text = "private", At = DateTimeOffset.Now });
+        Assert.DoesNotContain(a.Activity, x => x.Kind == "in" && x.Text == "private"); // what is handed is written there before this returns
+        Assert.Equal(2, a.Queued);
+        a.Quit();
+        await Until(() => !a.Working);
+        Assert.Empty(said);
+
+        var after = new Agent(_store, a.Folder) { Reply = (_, text, _) => { lock (said) said.Add(text); return Task.FromResult(true); }, Pretend = p => { lock (asked) asked.Add(p); return Task.FromResult($"answer {asked.Count}"); } };
+        after.Wake();
+        await Until(() => after.Queued == 0 && said.Count == 1);
+        Assert.Equal(2, asked.Count);
+        Assert.EndsWith("private", asked[1]);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(["answer 1"], said); // the other one stays at the computer
+    }
+
     private static bool HasPython()
     {
         if (Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") is not { } python) return false;
