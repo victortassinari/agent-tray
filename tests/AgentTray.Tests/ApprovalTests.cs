@@ -88,10 +88,11 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Fact]
-    public void Of_a_file_only_its_name_is_shown()
+    public void Of_a_file_that_does_not_fit_the_screen_is_not_enough()
     {
         var q = ScreenQuestion.Read(LongFile)!;
-        Assert.Equal(("Do you want to create other.txt?", true, 2), (q.Text, q.CanAllow, q.No));
+        Assert.Equal((false, "other.txt", 2), (q.CanAllow, q.File, q.No));
+        Assert.Contains("line 40", q.Text);
     }
 
     [Fact]
@@ -179,12 +180,16 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Fact]
-    public void Of_what_an_agent_writes_only_the_file_is_told()
+    public void Of_what_an_agent_writes_all_is_told_but_not_the_passwords()
     {
         using var j = JsonDocument.Parse("""{"file_path":"/code/.env","content":"API=super-private-content-here"}""");
         var r = Questions.Describe("Write", j.RootElement);
         Assert.Contains("/code/.env", r);
         Assert.DoesNotContain("super", r);
+        Secrets.Hide(r, out var hidden);
+        Assert.True(hidden); // so there is no yes to it
+        using var n = JsonDocument.Parse("""{"file_path":"/code/a.txt","content":"one\ntwo and all the rest of it"}""");
+        Assert.Equal("Write\nfile_path: /code/a.txt\ncontent: \none\ntwo and all the rest of it", Questions.Describe("Write", n.RootElement));
         using var k = JsonDocument.Parse("""{"command":"rm x","description":"harmless"}""");
         Assert.Equal("Bash\ncommand: rm x", Questions.Describe("Bash", k.RootElement)); // its own words are not what will run
     }
@@ -278,8 +283,10 @@ public sealed class ApprovalTests : IDisposable
         var two = a.Ask("Two", "Bash\ncommand: b", CancellationToken.None);
         var second = await Request(2);
         foreach (var talk in new[] { "yes", "ok", "approve", "approve it all", "approve everything", first }) Assert.False(a.Take(Message(talk))); // the agent of the conversation gets these
-        Assert.False(a.Take(Message("approve " + first, conversation: "other")));
-        Assert.False(a.Take(Message("approve " + first, account: "bot")));
+        // In another conversation, only the owner, and only with the name of a request.
+        Assert.False(a.Take(Message("approve " + first, "execute", conversation: "other")));
+        Assert.False(a.Take(Message("approve zzz9", account: "bot")));
+        Assert.False(a.Take(Message("yes", conversation: "other", quotes: "request " + first)));
         Assert.True(a.Take(Message("approve " + first, quotes: "request " + second))); // which one?
         Assert.True(a.Take(Message("yes but only tomorrow", quotes: "request " + first)));
         Assert.True(a.Take(Message("approve zzz9")));

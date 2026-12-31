@@ -93,7 +93,14 @@ public sealed partial class Hub : IDisposable
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,
             Press = (l, print, yes) => Desktop.Current.Answer(_terminals.Find(l.TrayId ?? ""), l.Pid, print, yes),
-            Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option),
+            Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
+            Calls = l => l is { Cli: "claude", Remote: null, SessionId: { } id } && _answers.FileOf("claude", id, l.ConfigFolder) is { } file ? Pending.Read(file) : [],
+            Deliver = (l, m) => { if (_deliveries.Add(l.TrayId!, m)) Changed?.Invoke(); },
+            SendFile = (project, file, caption, _) => new Courier(_settings.CourierFolder, _store).HandFile(project, _settings.Approvals!.Conversation, file, caption),
+            Reply = async (m, text) =>
+            {
+                if (await new Courier(_settings.CourierFolder, _store).Hand(Texts.T("approvals", "aprovacoes"), null, m.Message.Id, text, true) != Handover.Refused) _said.Add(m.Conversation, Texts.T("approvals", "aprovacoes"), text);
+            },
         };
         _inWriting = new(store)
         {
@@ -189,10 +196,32 @@ public sealed partial class Hub : IDisposable
         if (changed) Changed?.Invoke();
     }
 
+    private DateTime _nextLook;
+    private int _looking;
+
+    /// <summary>
+    /// The other CLIs, and a Claude Code on another computer, write nowhere here that they stopped at a question: it is seen on the screen. The moment is of when it was first seen.
+    /// </summary>
+    private void See(List<LiveSession> live)
+    {
+        if (_settings.Approvals is null || DateTime.UtcNow < _nextLook || Interlocked.Exchange(ref _looking, 1) == 1) return;
+        try
+        {
+            foreach (var (l, status, _) in _terminals.OnScreens([.. live.Where(l => l.TrayId is not null && (l.Cli != "claude" || l.Remote is not null))]))
+            {
+                var waiting = l.Cli == "claude" ? ScreenQuestion.Read(l.Seen) is not null || ScreenChoice.Read(l.Seen) is not null : status == "waiting";
+                if (waiting && (l.Status != "waiting" || l.StatusAt == 0)) (l.Status, l.StatusAt) = ("waiting", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                else if (!waiting && l.Status == "waiting") (l.Status, l.StatusAt) = ("idle", 0);
+            }
+            _nextLook = DateTime.UtcNow.AddSeconds(5);
+        }
+        finally { Volatile.Write(ref _looking, 0); }
+    }
+
     private async Task Approve(List<LiveSession> live)
     {
         var before = _approvals.Problem;
-        try { await _approvals.Watch(live); if (_approvals.Problem != before) Changed?.Invoke(); }
+        try { See(live); await _approvals.Watch(live); if (_approvals.Problem != before) Changed?.Invoke(); }
         catch (Exception e) { _store.Log($"approvals: {e}"); }
     }
 

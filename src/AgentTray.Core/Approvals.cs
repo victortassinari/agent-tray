@@ -27,6 +27,8 @@ internal sealed class Approval
     public required Func<bool, Task<string?>> Give { get; init; }
     /// <summary>For a question with a list: carries out the option, from 1, or 0 to leave it. Then a yes or a no is not an answer.</summary>
     public Func<int, Task<string?>>? Pick { get; init; }
+    /// <summary>Answers in words, when that is as good as an option.</summary>
+    public Func<QueuedMessage, string, Task<string?>>? Words { get; set; }
     /// <summary>The options that may be chosen from here, with what they say.</summary>
     public Dictionary<int, string> Options { get; init; } = [];
 }
@@ -47,11 +49,19 @@ internal sealed partial class Approvals(Store store)
     internal Func<LiveSession, LiveSession?> Look { get; init; } = _ => null;
     internal Func<LiveSession, string, bool, bool> Press { get; init; } = (_, _, _) => false;
     internal Func<LiveSession, string, int, bool> Choose { get; init; } = (_, _, _) => false;
+    /// <summary>What the terminal asked to do and is still waiting, in full: the screen may show only a part.</summary>
+    internal Func<LiveSession, List<PendingCall>> Calls { get; init; } = _ => [];
+    /// <summary>Types a message of the owner in the terminal, when it is free. Null when no message can be typed in any.</summary>
+    internal Action<LiveSession, QueuedMessage>? Deliver { get; init; }
+    /// <summary>Project that signs it, the file, and its caption: for what is too long for messages. Null when files cannot be sent.</summary>
+    internal Func<string, string, string, bool, Task<Handover>>? SendFile { get; init; }
+    /// <summary>Answers a message in the conversation it came from, when that is not the one of the approvals.</summary>
+    internal Func<Incoming, string, Task>? Reply { get; init; }
     /// <summary>Whoever is at the computer answers there before this.</summary>
     internal TimeSpan Grace { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>How long an agent waits for the answer.</summary>
     internal TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(30);
-    private const int Longest = 4000, Part = 800; // with what goes around it, less than the 1500 of a notice
+    private const int Longest = 4000, Part = 800, Most = 500_000; // a part with what goes around it is less than the 1500 of a notice
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Approval> _open = [];
@@ -112,13 +122,19 @@ internal sealed partial class Approvals(Store store)
     /// <summary>What sets the permissions or the rules of an agent, here or in its CLI: whoever writes there may do more from then on.</summary>
     [GeneratedRegex(@"(?<![\w.-])(?:agent\.json|granted\.json|\.(?:claude|codex|gemini|grok|qwen)[\\/]+(?:settings[\w.-]*\.json|config\.toml|hooks(?:\.json|[\\/]+[^\s""'`]*)?|(?:rules|agents|commands|skills)(?:[\\/]+[^\s""'`]*)?)|\.agents[\\/]+skills(?:[\\/]+[^\s""'`]*)?|\.claude\.json|\.(?:git[\\/]+hooks|husky)(?:[\\/]+[^\s""'`]*)?|hooks\.json|[\w.-]*mcp[\w.-]*\.json|opencode\.jsonc?|(?:CLAUDE|AGENTS|GEMINI|QWEN)(?:\.\w+)*\.md)(?![\w-])", RegexOptions.IgnoreCase)] private static partial Regex Rules();
     [GeneratedRegex(@"^(?:Write|Edit|MultiEdit|NotebookEdit)\n|Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) ")] private static partial Regex Edits();
+    /// <summary>How the text begins when it is about a file. A command does not begin like this, whatever is written in it.</summary>
+    [GeneratedRegex(@"^(?:(?:Write|Edit|MultiEdit|NotebookEdit)|(?:Create|Overwrite|Edit|Write)(?: \w+)? (?:file|notebook))\n")] private static partial Regex AFile();
     [GeneratedRegex(@"^(?:Read|Grep|Glob|LS|NotebookRead)\n")] private static partial Regex Reads();
 
-    /// <summary>The content of a file is not shown, so a change in one that gives power is said out loud. Null when it is about none of them.</summary>
+    [GeneratedRegex(@"^(?:file_path|notebook_path): .*$|Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) .*$", RegexOptions.Multiline)] private static partial Regex Named();
+
+    /// <summary>A change in a file that gives power is said out loud. Null when it is about none of them.</summary>
     internal static string? Careful(string what)
     {
         what = what.ReplaceLineEndings("\n").Replace(Secrets.Broken.ToString(), "");
         if (Reads().IsMatch(what)) return null;
+        // Of a change in a file, what counts is which file: the first lines of the screen have its path. What is written in it may only talk about another.
+        if (AFile().IsMatch(what)) what = $"Write\n{string.Join('\n', what.Split('\n').Take(3).Concat(Named().Matches(what).Select(m => m.Value)))}";
         var all = Rules().Matches(what).Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (all.Count == 0) return null;
         // All of them would not leave room for what is asked: two, and how many more.
@@ -134,12 +150,29 @@ internal sealed partial class Approvals(Store store)
     /// <summary>One at the edge would join the three of the block.</summary>
     private static string Block(string part) => $"```{(part.StartsWith('`') ? " " : "")}{part}{(part.EndsWith('`') ? " " : "")}```";
 
+    /// <summary>What is too long for messages goes whole in a file, and here only how it begins. Null when it did not go, or is not certain to be there.</summary>
+    private async Task<string?> InFile(string id, string body, bool now)
+    {
+        if (SendFile is null || body.Length > Most) return null;
+        var folder = Directory.CreateTempSubdirectory("agent-tray-request-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, $"{Texts.T("request", "pedido")}-{id}.txt");
+            await File.WriteAllTextAsync(file, body, new UTF8Encoding(true));
+            if (await SendFile($"{Texts.T("request", "pedido")} {id}", file, Texts.T("All of what is asked in the next message.", "Tudo o que é pedido na próxima mensagem."), now) != Handover.Sent) return null;
+            return Agent.Short(body, 500) + Texts.T($"\n(this is the beginning: all of it, {body.Length} characters, is in the file above)", $"\n(este é o começo: tudo, {body.Length} caracteres, está no arquivo acima)");
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { store.Log($"approval {id}: the file did not go out: {e.Message}"); return null; }
+        finally { try { folder.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { store.Log($"approval {id}: {e.Message}"); } }
+    }
+
     /// <summary>Shows it to the owner. Null when they may say yes to it from there; otherwise why not, for an agent.</summary>
     private async Task<string?> Tell(Approval a, string what, bool now)
     {
         var body = Apart(Secrets.Hide(Clean(what), out var hidden)).Trim();
         // What was hidden may be a command that only looks like a password, so there is no yes to it from here.
         if (hidden) a.CanAllow = false;
+        if (body.Length > Longest && a.CanAllow && await InFile(a.Id, body, now) is { } begins) body = begins;
         var tooLong = body.Length > Longest;
         if (tooLong) (body, a.CanAllow) = (Agent.Short(body, Part - 1), false);
         var held = false; // a part of it did not go out, or waits for its time
@@ -248,7 +281,7 @@ internal sealed partial class Approvals(Store store)
         {
             var place = Where();
             var there = $"{place?.Account}/{place?.Conversation}";
-            var waiting = place is null ? [] : live.Where(l => l is { Status: "waiting", Remote: null }).ToList();
+            var waiting = place is null ? [] : live.Where(l => l.Status == "waiting").ToList();
             foreach (var (pid, s) in _stopped.ToList())
                 if (!waiting.Any(l => l.Pid == pid && l.Started == s.Session.Started && l.StatusAt == s.At)) { Remove(s.Open); _stopped.Remove(pid); }
             foreach (var l in waiting)
@@ -257,8 +290,8 @@ internal sealed partial class Approvals(Store store)
                 if (DateTime.UtcNow < s.Next || s.Times >= 5) continue;
                 if (s.Failed is { } failed && failed.There != there) (s.Told, s.Failed, s.Unknown) = (null, null, null); // the owner chose another conversation
                 var screen = Screen(l);
-                var q = ScreenQuestion.Read(screen);
-                var c = q is null ? ScreenChoice.Read(screen) : null;
+                var q = l.Cli == "claude" ? ScreenQuestion.Read(screen) : null;
+                var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
                 var seen = q?.Print ?? c?.Print;
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
@@ -269,11 +302,20 @@ internal sealed partial class Approvals(Store store)
                     if (c is not null)
                     {
                         var (at, print) = (s.At, c.Print);
+                        if (c is { Whole: false } or { Kind: ChoiceKind.Ask } && Pending.Of(c, Waiting(l)) is { Length: > 0 } full) c = c with { Text = full, Whole = true };
                         s.Open = List(NameOf(l), c, option => Task.Run(() =>
                         {
                             if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && Choose(l, print, option)) return null;
                             (s.Told, s.Next) = (null, DateTime.UtcNow);
                             return Gone;
+                        }), Deliver is null || c.Kind == ChoiceKind.Other || c.Esc is null || l is not { TrayId: not null, Remote: null, Cli: "claude" } ? null : (m, words) => Task.Run(() =>
+                        {
+                            // Leaving the question gives the turn back, and then the words are typed.
+                            if (!(Look(l) is { Status: "waiting" } now && now.StatusAt == at && Choose(l, print, 0))) { (s.Told, s.Next) = (null, DateTime.UtcNow); return Gone; }
+                            m.Text = $"[Agent Tray: the owner answered in words, from far, the {(c.Kind == ChoiceKind.Plan ? "plan" : "question")} that was on this screen, and that is why it was closed: {Deliveries.Quoted(Agent.Short(c.Text, 400))}. "
+                                + $"{(c.Kind == ChoiceKind.Plan ? "The plan is not approved: change it as they say, and show it again" : "This is the answer: go on with it")}.] {words}";
+                            Deliver(l, m);
+                            return null;
                         }));
                         await Tell(s.Open, c);
                     }
@@ -281,14 +323,15 @@ internal sealed partial class Approvals(Store store)
                     else
                     {
                         var (at, print) = (s.At, q.Print);
-                        s.Open = Add(NameOf(l), q.CanAllow, true, yes => Task.Run(() =>
+                        var call = q.Whole ? null : Pending.Of(q, Waiting(l));
+                        s.Open = Add(NameOf(l), q.CanAllow || call is not null, true, yes => Task.Run(() =>
                         {
                             // The moment it stopped tells two equal questions apart.
                             if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && Press(l, print, yes)) return null;
                             (s.Told, s.Next) = (null, DateTime.UtcNow); // if it still waits, it asks again, with another name
                             return Gone;
                         }));
-                        await Tell(s.Open, q.Text, false);
+                        await Tell(s.Open, call is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : Questions.Describe(call.Tool, call.Input), false);
                     }
                     s.Times++;
                     s.Unknown = null;
@@ -309,6 +352,12 @@ internal sealed partial class Approvals(Store store)
         finally { _watching.Release(); }
     }
 
+    private List<PendingCall> Waiting(LiveSession l)
+    {
+        try { return Calls(l); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { store.LogOnce("what a terminal waits for", e); return []; }
+    }
+
     /// <summary>One that cannot be answered from here: at least what it shows.</summary>
     private async Task Unread(string who, string screen)
     {
@@ -318,16 +367,16 @@ internal sealed partial class Approvals(Store store)
         if (shown.Length == 0 || await Send(project, null, $"{head}\n{Block(Agent.Short(shown, Part - 1))}", false) == Handover.Refused) await Send(project, null, head, false);
     }
 
-    private Approval List(string who, ScreenChoice c, Func<int, Task<string?>> pick)
+    private Approval List(string who, ScreenChoice c, Func<int, Task<string?>> pick, Func<QueuedMessage, string, Task<string?>>? words)
     {
         Secrets.Hide(Clean($"{c.Text}\n{string.Join('\n', c.Options.Select(o => $"{o.Label}\n{o.About}"))}"), out var hidden);
-        var all = !hidden && c.Whole && c.Text.Length <= Longest;
-        var options = c.Options.Select((o, i) => (Number: i + 1, o)).Where(x => all && !x.o.Types).ToDictionary(x => x.Number, x => Agent.Short(Clean(x.o.Label), 80));
+        var all = !hidden && c.Whole;
+        var options = c.Options.Select((o, i) => (Number: i + 1, o)).Where(x => all && x.o is { Types: false, Lasts: false }).ToDictionary(x => x.Number, x => Agent.Short(Clean(x.o.Label), 80));
         if (c.Esc is { } esc) options[0] = "Esc: " + Clean(esc);
         lock (_lock)
         {
             var id = NewName();
-            return _open[id] = new() { Id = id, Who = Agent.Short(Apart(Secrets.Hide(Clean(who))).ReplaceLineEndings(" "), 80), CanAllow = false, OnScreen = true, Give = _ => Task.FromResult<string?>(Gone), Pick = pick, Options = options };
+            return _open[id] = new() { Id = id, Who = Agent.Short(Apart(Secrets.Hide(Clean(who))).ReplaceLineEndings(" "), 80), CanAllow = false, OnScreen = true, Give = _ => Task.FromResult<string?>(Gone), Pick = pick, Options = options, Words = all ? words : null };
         }
     }
 
@@ -336,12 +385,20 @@ internal sealed partial class Approvals(Store store)
     {
         string Hidden(string text) => Apart(Secrets.Hide(Clean(text)));
         var head = Texts.T($"❓ *{a.Who}* is stopped at a question:", $"❓ *{a.Who}* está parado numa pergunta:") + (Careful(c.Text) is { } careful ? "\n" + careful : "");
-        void NoChoice() { lock (_lock) foreach (var k in a.Options.Keys.Where(k => k > 0).ToList()) a.Options.Remove(k); }
-        var list = string.Join('\n', c.Options.Select((o, i) => $"*{i + 1}*. {Hidden(o.Label)}{(o.About.Length > 0 ? ": " + Hidden(Agent.Short(o.About, 160)) : "")}{(o.Types ? Texts.T(" (only on the computer)", " (só no computador)") : "")}"))
+        void NoChoice() { lock (_lock) { a.Words = null; foreach (var k in a.Options.Keys.Where(k => k > 0).ToList()) a.Options.Remove(k); } }
+        var list = string.Join('\n', c.Options.Select((o, i) => $"*{i + 1}*. {Hidden(o.Label)}{(o.About.Length > 0 ? ": " + Hidden(Agent.Short(o.About, 160)) : "")}{(o.Types && a.Words is not null ? Texts.T(" (write it)", " (escreva)") : o.Lasts ? Texts.T(" (only on the computer: it is not only for this time)", " (só no computador: não vale só para esta vez)") : o.Types ? Texts.T(" (only on the computer)", " (só no computador)") : "")}"))
             + (a.Options.TryGetValue(0, out var esc) ? $"\n*0*. {Hidden(esc)}" : "");
         string Foot() => a.Options.Keys.Any(k => k > 0) ? Texts.T($"Quote this message with the number, or answer *{a.Id} 1*.", $"Cite esta mensagem com o número, ou responda *{a.Id} 1*.")
+                + (a.Words is null ? "" : Texts.T(" Or write your answer instead of the number.", " Ou escreva a sua resposta no lugar do número."))
+            : a.Words is not null ? Texts.T($"Quote this message and write your answer, or begin it with *{a.Id}*.", $"Cite esta mensagem e escreva a sua resposta, ou comece com *{a.Id}*.")
             : (a.Options.Count > 0 ? Texts.T($"Not all of it can be shown here, so from here it can only be left: *{a.Id} 0*. ", $"Nem tudo pode aparecer aqui, então daqui só dá para sair dela: *{a.Id} 0*. ") : "") + Texts.T("To choose, use the computer.", "Para escolher, use o computador.");
-        var parts = Courier.Split(Agent.Short(Hidden(c.Text).Trim(), Longest) is { Length: > 0 } text ? text : "…", Part);
+        var asked = Hidden(c.Text).Trim();
+        if (asked.Length > Longest)
+        {
+            if ((a.Options.Keys.Any(k => k > 0) || a.Words is not null ? await InFile(a.Id, asked, false) : null) is { } begins) asked = begins;
+            else NoChoice();
+        }
+        var parts = Courier.Split(Agent.Short(asked, Longest) is { Length: > 0 } text ? text : "…", Part);
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
         string Last() => $"{list}\n{Foot()}";
         var together = parts[^1].Length + Last().Length + head.Length < 1350;
@@ -369,10 +426,13 @@ internal sealed partial class Approvals(Store store)
     /// <summary>True when the message was about an approval, so that no agent gets it. The same message may come by two listeners.</summary>
     internal bool Take(Incoming m)
     {
-        if (Where() is not { } w || m.Conversation != w.Conversation || m.Account != w.Account) return false;
-        var quoted = m.For == Signature && Quoted().Match(m.Project ?? "") is { Success: true } p ? p.Groups["id"].Value : null;
+        if (Where() is not { } w) return false;
+        // In any other conversation the name has to be written, and only the owner counts.
+        var here = m.Conversation == w.Conversation && m.Account == w.Account;
+        if (!here && m.Authority != "owner") return false;
+        var quoted = here && m.For == Signature && Quoted().Match(m.Project ?? "") is { Success: true } p ? p.Groups["id"].Value : null;
         var plain = Plain(m.Words);
-        if (Listed(m, plain, quoted)) return true;
+        if (Listed(m, plain, quoted, here)) return true;
         var said = Words().Match(plain);
         var (word, typed) = (said.Groups["word"].Value, said.Groups["id"].Value);
         bool? yes = Yes.Contains(word) ? true : No.Contains(word) ? false : null;
@@ -380,6 +440,7 @@ internal sealed partial class Approvals(Store store)
         if (yes is null && m.Authority != "owner") return false;
         lock (_lock)
         {
+            if (!here && !_used.Contains(typed)) return false;
             if (_seen.Contains(m.Message.Id)) return true;
             _seen.Enqueue(m.Message.Id);
             if (_seen.Count > 200) _seen.Dequeue();
@@ -387,16 +448,19 @@ internal sealed partial class Approvals(Store store)
         if (m.Authority is null) return true; // forwarded, or nobody knows who
         _ = Task.Run(async () =>
         {
-            try { await Send(Texts.T("approvals", "aprovacoes"), m.Message.Id, await Decide(m.Authority, yes, typed, quoted), true); }
+            try { await Back(m, here, await Decide(m.Authority, yes, typed, quoted, here)); }
             catch (Exception e) { store.Log($"approval: {e.Message}"); }
         });
         return true;
     }
 
+    private Task Back(Incoming m, bool here, string text) => here || Reply is null ? Send(Texts.T("approvals", "aprovacoes"), m.Message.Id, text, true) : Reply(m, text);
+
     [GeneratedRegex(@"^(?:(?:pedido|request)\s+)?(?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])?\W*(?<rest>.*)$", RegexOptions.Singleline)] private static partial Regex Chosen();
+    [GeneratedRegex(@"^\W*(?:(?:pedido|request)\s+)?[bcdfghjkmnpqrstvwxz]{3}[2-9]\b[\s:,.*-]*", RegexOptions.IgnoreCase)] private static partial Regex Called();
 
     /// <summary>An answer to a question with a list. The number says which option, and the name or the quoted message says which question.</summary>
-    private bool Listed(Incoming m, string plain, string? quoted)
+    private bool Listed(Incoming m, string plain, string? quoted, bool here)
     {
         var said = Chosen().Match(plain);
         var id = said.Groups["id"].Success ? said.Groups["id"].Value : quoted;
@@ -414,16 +478,30 @@ internal sealed partial class Approvals(Store store)
         if (m.Authority is null) return true;
         _ = Task.Run(async () =>
         {
-            try { await Send(Texts.T("approvals", "aprovacoes"), m.Message.Id, await Pick(m.Authority, a, number), true); }
+            try { await Back(m, here, await Pick(m, a, number, said.Groups["id"].Success ? Called().Replace(m.Words, "").Trim() : m.Words.Trim(), here)); }
             catch (Exception e) { store.Log($"approval: {e.Message}"); }
         });
         return true;
     }
 
-    private async Task<string> Pick(string authority, Approval? a, int number)
+    private async Task<string> Pick(Incoming m, Approval? a, int number, string words, bool here)
     {
-        if (authority != "owner") return Texts.T("Only the owner answers this. The question is still waiting.", "Só o dono responde isso. A pergunta continua esperando.");
+        if (m.Authority != "owner") return Texts.T("Only the owner answers this. The question is still waiting.", "Só o dono responde isso. A pergunta continua esperando.");
         if (a is null) return Gone;
+        var who = here ? a.Who : a.Id; // in another conversation there may be other people
+        // Only a yes or a no says nothing about a question with a list.
+        if (number < 0 && words.Any(char.IsLetterOrDigit) && !Yes.Contains(Plain(words)) && !No.Contains(Plain(words)) && !words.All(c => char.IsAsciiDigit(c) || char.IsWhiteSpace(c)))
+        {
+            Func<QueuedMessage, string, Task<string?>>? say;
+            lock (_lock) if ((say = a.Words) is not null && !_open.Remove(a.Id)) return Gone;
+            if (say is not null)
+            {
+                m.Message.From = $"{m.Account}/{m.Conversation}";
+                if (await say(m.Message, words) is { } not) return not;
+                store.Log($"question {a.Id}: answered in words");
+                return Texts.T($"✅ {who}: your answer was given to it.", $"✅ {who}: a sua resposta foi entregue.");
+            }
+        }
         string? option;
         lock (_lock)
         {
@@ -434,13 +512,13 @@ internal sealed partial class Approvals(Store store)
         }
         if (await a.Pick!(number) is { } why) return why;
         store.Log($"question {a.Id}: option {number}");
-        return Texts.T($"✅ {a.Who}: {option}", $"✅ {a.Who}: {option}");
+        return $"✅ {who}: {(here ? option : number)}";
     }
 
     /// <summary>Who signs the requests, so that an answer that quotes one is known.</summary>
     internal const string Signature = "Agent Tray";
 
-    private async Task<string> Decide(string authority, bool? yes, string typed, string? quoted)
+    private async Task<string> Decide(string authority, bool? yes, string typed, string? quoted, bool here)
     {
         if (authority != "owner") return Texts.T("Only the owner approves or denies. The request is still waiting.", "Só o dono aprova ou nega. O pedido continua esperando.");
         var id = typed.Length > 0 ? typed : quoted!;
@@ -463,6 +541,7 @@ internal sealed partial class Approvals(Store store)
         }
         if (await a.Give(yes.Value) is { } why) return why;
         store.Log($"approval {id}: {(yes.Value ? "yes" : "no")}");
-        return yes.Value ? Texts.T($"✅ Approved: {a.Who} ({id})", $"✅ Aprovado: {a.Who} ({id})") : Texts.T($"🚫 Denied: {a.Who} ({id})", $"🚫 Negado: {a.Who} ({id})");
+        var who = here ? $"{a.Who} ({id})" : id;
+        return yes.Value ? Texts.T($"✅ Approved: {who}", $"✅ Aprovado: {who}") : Texts.T($"🚫 Denied: {who}", $"🚫 Negado: {who}");
     }
 }

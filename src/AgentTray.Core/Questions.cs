@@ -112,17 +112,17 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
         finally { _writing.Release(); }
     }
 
-    /// <summary>What it wants to do, for the owner to read. Of a file, only which one and how much: the content may be private.</summary>
+    /// <summary>What it wants to do, for the owner to read. All of it: nobody says yes to what they did not see. Only the content of a file that is made to keep passwords is hidden, and then there is no yes.</summary>
     internal static string Describe(string tool, JsonElement input)
     {
         var text = new StringBuilder(Secrets.Unmarked(tool));
         if (input.ValueKind != JsonValueKind.Object) return text.ToString();
-        var file = tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit";
+        var keeps = tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit" && input.EnumerateObject().Any(p => p.Name.EndsWith("_path") && p.Value.ValueKind == JsonValueKind.String && Secrets.IsFile(p.Value.GetString()!));
         foreach (var p in input.EnumerateObject().Where(p => p.Name != "description" || tool is not ("Bash" or "PowerShell")))
         {
             var value = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()! : p.Value.GetRawText();
             text.Append('\n').Append(Secrets.Unmarked(p.Name)).Append(": ").Append(Secrets.IsName(p.Name) ? Secrets.Hidden.ToString()
-                : file && !p.Name.EndsWith("_path") && value.Length > 20 ? Texts.T($"({value.Length} characters, not shown here)", $"({value.Length} caracteres, não aparecem aqui)") : Secrets.Unmarked(value));
+                : keeps && !p.Name.EndsWith("_path") ? Secrets.Hidden.ToString() : (value.Contains('\n') ? "\n" : "") + Secrets.Unmarked(value));
         }
         return text.ToString();
     }

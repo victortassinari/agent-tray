@@ -25,8 +25,8 @@ You can use the same commands. What you send is typed as you wrote it, without t
   question: an Enter there would accept what nobody read. Only the messages of a conversation go in while it works: someone waits there.
 - **It ends when the terminal is free again.** The last answer goes to who gave the task: an agent is woken with it, in the conversation where it was working,
   so that its answer reaches the same WhatsApp group; in a terminal it is typed. Who is in `atray wait` gets it there, and is not told twice.
-- **If it stops at a question** for 30 seconds, who gave the task is told, with what looks like a password hidden. Only you answer it: in the window or, for Claude
-  Code, [from the phone](whatsapp.md#approving-from-the-phone).
+- **If it stops at a question** for 30 seconds, who gave the task is told, with what looks like a password hidden. Only you answer it: in the window or
+  [from the phone](whatsapp.md#approving-from-the-phone).
 - **What a Claude Code terminal wants to know comes in its answer**, [in writing](whatsapp.md#questions-in-writing), and not in a box on its screen. Answer with another task.
 - A terminal that was closed is opened again, hidden, for a new task.
 - `atray close` ends the tasks of that terminal, also those that did not begin, and who gave them is told. It answers `ok` only when the window is closed, and an error

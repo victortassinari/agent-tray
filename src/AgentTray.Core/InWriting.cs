@@ -85,8 +85,9 @@ internal sealed partial class InWriting(Store store)
     /// <summary>True when the message answers one of these. It goes to the terminal as any message of a conversation: closed, it opens, and what it says goes back there.</summary>
     internal bool Take(Incoming m)
     {
-        if (Where() is not { } w || m.Conversation != w.Conversation || m.Account != w.Account || m.Authority != "owner" || m.Command is not null) return false;
-        var id = m.For == Approvals.Signature && Quoted().Match(m.Project ?? "") is { Success: true } q ? q.Groups["id"].Value : Called().Match(m.Words) is { Success: true } c ? c.Groups["id"].Value.ToLowerInvariant() : null;
+        if (Where() is not { } w || m.Authority != "owner" || m.Command is not null) return false;
+        // In any other conversation the name has to be written.
+        var id = m.Conversation == w.Conversation && m.Account == w.Account && m.For == Approvals.Signature && Quoted().Match(m.Project ?? "") is { Success: true } q ? q.Groups["id"].Value : Called().Match(m.Words) is { Success: true } c ? c.Groups["id"].Value.ToLowerInvariant() : null;
         WrittenQuestion? asked;
         lock (_lock) asked = id is null ? null : All.LastOrDefault(x => x.Id == id);
         if (asked is null) return false;

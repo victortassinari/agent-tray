@@ -47,7 +47,7 @@ public abstract class Desktop
     /// <summary>Answers the question with this print, if it is still the one on the screen. True when it went away.</summary>
     public virtual bool Answer(nint window, int pid, string print, bool yes) => false;
     /// <summary>Chooses in the question with this print, from 1; 0 leaves it. False when it is not there anymore.</summary>
-    public virtual bool Choose(nint window, int pid, string print, int option) => false;
+    public virtual bool Choose(nint window, int pid, string print, int option, string cli = "claude") => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
     public abstract nint FindTerminal(string mark);
     /// <summary>The terminal window where this process runs, or 0.</summary>
@@ -215,11 +215,11 @@ public sealed class WindowsDesktop : Desktop
     }
 
     public override bool Answer(nint window, int pid, string print, bool yes) => Pressed(pid, print, yes ? "yes" : "no");
-    public override bool Choose(nint window, int pid, string print, int option) => Pressed(pid, print, option.ToString());
+    public override bool Choose(nint window, int pid, string print, int option, string cli = "claude") => Pressed(pid, print, option.ToString(), cli);
 
-    private static bool Pressed(int pid, string print, string what)
+    private static bool Pressed(int pid, string print, string what, string cli = "claude")
     {
-        using var p = Helper("answer", pid, print, what);
+        using var p = Helper("answer", pid, print, what, cli);
         if (p.WaitForExit(20_000)) return p.ExitCode == 0;
         p.Kill();
         return false;

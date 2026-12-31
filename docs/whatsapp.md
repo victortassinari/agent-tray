@@ -140,29 +140,40 @@ person and the conversation, the agent or terminal that asked, or someone at the
 
 - Answer `approve kfm7` or `deny kfm7`, or quote the message with yes or no. Also in Portuguese: `aprovar`, `negar`, `sim`, `não`. A loose "yes", without the
   name and without quoting, approves nothing and goes to the agent of the conversation as any other message.
+- With the name written, it works from **any conversation** connected here, and the confirmation comes back there without saying what it was. Quoting only works in the
+  conversation of the approvals.
 - **Only `owner` decides.** People with `execute` or `read` get a refusal, and the request goes on waiting. Voice messages do not count.
 - A name is good for one answer, to that request. It approves that one time: never "do not ask again".
 - A long request comes in several messages, and only the last one has the name that approves it. The others have another name, that is only good to deny: a yes to one of
-  them approves nothing, and you are told. If a part does not go out, or waits for the end of the quiet hours, there is no yes to that request from the phone.
+  them approves nothing, and you are told. Above 4000 characters it goes whole in a text file, right before the message that has the name. If a part, or the file, does not
+  go out or waits for the end of the quiet hours, there is no yes to that request from the phone.
+- **Nothing is approved without all of it being shown.** When the screen cuts a command, a file or a plan, the whole of it comes from the record of the conversation. If it is
+  not certain which one it is, there is no yes.
 
 What asks:
 
 - **Claude Code terminals**, for permissions and "Trust this folder?", 30 seconds after they stop, so that you can answer at the computer first. Before pressing
   Enter, Agent Tray reads the screen again: if the question changed or was already answered, nothing is pressed and you are told.
 - **Any other list of Claude Code**: whether to import files from outside the folder, a new MCP server, a choice, a plan. It arrives with its options numbered: answer
-  `kfm7 2`, or quote it with the number; `0` leaves it, as Esc does. A yes or a no is not an answer there, and an option where you have to write is only for
-  the computer. A question with more than one answer cannot be answered from the phone: you get what the screen shows.
+  `kfm7 2`, or quote it with the number; `0` leaves it, as Esc does. A yes or a no is not an answer there. An option that is not only for this time ("don't ask
+  again", "all future", auto mode) is only for the computer.
+- **Several questions, more than one answer, or an answer of your own**: write it, quoting the message or after the name (`kfm7 Alpha and Beta, in blue`). Agent Tray
+  leaves the question on the screen and types your answer. The same for a plan: what you write is what to change in it, and does not approve it.
+- **Codex and Qwen Code terminals**, when they ask to run a command that fits the screen. For anything else they ask, from here you can only leave it.
+- **opencode, Grok and Antigravity terminals** only warn, with what the screen shows: it is not certain there which button is marked, or that nothing was cut.
+- **Terminals on another computer**, when all of it fits the screen.
 - **Claude Code agents** with permission `safe` or `auto`. Without this, whatever needs approval is refused at once; with it, the agent waits for you for up to 30
   minutes, within its own time limit. What the `auto` reviewer blocks by itself stays blocked. An agent that is only talking (`read`, or a customer service agent)
   never asks.
 
-What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. Everybody in that conversation reads the requests.
+What looks like a password, a key or a personal document is hidden, and so is the content of a file made to keep them (`.env`, `*.pem`, `credentials`). What an agent writes
+in any other file **is sent whole**, so choose a conversation where only you are: everybody in it reads the requests.
 
 A request about a file that sets what an agent may do, or the rules it follows, comes with a line that begins with ⚠️: `agent.json`, the `settings*.json`, hooks, rules,
-agents, commands and skills of `.claude`, `~/.claude.json`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, and the same of the other CLIs. It names two of them, and how many more. What is being written there is not shown, so look at it on the computer when in doubt.
+agents, commands and skills of `.claude`, `~/.claude.json`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, and the same of the other CLIs. It names two of them, and how many more.
 A command can reach one of those files without its name in it: no alert does not mean that there is no risk.
 
-A request with a hidden part, even if it is really a password, or one that does not fit, cannot be approved by message. The content of a file does not count as one:
+A request with a hidden part, even if it is not really a password, or one that could not be shown whole, cannot be approved by message:
 
 - **From a terminal**, the phone can only deny it. To approve, see it on the computer.
 - **From an agent**, there is no screen to see it on, so it is refused at once. The message only tells you, with nothing to answer, and the agent is told why: it
@@ -185,7 +196,7 @@ only loses the box. Permissions, and the questions of Claude Code itself when it
 When the courier says that it will never send a request, as when the conversation no longer exists, the terminal is not asked about again: the window and `atray status` say
 that it waits, and why. Choosing another conversation asks again.
 
-Not on macOS terminals, which only warn, nor in the terminals of other CLIs, which only warn while they work on a [task](orchestrating.md), nor of another computer.
+Not on macOS terminals, whose screen cannot be read: they only warn.
 
 ## Whoever is not in the list
 
