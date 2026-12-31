@@ -70,7 +70,10 @@ public sealed class Agent
     internal string? Alike { get; private set; }
     private string? _unkept, _lost;
     private readonly string _grantFile;
-    private readonly bool _seen;
+    private readonly bool _seen, _byHand;
+    /// <summary>It does nothing until the owner says yes to it.</summary>
+    internal bool Waits => _grant.Waits;
+    internal bool Denied => _grant.Denied;
     private Grant _grant;
     public string Doing { get { lock (_lock) return string.Join(" · ", _lanes.Values.Where(l => l.Process is not null).Select(l => l.Doing).Where(d => d.Length > 0).Distinct()); } }
     /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
@@ -96,9 +99,10 @@ public sealed class Agent
     /// <summary>For how long the courier may not know a conversation before that is for good.</summary>
     internal TimeSpan UnknownFor { get; set; } = Courier.Starting;
 
-    public Agent(Store store, string folder)
+    /// <param name="byHand">Nobody made it through Agent Tray, and it was not there before: if nothing was granted to it yet, it waits for the owner.</param>
+    public Agent(Store store, string folder, bool byHand = false)
     {
-        (_store, Folder, Id) = (store, folder, Path.GetFileName(folder).ToLowerInvariant());
+        (_store, Folder, Id, _byHand) = (store, folder, Path.GetFileName(folder).ToLowerInvariant(), byHand);
         _stateFile = store.PathOf("agents", Id, "state.json");
         _state = Store.Read(_stateFile, FileJson.Default.AgentState);
         _grantFile = store.PathOf("agents", Id, "granted.json");
@@ -156,6 +160,7 @@ public sealed class Agent
     /// <summary>Takes from agent.json what the owner granted. What it no longer asks for is no longer granted either: to have it back, it asks again.</summary>
     private void Weigh(AgentConfig asked)
     {
+        if (_grant.Waits || _byHand && !_seen && _grant.Config is null) { Wait(asked); return; }
         // The first time that it is seen, as after the update that brought this, what is there is what the owner gave it.
         var lost = _seen && _grant.Config is null;
         var (config, wider) = Grants.Weigh(asked, _grant.Config ?? (_seen ? Grants.Least(asked) : asked));
@@ -186,6 +191,35 @@ public sealed class Agent
         _store.Log($"agent {Id}: {Wants}");
     }
 
+    private void Wait(AgentConfig asked)
+    {
+        var wider = Grants.Weigh(asked, Grants.Nothing(asked)).Wider;
+        var seal = Grants.Seal(wider);
+        var first = !_grant.Waits;
+        var why = _grant.Denied ? Texts.T("You said no to this agent, so it does nothing.", "Você disse não a este agente, então ele não faz nada.")
+            : Texts.T("The folder of this agent was made by hand, so it does nothing until you say yes.", "A pasta deste agente foi criada à mão, então ele não faz nada até você dizer sim.");
+        Wants = why + Texts.T($" To let it work, open Edit and save, or run: atray edit-agent {Id} --grant", $" Para ele trabalhar, abra Editar e salve, ou rode: atray edit-agent {Id} --grant");
+        AllWanted = why + "\n" + Grants.All(wider, asked) + "\n" + Texts.T($"Saving it in Edit grants all of this, and so does: atray edit-agent {Id} --grant {seal}", $"Salvar em Editar concede tudo isso, e isto também: atray edit-agent {Id} --grant {seal}");
+        (Asked, Config) = (asked, Grants.Stopped(asked));
+        Keep(new() { Told = seal, Waits = true, Denied = _grant.Denied });
+        if (!first) return;
+        Note("info", Wants);
+        _store.Log($"agent {Id}: {Wants}");
+    }
+
+    /// <summary>What the owner reads before saying yes to it: where it is and all that it gets.</summary>
+    internal string Introduction => Texts.T("New agent, in a folder that was made by hand", "Agente novo, em uma pasta criada à mão") + Texts.T($"\nfolder: {Grants.Visible(Folder)}\nprogram: {Asked.Cli}, permission: {Asked.Permission}\nit gets:\n", $"\npasta: {Grants.Visible(Folder)}\nprograma: {Asked.Cli}, permissão: {Asked.Permission}\nele recebe:\n")
+        + Grants.All(Grants.Weigh(Asked, Grants.Nothing(Asked)).Wider, Asked);
+
+    /// <summary>The owner answered about it. A yes is to what was shown: what the file asks for beyond that by now waits, as in any agent.</summary>
+    internal void Answered(AgentConfig? shown)
+    {
+        if (!Waits) return;
+        Keep(shown is null ? new() { Told = _grant.Told, Waits = true, Denied = true } : new() { Config = Grants.Clone(shown) });
+        Note("info", shown is null ? Texts.T("The owner said no to this agent", "O dono disse não a este agente") : Texts.T("The owner said yes to this agent", "O dono disse sim a este agente"));
+        Reload();
+    }
+
     /// <summary>Another agent, or Agent Tray itself, has a name that reads the same. It goes on working: only what the owner sees changes.</summary>
     internal void Resembles(string? other)
     {
@@ -209,7 +243,7 @@ public sealed class Agent
     }
 
     /// <summary>What these settings have beyond what was granted.</summary>
-    internal List<string> Beyond(AgentConfig c) => Grants.Weigh(c, _grant.Config ?? Grants.Least(c)).Wider;
+    internal List<string> Beyond(AgentConfig c) => Grants.Weigh(c, _grant.Config ?? (Waits ? Grants.Nothing(c) : Grants.Least(c))).Wider;
 
     /// <summary>Someone who may do it gives the agent all that is in these settings.</summary>
     internal void Give(AgentConfig c)

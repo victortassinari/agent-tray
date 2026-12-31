@@ -414,6 +414,7 @@ public sealed class Response
 [JsonSerializable(typeof(OpenSnapshot))]
 [JsonSerializable(typeof(AgentConfig))]
 [JsonSerializable(typeof(Grant))]
+[JsonSerializable(typeof(KnownAgents))]
 [JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(DeliveryState))]
 [JsonSerializable(typeof(AgendaState))]
