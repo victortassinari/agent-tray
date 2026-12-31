@@ -53,13 +53,30 @@ public sealed class Agent
 
     public string Folder { get; }
     public string Id { get; }
+    /// <summary>What it runs with: agent.json, within what the owner granted.</summary>
     public AgentConfig Config { get; private set; } = new();
+    /// <summary>What agent.json says, granted or not.</summary>
+    internal AgentConfig Asked { get; private set; } = new();
     public string? Problem { get; private set; }
+    /// <summary>That agent.json asks for more than was granted, in words for the owner. The agent goes on with what it had.</summary>
+    public string? Wants { get; private set; }
+    /// <summary>The same with all that it asks for, whole, and how to grant exactly that.</summary>
+    internal string? AllWanted { get; private set; }
+    /// <summary>What was asked for when <see cref="AllWanted"/> was written. Empty when there is nothing.</summary>
+    internal string Seal => _grant.Told;
+    /// <summary>What the owner should know about what this agent may do. It works all the same.</summary>
+    internal string? Warning => string.Join(" ", new[] { _unkept, Wants, _lost }.Where(x => x is not null)) is { Length: > 0 } all ? all : null;
+    /// <summary>That the owner could take it for another one, by its name.</summary>
+    internal string? Alike { get; private set; }
+    private string? _unkept, _lost;
+    private readonly string _grantFile;
+    private readonly bool _seen;
+    private Grant _grant;
     public string Doing { get { lock (_lock) return string.Join(" · ", _lanes.Values.Where(l => l.Process is not null).Select(l => l.Doing).Where(d => d.Length > 0).Distinct()); } }
     /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
     public Func<QueuedMessage, string, bool, Task<bool>>? Reply { get; set; }
-    /// <summary>Asks the owner about something it needs approval for. Null when it may, or why not. Not set: whatever needs approval is refused.</summary>
-    internal Func<string, CancellationToken, Task<string?>>? Approve { get; set; }
+    /// <summary>Asks the owner about something it needs approval for: what, and who is behind it. Null when it may, or why not. Not set: whatever needs approval is refused.</summary>
+    internal Func<string, string, CancellationToken, Task<string?>>? Approve { get; set; }
     /// <summary>The model of a CLI when the agent does not choose one.</summary>
     internal Func<string, string?> DefaultModel { get; set; } = _ => null;
     /// <summary>How long someone waits before hearing that the message arrived. Zero: they are never told.</summary>
@@ -84,6 +101,9 @@ public sealed class Agent
         (_store, Folder, Id) = (store, folder, Path.GetFileName(folder).ToLowerInvariant());
         _stateFile = store.PathOf("agents", Id, "state.json");
         _state = Store.Read(_stateFile, FileJson.Default.AgentState);
+        _grantFile = store.PathOf("agents", Id, "granted.json");
+        _seen = File.Exists(_grantFile);
+        _grant = Store.Read(_grantFile, FileJson.Default.Grant);
         LoadActivity();
         Reload();
         foreach (var (key, m) in _state.Behind)
@@ -119,15 +139,85 @@ public sealed class Agent
     {
         try
         {
-            Config = JsonSerializer.Deserialize(Store.ReadShared(Path.Combine(Folder, "agent.json")), FileJson.Default.AgentConfig) ?? new();
-            if (Config.Name.Length == 0) Config.Name = Path.GetFileName(Folder);
-            Config.Permission = Permissions.Clean(Config.Permission);
-            _ = Cli.Get(Config.Cli);
+            var asked = JsonSerializer.Deserialize(Store.ReadShared(Path.Combine(Folder, "agent.json")), FileJson.Default.AgentConfig) ?? new();
+            if (asked.Name.Length == 0) asked.Name = Path.GetFileName(Folder);
+            asked.Permission = Permissions.Clean(asked.Permission);
+            _ = Cli.Get(asked.Cli);
+            Weigh(asked);
             Problem = null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
         lock (_lock)
             if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
+    }
+
+    /// <summary>Takes from agent.json what the owner granted. What it no longer asks for is no longer granted either: to have it back, it asks again.</summary>
+    private void Weigh(AgentConfig asked)
+    {
+        // The first time that it is seen, as after the update that brought this, what is there is what the owner gave it.
+        var lost = _seen && _grant.Config is null;
+        var (config, wider) = Grants.Weigh(asked, _grant.Config ?? (_seen ? Grants.Least(asked) : asked));
+        var seal = Grants.Seal(wider);
+        var told = _grant.Told == seal;
+        if (wider.Count == 0) (Wants, AllWanted) = (null, null);
+        else
+        {
+            Wants = Texts.T($"agent.json asks for more than you granted: {Grants.Brief(wider)}. The agent goes on with what it had. To see all of it and decide, open Edit, or run: atray edit-agent {Id} --grant",
+                $"O agent.json pede mais do que você concedeu: {Grants.Brief(wider)}. O agente continua com o que tinha. Para ver tudo e decidir, abra Editar, ou rode: atray edit-agent {Id} --grant");
+            var all = Grants.All(wider, asked);
+            AllWanted = Texts.T($"agent.json asks for more than you granted:\n{all}\nThe agent goes on with what it had. Saving it in Edit grants all of this, and so does: atray edit-agent {Id} --grant {seal}",
+                $"O agent.json pede mais do que você concedeu:\n{all}\nO agente continua com o que tinha. Salvar em Editar concede tudo isso, e isto também: atray edit-agent {Id} --grant {seal}");
+        }
+        (Asked, Config) = (asked, config);
+        if (lost)
+        {
+            // The agent goes on working, so what is only in agent.json counts. The owner is the one who knows if it is right.
+            var taken = Grants.Brief(Grants.Weigh(asked, Grants.Nothing(asked)).Wider.Except(wider));
+            _lost = Texts.T($"What you had granted to this agent could not be read, and there was no copy of it, so this was taken from agent.json as it is: {taken}. Check it in Edit; saving there says that it is right.",
+                $"O que você tinha concedido a este agente não pôde ser lido, e não havia cópia, então isto foi tirado do agent.json como está: {taken}. Confira em Editar; salvar lá diz que está certo.");
+            Note("error", _lost);
+            _store.Log($"agent {Id}: {_lost}");
+        }
+        Keep(new() { Config = Grants.Clone(config), Told = seal });
+        if (Wants is null || told) return;
+        Note("error", Wants);
+        _store.Log($"agent {Id}: {Wants}");
+    }
+
+    /// <summary>Another agent, or Agent Tray itself, has a name that reads the same. It goes on working: only what the owner sees changes.</summary>
+    internal void Resembles(string? other)
+    {
+        var now = other is null ? null : Texts.T($"Its name reads the same as {other}. It is by the name that you know who asks for an approval, so give it another one.", $"O nome dele se lê igual a {other}. É pelo nome que você sabe quem pede uma aprovação, então dê outro.");
+        if (now is not null && now != Alike) _store.Log($"agent {Id}: {now}");
+        Alike = now;
+    }
+
+    private void Keep(Grant now)
+    {
+        static string Text(Grant g) => JsonSerializer.Serialize(g, FileJson.Default.Grant);
+        var same = Text(now) == Text(_grant) && File.Exists(_grantFile);
+        _grant = now;
+        if (same && _unkept is null) return;
+        try { Store.Write(_grantFile, now, FileJson.Default.Grant); _unkept = null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _unkept = Texts.T($"What was granted to this agent could not be written down, so it only counts until Agent Tray ends: {e.Message}", $"O que foi concedido a este agente não pôde ser gravado, então só vale até o Agent Tray terminar: {e.Message}");
+            _store.LogOnce($"agent {Id}: {Path.GetFileName(_grantFile)}", e);
+        }
+    }
+
+    /// <summary>What these settings have beyond what was granted.</summary>
+    internal List<string> Beyond(AgentConfig c) => Grants.Weigh(c, _grant.Config ?? Grants.Least(c)).Wider;
+
+    /// <summary>Someone who may do it gives the agent all that is in these settings.</summary>
+    internal void Give(AgentConfig c)
+    {
+        // On a disk that is not connected, or in the middle of a copy: what is there comes back as it was.
+        if (!Directory.Exists(Folder)) throw new InvalidOperationException($"The folder of this agent is not here now, so nothing was saved: {Folder}");
+        _lost = null;
+        Keep(new() { Config = Grants.Clone(c) }); // first: if the file does not go, it only has less
+        Store.Write(Path.Combine(Folder, "agent.json"), c, FileJson.Default.AgentConfig);
+        Reload();
     }
 
     /// <summary>Queues a request. The queue is on disk before this returns, so a crash loses nothing; if it cannot be, this throws and it can be asked again. Returns false for a repeated id.</summary>
@@ -493,6 +583,27 @@ public sealed class Agent
         Wake(); // another conversation may have waited for this one to end
     }
 
+    /// <summary>
+    /// Who is behind a request: the person and the conversation, as the courier says them, the agent or terminal that asked, or whoever is at the computer.
+    /// Nothing that the person wrote is used.
+    /// </summary>
+    internal static string Origin(IEnumerable<QueuedMessage> messages) => string.Join("; ", messages.Select(m =>
+    {
+        if (m is { By: null, Reply: false, From: "" }) return Texts.T("someone at the computer", "alguém no computador");
+        var (who, place) = (m.By, m.From);
+        // What Agent Tray puts before the line of the courier has no quote that is not escaped, so this is the first one of the line itself.
+        if (who is null && m.Reply && m.Text.IndexOf("{\"id\"", StringComparison.Ordinal) is var at and >= 0)
+            try
+            {
+                using var j = JsonDocument.Parse(m.Text[at..]);
+                string? Get(string n) => j.RootElement.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+                who = $"{Get("from") ?? "?"} ({Get("authority") ?? "?"})";
+                if (place.Length == 0) place = Get("conversation") ?? "";
+            }
+            catch (JsonException) { /* the conversation is enough */ }
+        return string.Join(", ", new[] { who, place.Length > 0 ? Texts.T($"conversation {place}", $"conversa {place}") : null }.Where(x => x is not null)) is { Length: > 0 } all ? all : Texts.T("its own conversation", "a conversa dele");
+    }).Distinct());
+
     private void Read(List<QueuedMessage> batch)
     {
         foreach (var m in batch) Track(m, "read");
@@ -620,6 +731,7 @@ public sealed class Agent
             }
             var questions = new Questions(this, p.StandardInput, write, ended.Token)
             {
+                Origin = () => { lock (_lock) return Origin(lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages).DefaultIfEmpty(lane.For ?? from)); },
                 Over = () => { lock (_lock) return lane.Closed = !c.Streams || lane.Leaving || lane.Open.Count == 0 && Next(SessionKey(from), lane).Count == 0; },
             };
             lock (_lock) (lane.Send, lane.Closed) = (questions.Send, !c.Streams);

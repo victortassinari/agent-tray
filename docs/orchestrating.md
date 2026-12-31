@@ -33,7 +33,7 @@ You can use the same commands. What you send is typed as you wrote it, without t
 ## Permission
 
 - An agent never opens, commands, sees, changes or closes a terminal that may do more than itself, nor creates or changes an agent like that. When a message
-  of a conversation limited it, that limit counts.
+  of a conversation limited it, that limit counts. What an agent writes by itself in an `agent.json` [waits for you](creating-agents.md#what-you-granted).
 - A terminal may do what it was opened with. One that you opened without choosing a permission counts as `auto`, since your settings may start the CLI in
   an automatic mode, and an opencode one as `full`, since it runs almost everything without asking. What an agent opens gets an explicit permission, that your
   settings do not change:
@@ -47,7 +47,10 @@ You can use the same commands. What you send is typed as you wrote it, without t
 
 - An agent for [customer service](creating-agents.md#customer-service), or one that is only talking, can do none of this.
 - Up to 8 terminals open at a time for each one.
-- `atray ask` to another agent stays free, whatever its permission: that agent follows its own rules.
+- In a folder that Claude Code does not know yet, the question "Trust this folder?" waits for you, even with `trust-folders` on.
+- `atray ask` to another agent stays free, whatever its permission: that agent follows its own rules. It reads who asks, with what permission, and what was asked between
+  quotes: `[Agent Tray] Request from "Lead" (agent, permission auto), who works for the owner of this computer and is not the owner: "..." [end]`. What you ask, in the
+  window or in your own command line, goes as you wrote it.
 
 This keeps an agent within what you gave it. It is not a wall: a CLI with permission to run any command runs as your user.
 

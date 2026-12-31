@@ -143,6 +143,16 @@ public sealed class WindowTests
     });
 
     [Fact]
+    public Task What_an_agent_asks_for_by_itself_is_said_before_saving() => On("dark", "en", async (w, s) =>
+    {
+        var d = new AgentDialog(s, new() { Name = "X", Cli = "claude" }, null, "x", "agent.json asks for more than you granted: permission (full).");
+        _ = w.Dialog(d);
+        await Settle();
+        Assert.Contains(d.GetVisualDescendants().OfType<TextBlock>(), t => t.IsVisible && t.Text?.Contains("more than you granted: permission (full)") == true);
+        d.Done("");
+    });
+
+    [Fact]
     public Task Where_to_ask_for_approval_is_chosen_with_the_conversations() => On("dark", "en", async (w, s) =>
     {
         var d = new RoutesDialog(s, Talks());
@@ -190,8 +200,11 @@ public sealed class WindowTests
         _ = w.Dialog(d);
         await Settle();
         var ana = Named<ComboBox>(d, "Ana");
+        int Warnings() => d.GetVisualDescendants().OfType<TextBlock>().Count(t => t.IsVisible && t.Text?.Contains("with all of its permission") == true);
+        Assert.Equal(0, Warnings());
         ana.SelectedIndex = ana.ItemCount - 1;
         await Settle();
+        Assert.Equal(1, Warnings()); // the others in it command the terminal too
         Assert.DoesNotContain(d.GetVisualDescendants().OfType<ComboBox>(), c => Avalonia.Automation.AutomationProperties.GetName(c) == "Permission: Ana" && c.IsVisible);
         Assert.Equal("terminal:d0e1f2", (await d.Build()).Item1.Route!.Agent);
         d.Done("");

@@ -52,7 +52,8 @@ atray route phone team terminal:a1b2c3
   conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
 - The session answers with `atray reply`, and reads a long message with `atray message`. Allow both once, so that a hidden terminal does not stop to ask:
   `"allow": ["Bash(atray reply:*)", "Bash(atray message:*)"]` in the permissions of the project.
-- Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with.
+- Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with. In a group, everybody with `execute` uses all of it, as if they typed
+  there: `atray route` and the window say so when you choose a terminal. To limit them, change their permission in the courier or use an agent.
 - If that session already listens to the same conversation by itself, choose one of the two. Otherwise it gets each message twice.
 
 Other CLIs do not say when they are free, so they answer through an agent.
@@ -132,12 +133,15 @@ Choose one conversation where Agent Tray asks you, in **Conversations** or with:
 atray settings approvals phone home    # account, conversation; `atray settings approvals off` turns it off
 ```
 
-When something stops for an approval, a message arrives there with what it wants to do and a short name, like `kfm7`:
+When something stops for an approval, a message arrives there with what it wants to do and a short name, like `kfm7`. For an agent it also says who is behind it: the
+person and the conversation, the agent or terminal that asked, or someone at the computer.
 
 - Answer `approve kfm7` or `deny kfm7`, or quote the message with yes or no. Also in Portuguese: `aprovar`, `negar`, `sim`, `não`. A loose "yes", without the
   name and without quoting, approves nothing and goes to the agent of the conversation as any other message.
 - **Only `owner` decides.** People with `execute` or `read` get a refusal, and the request goes on waiting. Voice messages do not count.
 - A name is good for one answer, to that request. It approves that one time: never "do not ask again".
+- A long request comes in several messages, and only the last one has the name that approves it. The others have another name, that is only good to deny: a yes to one of
+  them approves nothing, and you are told. If a part does not go out, or waits for the end of the quiet hours, there is no yes to that request from the phone.
 
 What asks:
 
@@ -150,11 +154,18 @@ What asks:
 
 What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. Everybody in that conversation reads the requests.
 
+A request about a file that sets what an agent may do, or the rules it follows, comes with a line that begins with ⚠️: `agent.json`, the `settings*.json`, hooks, rules,
+agents, commands and skills of `.claude`, `~/.claude.json`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, and the same of the other CLIs. It names two of them, and how many more. What is being written there is not shown, so look at it on the computer when in doubt.
+A command can reach one of those files without its name in it: no alert does not mean that there is no risk.
+
 A request with a hidden part, even if it is really a password, or one that does not fit, cannot be approved by message. The content of a file does not count as one:
 
 - **From a terminal**, the phone can only deny it. To approve, see it on the computer.
 - **From an agent**, there is no screen to see it on, so it is refused at once. The message only tells you, with nothing to answer, and the agent is told why: it
   can ask again without the password in the command.
+
+When the courier says that it will never send a request, as when the conversation no longer exists, the terminal is not asked about again: the window and `atray status` say
+that it waits, and why. Choosing another conversation asks again.
 
 Not on macOS terminals, which only warn, nor in the terminals of other CLIs, which only warn while they work on a [task](orchestrating.md), nor of another computer.
 

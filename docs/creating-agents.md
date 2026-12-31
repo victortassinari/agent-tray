@@ -12,7 +12,8 @@ agents/
     .agents/skills/     skills for the other CLIs
 ```
 
-Create one with **Add, New agent**, or write the folder by hand: it shows up in up to 10 seconds, and so do later changes.
+Create one with **Add, New agent**, or write the folder by hand: it shows up in up to 10 seconds, and so do later changes. A change that gives the agent more power
+[waits for you](#what-you-granted).
 
 ```json
 {
@@ -71,6 +72,28 @@ There is nobody at the screen to approve anything, so each level says what happe
 | `full` | everything runs. Only for an agent that nobody else can talk to |
 
 The exact behavior belongs to each CLI. In particular, for Qwen Code `safe` is its default mode.
+
+### What you granted
+
+The agent works in the folder where its `agent.json` is, so it may write there. What it may do is kept apart, in the [data folder](reference.md#files): when the file asks for
+more than that, the agent goes on with what it had, and you are told once, in its history; its card in the window says it until you decide.
+
+- **More power** is a higher `permission`, any other `extraArgs`, another `cli`, `mcpConfig`, `account` or `inbox`, a browser or its port, `enabled` turned on, and, for customer
+  service, turning it off or raising its limits. Another `name` waits too, because it is by the name that you know who asks for an approval, and so does a `model` or `effort`
+  that begins with a hyphen, which some CLIs would take for an option. It goes for a change that you make in the file by hand too: Agent Tray cannot tell who wrote it.
+- **To grant it**, open **Edit** on the agent, check it and save. There it is shown whole, with invisible characters as `<U+200B>` and a warning about the options that are
+  known to give permission. Or run `atray edit-agent home --grant`, which shows the same and a code, and then the command with that code: it grants what you saw, and is
+  refused if the file asks for something else by then. What you change in the window or with `atray edit-agent` is granted by that. An agent can only do it within its own
+  permission, and without touching the other fields of the list; one with `full`, as you. Nor can it create an agent with `extraArgs`.
+- **Asking for less** counts at once. To have it back later, it has to be granted again.
+- The first time that Agent Tray sees an agent, and the first time that it runs after the update that brought this, what is in the file is what you granted.
+- If what you granted cannot be read, and its copy neither, the agent goes on with `safe` and no `extraArgs`, and its card lists what else came from the file, for you to
+  check. If it cannot be written, its card says so: until then it only counts while Agent Tray runs.
+
+A new name cannot read the same as the name or the id of another agent, nor as "Agent Tray": case, accents, spaces and signs do not make it another one. Agents that already
+have the same name go on working; their cards say it, and their requests for approval come with the id.
+
+It covers the fields of `agent.json`, not what is inside the other files: the rules in `AGENTS.md`, the servers in the file of `mcpConfig` or the settings in `.claude`.
 
 ## Leading other terminals
 

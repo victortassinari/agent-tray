@@ -44,6 +44,7 @@ const string help = """
                        [--conversation <courier conversation> --project <courier project>]
                        [--service on|off] [--messages-per-day 40] [--tokens-per-day 500000] [--limit-text text]
                                                    --service: for customers. It only talks: no files, commands or your settings
+                       [--grant [code]]            shows what its agent.json asks for beyond what you gave it, and a code; with the code, grants that
       atray agent <agent>                          its settings and folder
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop | new <agent>                     stops what it is doing; starts another conversation
@@ -128,7 +129,7 @@ void List(StateView s)
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
 }
 
-string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group"];
+string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group", "--grant"];
 
 void Change(AgentConfig c)
 {
@@ -234,12 +235,23 @@ try
                 Session = new() { Name = Option("--name") ?? i.Name, Group = Option("--group") ?? i.Group, Model = Option("--model") is { } m ? Clear(m) : i.Model, Permission = Permission(Option("--permission")) ?? "", OpenAtStartup = Switch("--startup") ?? i.OpenAtStartup, Hibernates = Switch("--hibernate") ?? i.Hibernates },
             }));
         }
-        case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); return Print(await Ask(new() { Command = "create-agent", Agent = c, Text = Clear(Option("--new-group")) })); }
-        case "edit-agent": { var c = (await Ask(new() { Command = "agent", Id = Needs(1) })).Agent!; Change(c); return Print(await Ask(new() { Command = "save-agent", Id = args[1], Agent = c })); }
+        case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); var r = await Ask(new() { Command = "create-agent", Agent = c, Text = Clear(Option("--new-group")) }); return Print(r, r.Text is { } less ? () => Console.WriteLine($"{r.Id}\n{less}") : null); }
+        case "edit-agent":
+        {
+            var r = await Ask(new() { Command = "agent", Id = Needs(1) });
+            Change(r.Agent!);
+            // Saving gives the agent all that is there, also what somebody else wrote in the file. The code says that this is what was read.
+            var at = Array.IndexOf(args, "--grant");
+            var code = at >= 0 && at + 1 < args.Length && !args[at + 1].StartsWith("--") ? args[at + 1] : null;
+            if (r.Text is { } wants && (code is null || !wants.EndsWith(" " + code))) throw new ArgumentException(code is null ? wants : "That code is not of what it asks for now, so nothing was granted.\n" + wants);
+            if (at >= 0 && r.Text is null) throw new ArgumentException("It asks for nothing beyond what it has.");
+            var given = await Ask(new() { Command = "save-agent", Id = args[1], Agent = r.Agent, Grant = code });
+            return Print(given, given.Text is { } what ? () => Console.WriteLine($"ok\n{what}") : null);
+        }
         case "agent":
         {
             var r = await Ask(new() { Command = "agent", Id = Needs(1) });
-            return Print(r, () => Console.WriteLine($"{r.Id}\n{JsonSerializer.Serialize(r.Agent!, FileJson.Default.AgentConfig)}"));
+            return Print(r, () => Console.WriteLine($"{r.Id}\n{JsonSerializer.Serialize(r.Agent!, FileJson.Default.AgentConfig)}{(r.Text is { } wants ? "\n" + wants : "")}"));
         }
         case "activity":
         {
@@ -308,7 +320,8 @@ try
             var words = args.Skip(2).Where((a, i) => !a.StartsWith("--") && args[i + 1] != "--permission").ToList();
             var remove = args.Contains("--remove");
             if (words.Count != (others ? 0 : 1) + (remove ? 0 : 1)) throw new ArgumentException("Something is missing. See: atray help");
-            return Print(await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } }));
+            var r = await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } });
+            return Print(r, () => Console.WriteLine(r.Text is { } careful ? $"ok\n{careful}" : "ok"));
         }
         case "quit": return Print(await Ask(new() { Command = "quit" }));
         case "groups":

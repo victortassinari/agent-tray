@@ -270,6 +270,8 @@ public sealed class QueuedMessage
     internal bool Held { get; set; }
     public bool Reply { get; set; }
     public bool Voice { get; set; }
+    /// <summary>The agent or terminal that asked for it. Null: a person did, here or in a conversation.</summary>
+    public string? By { get; set; }
     public DateTimeOffset At { get; set; }
 }
 
@@ -361,6 +363,8 @@ public sealed class Request
     public AgentConfig? Agent { get; set; }
     public Settings? Settings { get; set; }
     public RouteConfig? Route { get; set; }
+    /// <summary>The code that came with what an agent asks for beyond what it has: only that is granted.</summary>
+    public string? Grant { get; set; }
     /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
     public string? FromAgent { get; set; }
     public string? FromTerminal { get; set; }
@@ -392,6 +396,7 @@ public sealed class Response
 [JsonSerializable(typeof(SavedSession))]
 [JsonSerializable(typeof(OpenSnapshot))]
 [JsonSerializable(typeof(AgentConfig))]
+[JsonSerializable(typeof(Grant))]
 [JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(DeliveryState))]
 [JsonSerializable(typeof(List<Notice>))]

@@ -266,7 +266,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
 
     private async Task EditAgent(string id)
     {
-        if (await Send(new() { Command = "agent", Id = id }) is { Agent: { } a }) await Dialog(new AgentDialog(_state, a, null, id));
+        if (await Send(new() { Command = "agent", Id = id }) is { Agent: { } a } r) await Dialog(new AgentDialog(_state, a, null, id, r.Text));
     }
 
     private async void NewTerminal(object? s, RoutedEventArgs e) => await Dialog(new TerminalDialog(_state, _group));

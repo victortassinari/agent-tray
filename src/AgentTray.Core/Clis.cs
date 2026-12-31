@@ -130,9 +130,15 @@ public abstract class Cli
 
     protected string Exe => Find() ?? throw new InvalidOperationException($"{Label} was not found in PATH.");
 
+    /// <summary>One that begins with a hyphen would be taken by some CLIs for an option of their own, as one that turns every question off.</summary>
+    internal static bool IsOption(string? value) => value?.TrimStart().StartsWith('-') == true;
+
     protected static void Add(List<string> args, string flag, string? value)
     {
-        if (!string.IsNullOrWhiteSpace(value)) { args.Add(flag); args.Add(value.Trim()); }
+        if (string.IsNullOrWhiteSpace(value)) return;
+        if (IsOption(value)) throw new ArgumentException($"{flag} cannot begin with a hyphen: {value.Trim()}");
+        args.Add(flag);
+        args.Add(value.Trim());
     }
 
     protected static string? Str(JsonElement e, params string[] path)
@@ -180,7 +186,7 @@ public abstract class Cli
         {
             List<string> r = ["-p", "--output-format", "stream-json", "--verbose"];
             Add(r, "--resume", sessionId);
-            if (sessionId is null) Add(r, "--name", a.Name);
+            if (sessionId is null) Add(r, "--name", a.Name.TrimStart(' ', '-')); // it is only what the list of conversations shows
             Add(r, "--model", a.Model);
             Add(r, "--effort", a.Effort);
             Permission(r, a.Permission, true);

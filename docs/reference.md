@@ -12,7 +12,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | `deliveries.json` | messages and tasks for terminals, including their text and the last answers |
 | `messages/` | the whole text of the messages that were too long to be typed in a terminal, as `atray message <id>` prints it. They are deleted with their messages: the last hundred that are over stay |
 | `open.json` | what is open now, to bring back after a restart |
-| `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages |
+| `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages, and in `granted.json` [what you granted to it](creating-agents.md#what-you-granted) |
 | `*.json.bak` | the version before, used by itself when a power cut breaks a file |
 | `browsers/` | browser profiles, with their logins |
 | `agent-tray.log` | errors |
@@ -95,8 +95,8 @@ you turn it on. For all of them: `atray settings hibernate off`, or a number of 
 New terminals start hidden; `--visible`, or the option in New terminal, shows that one, and `atray settings open-hidden off` changes it for all. A
 terminal opened elsewhere shares its window with its other tabs, so they are hidden together. When Agent Tray quits, everything hidden is shown again.
 
-In a folder it does not know, Claude Code asks whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals it
-opens, after reading on the screen that the cursor is on that option. Trusting a folder also covers what is inside it, so avoid opening one at the root
+In a folder it does not know, Claude Code asks whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals that you
+open with it, after reading on the screen that the cursor is on that option. In a terminal that an agent opened, the question always waits for you. Trusting a folder also covers what is inside it, so avoid opening one at the root
 of a disk. Any other question waits for you.
 
 ## Accounts
