@@ -108,7 +108,8 @@ atray messages team            # of one conversation; or the id of a message
   2026-06-10 12:02:10  answered   terminal:a1b2c3
 ```
 
-A message ends as `answered`, `closed` (it chose not to answer), `dropped` (nobody had it) or `failed` (somebody had it and there is no answer), the last two always with
+A message ends as `answered`, `accepted` (the courier has the answer, and did not say that it went out: if it expires there, it is not written here), `closed` (it chose not
+to answer), `dropped` (nobody had it) or `failed` (somebody had it and there is no answer), the last two always with
 the reason, and `told` when the conversation heard about it. The record is `messages.jsonl`, in the data folder, one line of JSON for each step. It never has what the
 message says.
 

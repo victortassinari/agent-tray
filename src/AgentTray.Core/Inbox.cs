@@ -43,20 +43,25 @@ public sealed partial class Courier(string folder, Store store)
     /// <summary>
     /// Sends one message, to a conversation or as the answer to a message: then the courier takes it back to the account and the conversation it came
     /// from, which is the only way to reach someone who is not in its list. False when it was refused; <see cref="CourierRefused"/> when it says why it
-    /// will never go. By voice it is always false: the same goes in writing.
+    /// will never go. By voice it is always false: the same goes in writing. <paramref name="held"/> is called when
+    /// the courier has it, and it did not go out yet or that is not confirmed.
     /// </summary>
-    public async Task<bool> Say(string agent, string project, string? to, string? answers, string text, bool voice)
+    public async Task<bool> Say(string agent, string project, string? to, string? answers, string text, bool voice, Action? held = null)
     {
         // An answer does not wait for the end of the quiet hours: the courier knows that someone is waiting. The hyphens separate the options from a text that may start with one.
         var where = answers is not null ? new[] { "--reply-to", answers } : ["--to", to!];
         var r = await Run(Client(["--agent", agent, "--project", project, voice ? "speak" : "notify", .. where, "--", text]), TimeSpan.FromMinutes(6));
-        if (r.Code is 0 or 3) return true; // 3: the courier has it, and sends it when it can
+        if (r.Code == 3) held?.Invoke(); // the courier has it, and sends it when it can
+        if (r.Code is 0 or 3) return true;
         var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
         store.Log($"courier {(voice ? "speak" : "notify")}: exit {r.Code}");
         if (voice) return false;
         if (Hopeless(r.Code, r.Error)) throw new CourierRefused(why);
         return r.Code == 1 ? false : throw new InvalidOperationException(why);
     }
+
+    /// <summary>What the record says of an answer that is only there. The courier does not say later what became of that one.</summary>
+    internal static string Kept => "the courier has the answer, and did not say that it went out";
 
     /// <summary>Shows on received messages that an agent read them, or finished: "read" or "done".</summary>
     internal async Task Mark(string state, string[] ids)

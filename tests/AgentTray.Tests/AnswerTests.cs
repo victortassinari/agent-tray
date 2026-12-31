@@ -268,6 +268,49 @@ public sealed class AnswerTests : IDisposable
         Assert.Null(kept.Partly);
     }
 
+    [Fact]
+    public async Task An_answer_that_the_courier_only_has_does_not_pass_for_one_that_went_out()
+    {
+        var off = false;
+        var d = Terminal((x, text) =>
+        {
+            if (text[0] == 'a') x.Held = true;
+            return off && text[0] == 'b' ? throw new InvalidOperationException("the courier is off") : Task.FromResult(true);
+        });
+        async Task<string> Ask(string id) { var n = _typed.Count; _live = Now("idle"); d.Add("a1b2c3", From(id)); await Until(() => _typed.Count == n + 1); return IdIn(_typed[^1]); }
+        Assert.Contains("Do not send it again", await d.Reply(await Ask("m1"), "a word"));
+        Assert.Null(await d.Reply(await Ask("m2"), "in other words"));
+        var (three, a, b) = (await Ask("m3"), new string('a', 1200), new string('b', 1200));
+        off = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(three, $"{a}\n\n{b}"));
+        off = false;
+        Assert.NotNull(await d.Reply(three, $"{a}\n\n{b}")); // the first part, from the time before
+        Assert.Null(await d.Reply(three, "[silent]"));
+        Assert.Equal(["accepted", "answered", "accepted"], new[] { "m1", "m2", "m3" }.Select(x => _store.Trail.Last(x, 1)[^1].What));
+
+        var agent = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Enabled = false })) { Reply = (m, text, _) => { if (text == "later") m.Held = true; return Task.FromResult(true); } };
+        var to = To("m4", "phone/team");
+        agent.Say(to, "later");
+        await Until(() => Steps("m4") == "accepted");
+        agent.Say(to, "now");
+        await Until(() => Steps("m4") == "accepted answered");
+    }
+
+    [Fact]
+    public async Task The_courier_says_when_it_only_has_the_message()
+    {
+        Assert.SkipUnless(HasPython(), "Python is not here.");
+        var folder = Path.Combine(_dir, "courier");
+        Directory.CreateDirectory(Path.Combine(folder, "client"));
+        foreach (var code in new[] { 0, 3 })
+        {
+            File.WriteAllText(Path.Combine(folder, "client", "courier.py"), $"import sys\nsys.exit({code})\n");
+            var held = false;
+            Assert.True(await new Courier(folder, _store).Say("Helper", "helper", null, "m1", "hi", false, () => held = true));
+            Assert.Equal(code == 3, held);
+        }
+    }
+
     private static bool HasPython()
     {
         if (Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") is not { } python) return false;

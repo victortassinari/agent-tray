@@ -48,6 +48,8 @@ public sealed class Delivery
     /// <summary>A long answer that went out only in part: which one, and how many of its parts are already there. The same one again goes on from there.</summary>
     public string? Partly { get; set; }
     public int Parts { get; set; }
+    /// <summary>One of those parts, or what was sent last, is at the courier and did not go out yet.</summary>
+    public bool Held { get; set; }
 
     /// <summary>How many answers to it are on their way out now. It is still owed, also on disk, and meanwhile nobody reminds, types again or gives up.</summary>
     internal int Leaving;
@@ -376,22 +378,23 @@ internal sealed class Deliveries
 
     /// <summary>
     /// Answers a message, in the account and the conversation it came from. When only some parts of a long one went out, the same one again sends the
-    /// others; another text starts over.
+    /// others; another text starts over. Null when it went out, or what whoever answers has to know.
     /// </summary>
-    public async Task Reply(string id, string text)
+    public async Task<string?> Reply(string id, string text)
     {
         Delivery d;
         lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
         List<Delivery> all, owed;
+        bool held;
         List<string> parts = text.Trim() == "[silent]" ? [] : Courier.Split(text);
         // Of the parts, and not of the text: a version that cuts in another way does not go on from there.
         var which = parts.Count > 1 ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts)))) : null;
         int gone;
         lock (_lock)
         {
-            if (d.Partly != which) (d.Partly, d.Parts) = (which, 0);
-            gone = d.Parts;
+            if (d.Partly != which) (d.Partly, d.Parts, d.Held) = (which, 0, false);
+            (gone, held) = (d.Parts, d.Held);
             // The id that was typed is of all that went together; another one, only of its own message.
             all = d.Id == d.Batch ? [.. _state.Items.Where(x => x.By is null && x.Batch == d.Id)] : [d];
             // Before it goes out, so that "I got it" does not come after the answer. Owed until it is out: a fall on the way does not forget it.
@@ -400,12 +403,12 @@ internal sealed class Deliveries
         }
         try
         {
-            if (parts.Count > 0 && !(d.Message.Voice && text.Length <= 1000 && await Send(d, text, true)))
+            if (parts.Count > 0 && !(d.Message.Voice && text.Length <= 1000 && await Out(text, true)))
                 for (var i = gone; i < parts.Count; i++)
                 {
-                    if (!await Send(d, parts[i], false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
+                    if (!await Out(parts[i], false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
                     // The last one is written with the end, below. Another answer to the same message may have begun meanwhile: then this count is not of this one.
-                    if (i < parts.Count - 1) lock (_lock) if (d.Partly == which) { d.Parts = i + 1; SaveOrLater(); }
+                    if (i < parts.Count - 1) lock (_lock) if (d.Partly == which) { (d.Parts, d.Held) = (i + 1, held); SaveOrLater(); }
                 }
         }
         catch
@@ -418,12 +421,24 @@ internal sealed class Deliveries
         {
             owed = [.. all.Where(x => x.Owed)];
             foreach (var x in all) { x.Leaving--; x.Owed = false; }
-            if (d.Partly == which) (d.Partly, d.Parts) = (null, 0);
+            if (d.Partly == which) (d.Partly, d.Parts, d.Held) = (null, 0, false);
             SaveOrLater();
         }
-        foreach (var x in owed) Track(x, text.Trim() == "[silent]" ? "closed" : "answered", text.Trim() == "[silent]" ? "it chose not to answer" : null);
+        foreach (var x in owed) Track(x, parts.Count == 0 ? "closed" : held ? "accepted" : "answered", parts.Count == 0 ? "it chose not to answer" : held ? Courier.Kept : null);
         Mark(Marks.Done, all.Select(x => x.Message.Id));
+        return held ? "ok, but it may not be there yet: the courier has it, and sends it when it can. Do not send it again." : null;
+
+        async Task<bool> Out(string part, bool voice)
+        {
+            var one = Apart(d);
+            if (!await Send(one, part, voice)) return false;
+            held |= one.Held;
+            return true;
+        }
     }
+
+    /// <summary>For one sending: a notice and an answer may leave together, and each one is held or not by itself.</summary>
+    private static Delivery Apart(Delivery d) => new() { Id = d.Id, Terminal = d.Terminal, Message = d.Message };
 
     private void Track(Delivery d, string what, string? why = null) { if (d.By is null) _store.Trail.Put(d.Message, what, Prefix + d.Terminal, why); }
 

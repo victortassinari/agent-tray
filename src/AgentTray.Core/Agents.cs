@@ -265,6 +265,7 @@ public sealed class Agent
                 var why = "";
                 // Only while it sends: one that waits to try again takes the place of nobody.
                 await _senders.WaitAsync();
+                a.To.Held = false;
                 try { sent = part.Length == 0 || await Reply!(a.To, part, voice); }
                 catch (CourierRefused e) { (sent, why) = (false, $" ({e.Message})"); } // for good: the ones behind it do not wait for this one
                 finally { _senders.Release(); }
@@ -276,11 +277,12 @@ public sealed class Agent
                 var over = false;
                 lock (_lock)
                 {
+                    if (sent && a.To.Held) a.Held = true;
                     if (voice && !sent) a.Voice = false; // the same answer, in writing
                     else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) over = _state.Answers.Remove(a);
                     SaveOrLater(); // it already went out
                 }
-                if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : "answered", a.Failed ? "it could not do it, and said so" : null);
+                if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : a.Held ? "accepted" : "answered", a.Failed ? "it could not do it, and said so" : a.Held ? Courier.Kept : null);
                 if (over && sent && a.Done.Count > 0) Mark(Marks.Done, a.Done);
                 wait = RetryAfter;
             }
