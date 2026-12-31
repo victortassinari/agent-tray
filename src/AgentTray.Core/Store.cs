@@ -53,16 +53,37 @@ public sealed class Store
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* only a second chance */ }
     }
 
+    /// <summary>
+    /// On Windows, a file that an antivirus, a backup or an editor is reading cannot be replaced at that moment: it tries again for up to a second, no more,
+    /// because whoever writes holds a lock. If it does not work, the file is as it was, and the caller hears about it.
+    /// </summary>
     public static void WriteText(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + ".tmp";
-        using (var f = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        var (temp, made, tries) = (path + ".tmp", false, 1);
+        void Insist(Action what)
         {
-            f.Write(new UTF8Encoding(false).GetBytes(text));
-            f.Flush(true);
+            for (; ; tries++)
+                try { what(); return; }
+                // A folder that does not exist, or one in the place of the file, does not go away by waiting.
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not DirectoryNotFoundException && tries < 20 && !Directory.Exists(path)) { Thread.Sleep(50); }
         }
-        File.Move(temp, path, true);
+        try
+        {
+            Insist(() =>
+            {
+                using var f = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+                made = true;
+                f.Write(new UTF8Encoding(false).GetBytes(text));
+                f.Flush(true);
+            });
+            Insist(() => File.Move(temp, path, true));
+        }
+        catch
+        {
+            try { if (made) File.Delete(temp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next one writes over it */ }
+            throw;
+        }
     }
 
     public static string ReadShared(string path)
@@ -87,8 +108,24 @@ public sealed class Store
                     File.AppendAllText(path, line);
                     return;
                 }
-                catch (IOException) when (tries < 10) { Thread.Sleep(5); }
-                catch (IOException) { return; /* the log never stops the work */ }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < 10) { Thread.Sleep(5); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; /* the log never stops the work */ }
+    }
+
+    private readonly Dictionary<string, DateTime> _logged = [];
+
+    /// <summary>For what is tried again every few seconds: the same thing is written once every ten minutes. What nobody expected goes with where it was.</summary>
+    internal void LogOnce(string about, Exception e)
+    {
+        var key = $"{about}: {e.Message}";
+        lock (_logged)
+        {
+            var now = DateTime.UtcNow;
+            if (_logged.TryGetValue(key, out var last) && now - last < TimeSpan.FromMinutes(10)) return;
+            if (_logged.Count >= 500) _logged.Clear();
+            _logged[key] = now;
+        }
+        Log(e is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception ? key : $"{about}: {e}");
     }
 
     /// <summary>A name that works as a folder: lowercase letters without accents, digits and hyphens.</summary>

@@ -612,6 +612,28 @@ public sealed class RouteTests : IDisposable
     }
 
     [Fact]
+    public async Task What_could_not_be_written_down_is_not_handed_and_goes_in_the_next_look()
+    {
+        var said = new List<string>();
+        var a = Streaming(said);
+        a.Ask(From("phone/team", "1", "a long step"));
+        await Slowly(() => a.Doing == "Bash");
+        var (own, file) = (a.Config.Permission, _store.PathOf("agents", "helper", "state.json"));
+        a.Config.Permission = Permissions.Full; // one with another permission waits
+        a.Ask(From("phone/team", "2", "and this"));
+        SilenceTests.Block(file);
+        a.Config.Permission = own;
+        a.Wake();
+        Assert.Equal("queued", Steps("2"));
+        SilenceTests.Free(file);
+        a.Wake();
+        await Slowly(() => said.Count == 1);
+        Assert.Equal("1 both: and this", said[0]);
+        await Slowly(() => !a.Working);
+        Assert.Equal(0, a.Queued);
+    }
+
+    [Fact]
     public async Task When_agent_tray_ends_the_work_ends_and_waits_for_the_next_start()
     {
         var said = new List<string>();

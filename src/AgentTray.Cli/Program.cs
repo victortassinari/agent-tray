@@ -57,6 +57,7 @@ const string help = """
       atray route <account> <conversation> terminal:<id>
                                                    typed in that Claude Code terminal, open or not; what it answers goes back with:
       atray reply <message> <text>                 the message says its own id; the text may come from standard input, with -
+      atray message <message>                      all of a message that was too long to be typed in the terminal; a long text comes as a list of pieces to be joined
       atray route <account> --others <agent>       whoever is in no other route; only an agent with --service on
       atray route <account> <conversation or --others> --remove
       atray messages [conversation or id] [--all]  what happened to the last messages: received, delivered, read, answered or dropped, and why
@@ -258,6 +259,7 @@ try
                 if (r.Steps!.Count == 0) Console.WriteLine("No messages.");
             });
         }
+        case "message": { var r = await Ask(new() { Command = "message", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
         case "window" or "trust" or "retry" or "type" or "slip" or "screen" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");

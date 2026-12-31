@@ -44,11 +44,14 @@ atray route phone team terminal:a1b2c3
   is in a long step reads it when the step ends, or puts the step in the background. It also gets there before the tasks that wait for that terminal.
 - It waits only while you have something typed and not sent there, while the terminal is stopped at a question, or on macOS, where Agent Tray cannot see the
   screen. What waited together is typed together.
+- A message of more than 6000 characters, as a long transcript, is typed with its long texts cut short. The session is told to read all of it with
+  `atray message <id>` before it does anything and, if it cannot, to ask for the message in parts. The same text is in the folder `messages`, in the
+  [data folder](reference.md#files).
 - If the terminal is closed, it opens hidden, in the same conversation.
 - If it is stopped at a question (an approval, "Trust this folder?"), nothing is typed: an Enter there would accept it. The message is kept, and the
   conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
-- The session answers with `atray reply`. Allow it once, so that a hidden terminal does not stop to ask: `"allow": ["Bash(atray reply:*)"]` in the
-  permissions of the project.
+- The session answers with `atray reply`, and reads a long message with `atray message`. Allow both once, so that a hidden terminal does not stop to ask:
+  `"allow": ["Bash(atray reply:*)", "Bash(atray message:*)"]` in the permissions of the project.
 - Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with.
 - If that session already listens to the same conversation by itself, choose one of the two. Otherwise it gets each message twice.
 
@@ -78,9 +81,13 @@ No message is left out in silence. When one reaches nobody, or gets no answer, t
 - Nobody answers that conversation, and after two minutes no other program took the message.
 - It was forwarded, or its author is uncertain: that never wakes an agent, but whoever sent it hears about it.
 
+When the courier refuses the text of an answer, for example because it looks like it has a password, trying again is no use. A terminal gets the reason from `atray reply`, still
+owes the answer, and can write it in another way. For an agent, the conversation is told at once, the reason is in the history of the agent, and the answers behind it go out.
+
 The same notice goes to a conversation at most once every ten minutes. If the courier is off, it waits on disk for up to a day. Strangers who write to an account are not
 told: that is only in the record. An account without any route is not listened to. A message counts as delivered only after Agent Tray has it on disk: if it stops before
-that, the courier brings the message again.
+that, or the disk does not take it, the courier brings the message again. Nothing is typed in a terminal before it is written down: while the disk fails, the message waits, and
+`agent-tray.log` says why. An answer that is ready goes out all the same.
 
 ### What happened to a message
 

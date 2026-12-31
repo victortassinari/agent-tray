@@ -40,8 +40,13 @@ public sealed class Delivery
     public string? Question { get; set; }
     /// <summary>There is something that whoever gave it does not know yet.</summary>
     public bool News { get; set; }
+    /// <summary>How many times there was something new: the same question may come twice, and whoever gave it hears both.</summary>
+    public int Event { get; set; }
 
     internal string Batch => With ?? Id;
+    /// <summary>The same for what is told again, and another for what is new, also when the count was not written down before a fall.</summary>
+    internal string NewsId => $"{Id}-{Event}-{Store.KeyOf($"{View.State}\n{Question ?? Answer}")}";
+    internal void HasNews() => (News, Event) = (true, Event + 1);
     internal bool Running => By is not null && !Note && Typed && Over.Length == 0;
     internal TaskView View => new() { Id = Id, Terminal = Terminal, Text = Message.Text, Answer = Answer, Question = Question, State = Over.Length > 0 ? Over : Question is not null ? "asking" : !Typed ? "queued" : "working" };
 }
@@ -108,6 +113,43 @@ internal sealed class Deliveries
     {
         (_store, _file) = (store, store.PathOf("deliveries.json"));
         _state = Store.Read(_file, FileJson.Default.DeliveryState);
+        // The ones of a message that is no longer here, left by a fall.
+        try
+        {
+            if (Directory.Exists(_store.PathOf(Folder)))
+                foreach (var f in Directory.GetFiles(_store.PathOf(Folder)).Where(f => !_state.Items.Any(d => d.Id == Path.GetFileNameWithoutExtension(f)))) File.Delete(f);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.LogOnce(Folder, e); }
+    }
+
+    // ---------------------------------------------------------------- messages that do not fit
+
+    private const string Folder = "messages";
+
+    /// <summary>What is typed. A message that does not fit there is in a file before this returns: when it cannot be written, nothing may be typed.</summary>
+    private string Compose(List<Delivery> all, bool mid = false)
+    {
+        if (all is not [{ By: null, Note: false } d] || Plain(d).Length <= Longest) return Line(all, Atray, mid);
+        var (extension, text) = LongMessage.Whole(d.Message.Text);
+        var file = _store.PathOf(Folder, d.Id + extension);
+        if (!File.Exists(file)) Store.WriteText(file, text); // it may have been written the time before: it is the same
+        return Line(d, Atray, mid, file);
+    }
+
+    /// <summary>All of a message of a conversation, however long. It changes nothing.</summary>
+    internal string Text(string id)
+    {
+        lock (_lock) return LongMessage.Whole((_state.Items.FirstOrDefault(d => d.By is null && d.Id == id) ?? throw new ArgumentException($"There is no message {id}.")).Message.Text).Text;
+    }
+
+    /// <summary>The terminal that a message of a conversation went to.</summary>
+    internal string? TerminalOfMessage(string id) { lock (_lock) return _state.Items.FirstOrDefault(d => d.By is null && d.Id == id)?.Terminal; }
+
+    private void Drop(IEnumerable<Delivery> gone)
+    {
+        foreach (var file in gone.Where(d => d.By is null).SelectMany(d => new[] { ".json", ".txt" }, (d, extension) => _store.PathOf(Folder, d.Id + extension)))
+            try { if (File.Exists(file)) File.Delete(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next start takes it */ }
     }
 
     /// <summary>A question that someone at the computer answers right away is no news.</summary>
@@ -126,28 +168,30 @@ internal sealed class Deliveries
 
     internal int Waiting(string terminal) { lock (_lock) return _state.Items.Count(d => d.Terminal == terminal && !d.Typed); }
 
-    /// <summary>On disk before this returns. False for a message that was already here.</summary>
+    /// <summary>On disk before this returns, or it throws and nothing of it stays here: it can be given again. False for a message that was already here.</summary>
     internal bool Add(string terminal, QueuedMessage m)
     {
         lock (_lock)
         {
             if (_state.Seen.Contains(m.Id)) { _store.Trail.Put(m, "repeated", Prefix + terminal); return false; }
-            _state.Seen.Add(m.Id);
-            if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
-            Put(new() { Terminal = terminal, Message = m, Owed = true });
+            Put(new() { Terminal = terminal, Message = m, Owed = true }, m.Id);
             _store.Trail.Put(m, "queued", Prefix + terminal);
         }
         Wake();
         return true;
     }
 
-    private Delivery Put(Delivery d)
+    private Delivery Put(Delivery d, string? seen = null)
     {
         d.Id = Store.NewId();
-        _state.Items.Add(d);
+        var (items, ids) = (_state.Items, _state.Seen);
         // The last ones stay, for an answer that comes late.
-        foreach (var old in _state.Items.Where(x => x is { Typed: true, Running: false, News: false, Owed: false }).SkipLast(100).ToList()) _state.Items.Remove(old);
-        Save();
+        var old = items.Where(x => x is { Typed: true, Running: false, News: false, Owed: false }).SkipLast(100).ToHashSet();
+        // New lists, so that the ones from before are whole if this cannot be written: a message that is here and not on disk would pass for one that is kept.
+        _state.Items = [.. items.Where(x => !old.Contains(x)), d];
+        if (seen is not null) _state.Seen = [.. ids.TakeLast(199), seen];
+        SaveOr(() => (_state.Items, _state.Seen) = (items, ids));
+        Drop(old);
         return d;
     }
 
@@ -167,8 +211,16 @@ internal sealed class Deliveries
         return id;
     }
 
-    /// <summary>News for a terminal, about a task that it gave.</summary>
-    internal void Note(string terminal, string text) { lock (_lock) Put(new() { Terminal = terminal, By = "", Note = true, Message = new() { Text = text, At = DateTimeOffset.Now } }); Wake(); }
+    /// <summary>News for a terminal, about a task that it gave. The ones with the same <paramref name="once"/> are typed only once.</summary>
+    internal void Note(string terminal, string text, string? once = null)
+    {
+        lock (_lock)
+        {
+            if (once is not null && _state.Seen.Contains(once)) return;
+            Put(new() { Terminal = terminal, By = "", Note = true, Message = new() { Text = text, At = DateTimeOffset.Now } }, once);
+        }
+        Wake();
+    }
 
     private readonly Dictionary<string, DateTime> _awaited = [];
 
@@ -185,7 +237,7 @@ internal sealed class Deliveries
             if (d.By == by)
             {
                 if (waiting) _awaited[d.Id] = DateTime.UtcNow + Step * 5;
-                if (d.News) { d.News = false; Save(); }
+                if (d.News) { d.News = false; SaveOrLater(); }
             }
             return d.View;
         }
@@ -207,12 +259,13 @@ internal sealed class Deliveries
             gone = [.. _state.Items.Where(d => d.Terminal == terminal)];
             if (_state.Cut.RemoveAll(c => c.Terminal == terminal) == 0 && gone.Count == 0) return;
             _state.Items.RemoveAll(gone.Contains);
-            Save();
+            SaveOrLater();
         }
+        Drop(gone);
         foreach (var d in gone.Where(d => d.Owed)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
-    public void Wake() { lock (_lock) if (_loop.IsCompleted && (_state.Cut.Count > 0 || _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed))) _loop = System.Threading.Tasks.Task.Run(Work); }
+    public void Wake() { lock (_lock) if (_loop.IsCompleted && (_unsaved || _state.Cut.Count > 0 || _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed))) _loop = System.Threading.Tasks.Task.Run(Work); }
 
     // ---------------------------------------------------------------- after a restart of the computer
 
@@ -229,12 +282,12 @@ internal sealed class Deliveries
             _state.Restarts.Add(now);
             if (_state.Restarts.Count > 2) { _state.Cut.Clear(); _store.Log($"the computer restarted {_state.Restarts.Count} times in an hour: nobody is told to go on ({string.Join(", ", terminals)})"); }
             else foreach (var t in terminals.Where(t => !_state.Cut.Any(c => c.Terminal == t))) _state.Cut.Add(new() { Id = Store.NewId(), Terminal = t, Since = now });
-            Save();
+            SaveOrLater();
         }
         Wake();
     }
 
-    internal void Leave(string terminal) { lock (_lock) if (_state.Cut.RemoveAll(c => c.Terminal == terminal) > 0) Save(); }
+    internal void Leave(string terminal) { lock (_lock) if (_state.Cut.RemoveAll(c => c.Terminal == terminal) > 0) SaveOrLater(); }
 
     /// <summary>Of these, the ones that were not told to go on yet.</summary>
     internal List<string> StillCut(IEnumerable<string> terminals) { lock (_lock) return [.. terminals.Where(t => _state.Cut.Any(c => c.Terminal == t))]; }
@@ -246,7 +299,7 @@ internal sealed class Deliveries
 
     private async Task GoOn(Resumption c)
     {
-        void Over(string how) { lock (_lock) { _state.Cut.Remove(c); Save(); } _store.Log($"terminal {c.Terminal}, after the restart: {how}"); }
+        void Over(string how) { lock (_lock) { _state.Cut.Remove(c); SaveOrLater(); } _store.Log($"terminal {c.Terminal}, after the restart: {how}"); }
         var live = Look(c.Terminal);
         if (c.Tries > 0 && live is not null && Took(live, Mention(c)) is not false) { Over("told to go on"); return; }
         // One that is there may be long at work, or stopped until the person signs in. The message is worth it later too: what ran in the background is still off.
@@ -255,7 +308,12 @@ internal sealed class Deliveries
         if (live is not null) _since.Remove(c.Terminal);
         if (live is not { Ready: true, Status: "idle" } || DateTime.UtcNow - c.At < Silence) return;
         if (c.Tries >= 3) { Over("typed three times, and it did not take it"); return; }
-        lock (_lock) { (c.Tries, c.At) = (c.Tries + 1, DateTime.UtcNow); Save(); }
+        lock (_lock)
+        {
+            var before = (c.Tries, c.At);
+            (c.Tries, c.At) = (c.Tries + 1, DateTime.UtcNow);
+            SaveOr(() => (c.Tries, c.At) = before);
+        }
         Type(live, Line(c));
         await System.Threading.Tasks.Task.Delay(Step * 2);
     }
@@ -266,16 +324,22 @@ internal sealed class Deliveries
     private static string OneLine(string text) => text.Contains('\n') ? Quoted(text) : new(text.Where(c => !char.IsControl(c)).ToArray());
     internal static string Quoted(string text) => "\"" + new string(JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString().Where(c => !char.IsControl(c)).ToArray()) + "\"";
 
-    /// <summary>One line, whatever the message has: JSON escapes the rest. The end is not free text, so no completion list is open at the Enter.</summary>
-    internal static string Line(Delivery d, string atray, bool mid = false)
+    /// <summary>
+    /// One line, whatever the message has: JSON escapes the rest. The end is not free text, so no completion list is open at the Enter. With
+    /// <paramref name="file"/>, where all of a message that does not fit is, the whole line fits. It says so outside of the message, where nobody else writes.
+    /// </summary>
+    internal static string Line(Delivery d, string atray, bool mid = false, string? file = null)
     {
         if (d.Note) return $"[Agent Tray] {OneLine(d.Message.Text)} [end]";
         if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
         if (d.By is not null) return $"[Agent Tray] {Tag(d)} from {d.Message.From}, who works for the owner of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes back to them by itself.) [end]";
-        var text = Plain(d);
-        if (text.Length > Longest) text = Agent.Short(text, Longest);
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
-        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. {(mid ? Midway : "")}The message: {text} [end]";
+        var more = file is null ? "" : $"This one is long, and here is only the start of it: a text that ends in … goes on. Before you do anything about it, read all of it with: {atray} message {d.Id} (the same is in the file \"{file.Replace('\\', '/')}\"). There, a long text is a list of pieces to be joined. If you cannot read all of it, do not act on the start: answer that they should send it again in parts. ";
+        var text = Plain(d);
+        if (file is not null) text = LongMessage.Brief(text, Math.Max(Longest - Around("").Length, 1000));
+        else if (text.Length > Longest) text = Agent.Short(text, Longest);
+        return Around(text);
+        string Around(string message) => $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. {(mid ? Midway : "")}{more}The message: {message} [end]";
     }
 
     private const string Midway = "You are in the middle of something, and someone waits: answer now, even if only to say where things are, and then go on with what you were doing, unless the message changes it. ";
@@ -314,7 +378,7 @@ internal sealed class Deliveries
             all = d.Id == d.Batch ? [.. _state.Items.Where(x => x.By is null && x.Batch == d.Id)] : [d];
             owed = [.. all.Where(x => x.Owed)];
             foreach (var x in all) (x.Owed, x.Typed) = (false, true);
-            Save();
+            SaveOrLater(); // the answer is worth more than the record: it goes even when this cannot be written
         }
         try
         {
@@ -324,7 +388,7 @@ internal sealed class Deliveries
         }
         catch
         {
-            lock (_lock) { foreach (var x in owed) x.Owed = true; Save(); }
+            lock (_lock) { foreach (var x in owed) x.Owed = true; SaveOrLater(); }
             Wake();
             throw;
         }
@@ -343,25 +407,46 @@ internal sealed class Deliveries
         _calm.Clear();
         while (true)
         {
-            List<Delivery> next, news;
-            List<Resumption> cut;
-            lock (_lock) cut = [.. _state.Cut];
-            foreach (var c in cut) await Safely(c.Terminal, () => GoOn(c));
-            lock (_lock)
-            {
-                // Until a task ends, nothing else is typed there: its answer would be mixed with another.
-                // What was cut by a restart goes on first: until then, what it left halfway would pass for its answer.
-                next = [.. _state.Items.Where(d => (!d.Typed || d.Running) && !_state.Cut.Any(c => c.Terminal == d.Terminal)).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
-                news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow))];
-                if (next.Count == 0 && _state.Cut.Count == 0 && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return; }
-                foreach (var d in news) d.News = false;
-                if (news.Count > 0) Save();
-            }
-            foreach (var d in news) await Safely(d, () => { Tell(d); return System.Threading.Tasks.Task.CompletedTask; });
-            await Receive();
-            foreach (var d in next) await Safely(d, () => d.Typed ? Follow(d) : Hand(d));
-            await System.Threading.Tasks.Task.Delay(next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5);
+            var wait = Step * 1.5;
+            try { if (await Round() is { } soon) wait = soon; else return; }
+            // Every message goes through here: whatever happens, this does not end while there is one.
+            catch (Exception e) { _store.LogOnce("messages for terminals", e); }
+            await System.Threading.Tasks.Task.Delay(wait);
         }
+    }
+
+    /// <summary>News that nobody heard, by their id: when they are told again, and how many times it was tried.</summary>
+    private readonly Dictionary<string, (DateTime At, int Tries)> _later = [];
+
+    /// <summary>One look at all that waits. How long until the next one, or null when nothing is left.</summary>
+    private async Task<TimeSpan?> Round()
+    {
+        List<Delivery> next, news;
+        List<Resumption> cut;
+        lock (_lock) { if (_unsaved) SaveOrLater(); cut = [.. _state.Cut]; }
+        foreach (var c in cut) await Safely(c.Terminal, () => GoOn(c));
+        lock (_lock)
+        {
+            // Until a task ends, nothing else is typed there: its answer would be mixed with another.
+            // What was cut by a restart goes on first: until then, what it left halfway would pass for its answer.
+            next = [.. _state.Items.Where(d => (!d.Typed || d.Running) && !_state.Cut.Any(c => c.Terminal == d.Terminal)).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
+            news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow) && (!_later.TryGetValue(d.NewsId, out var l) || l.At <= DateTime.UtcNow))];
+            if (next.Count == 0 && _state.Cut.Count == 0 && !_unsaved && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _later.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return null; }
+            foreach (var d in news) d.News = false;
+            if (news.Count > 0) SaveOrLater();
+        }
+        foreach (var d in news)
+        {
+            var id = d.NewsId;
+            if (await Safely(d.Terminal, () => { Tell(d); return System.Threading.Tasks.Task.CompletedTask; })) { _later.Remove(id); continue; }
+            // Nobody heard it. Each time it waits longer.
+            var tries = _later.GetValueOrDefault(id).Tries;
+            _later[id] = (DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(Step.Ticks << Math.Min(tries, 10), TimeSpan.FromMinutes(10).Ticks)), tries + 1);
+            lock (_lock) { d.News = true; SaveOrLater(); }
+        }
+        await Receive();
+        foreach (var d in next) await Safely(d.Terminal, () => d.Typed ? Follow(d) : Hand(d));
+        return next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5;
     }
 
     private readonly Dictionary<string, int> _rest = [];
@@ -375,7 +460,7 @@ internal sealed class Deliveries
     {
         List<Delivery> owed;
         lock (_lock) owed = [.. _state.Items.Where(d => d.Owed && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
-        foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.First(), () => Receive(terminal.Key, [.. terminal]));
+        foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.Key, () => Receive(terminal.Key, [.. terminal]));
     }
 
     private async Task Receive(string terminal, List<Delivery> owed)
@@ -390,7 +475,7 @@ internal sealed class Deliveries
             // One at work gets it in a moment, and answers by itself.
             var busy = live is { Status: "working" or "waiting" } && talk.Any(d => !d.Typed && DateTimeOffset.Now - d.Message.At > Step * 10);
             if (!told && !busy && !talk.Any(d => DateTimeOffset.Now - d.Message.At > after)) continue;
-            lock (_lock) { foreach (var d in talk) d.Message.Received = true; Save(); }
+            lock (_lock) { foreach (var d in talk) d.Message.Received = true; SaveOrLater(); }
             if (!told) await Send(talk.Last(), busy ? Received.Busy : Received.Slow, false);
         }
     }
@@ -404,7 +489,7 @@ internal sealed class Deliveries
         if (live is not null)
             foreach (var one in typed.Where(b => !b[0].Read && Took(live, Trace(b[0].Batch)) == true))
             {
-                lock (_lock) { foreach (var d in one) d.Read = true; Save(); }
+                lock (_lock) { foreach (var d in one) d.Read = true; SaveOrLater(); }
                 foreach (var d in one) Track(d, "read");
                 Mark(Marks.Read, one.Select(d => d.Message.Id));
             }
@@ -432,12 +517,12 @@ internal sealed class Deliveries
         {
             if (late[0].Tries >= 2) { GiveUp(late, Notices.NotDelivered, "typed twice, and the terminal did not take it"); return; }
             foreach (var d in late) Track(d, "retried", "the terminal did not take what was typed");
-            lock (_lock) { foreach (var d in late) (d.Typed, d.With) = (false, null); Save(); }
+            lock (_lock) { foreach (var d in late) (d.Typed, d.With) = (false, null); SaveOrLater(); }
             return;
         }
         if (late[0].Reminded) { GiveUp(late, Notices.NoAnswer, "read, and no answer even after a reminder"); return; }
         foreach (var d in late) Track(d, "reminded", "the terminal is free, and there is no answer");
-        lock (_lock) { foreach (var d in late) d.Reminded = true; Save(); }
+        lock (_lock) { foreach (var d in late) d.Reminded = true; SaveOrLater(); }
         _rest.Remove(terminal);
         _free.Remove(terminal);
         Type(live, Reminder(late, Atray));
@@ -447,7 +532,7 @@ internal sealed class Deliveries
     private void GiveUp(List<Delivery> all, string notice, string why)
     {
         foreach (var d in all) Track(d, "failed", why);
-        lock (_lock) { foreach (var d in all) d.Owed = false; Save(); }
+        lock (_lock) { foreach (var d in all) d.Owed = false; SaveOrLater(); }
         Warn(all[^1], notice);
     }
 
@@ -458,11 +543,11 @@ internal sealed class Deliveries
         + $"Send it now with: {atray} reply {all[0].Batch} \"your answer\" (or - to read it from standard input). Still working on it? Tell them that, and what is missing. "
         + $"Only if you already answered in another way, or nobody expects an answer, close it with: {atray} reply {all[0].Batch} \"[silent]\" [end]";
 
-    private Task Safely(Delivery d, Func<Task> what) => Safely(d.Terminal, what);
-    private async Task Safely(string terminal, Func<Task> what)
+    /// <summary>What goes wrong in one terminal does not stop the others. False when something did.</summary>
+    private async Task<bool> Safely(string terminal, Func<Task> what)
     {
-        try { await what(); }
-        catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"terminal {terminal}: {e.Message}"); }
+        try { await what(); return true; }
+        catch (Exception e) { _store.LogOnce($"terminal {terminal}", e); return false; }
     }
 
     /// <summary>For how long it is like this.</summary>
@@ -477,16 +562,19 @@ internal sealed class Deliveries
             if (live.Cli != "claude" && (_calm[d.Terminal] = _calm.GetValueOrDefault(d.Terminal) + 1) < 2) return;
             // Written down first. If it stops here, a message of a conversation is missing from the record of the terminal, and is typed again.
             var all = Together(d);
+            var line = Compose(all);
             lock (_lock)
             {
+                var before = all.Select(x => (Of: x, x.Typed, x.At, x.Question, x.With, x.Tries)).ToList();
                 foreach (var x in all) (x.Typed, x.At, x.Question, x.With, x.Tries) = (true, DateTime.UtcNow, null, all[^1].Id, x.Tries + 1);
-                Save();
+                // Not written, not typed: a task that nobody typed must not pass for one that ended.
+                SaveOr(() => { foreach (var b in before) (b.Of.Typed, b.Of.At, b.Of.Question, b.Of.With, b.Of.Tries) = (b.Typed, b.At, b.Question, b.With, b.Tries); });
             }
             _since.Remove(d.Terminal);
             _calm.Remove(d.Terminal);
             _rest.Remove(d.Terminal);
             _free.Remove(d.Terminal);
-            try { Type(live, Line(all, Atray)); foreach (var x in all) Track(x, "delivered"); }
+            try { Type(live, line); foreach (var x in all) Track(x, "delivered"); }
             catch (Exception e) when (d.By is not null && !d.Note) { End(d, "closed", $"It could not be typed: {e.Message}"); throw; }
             await System.Threading.Tasks.Task.Delay(Step * 2); // until the terminal says that it is working
             return;
@@ -495,15 +583,15 @@ internal sealed class Deliveries
         if (live is null)
         {
             // The news of a task do not bring back a terminal that the person closed.
-            if (d.Note && !Asleep(d.Terminal)) { lock (_lock) { _state.Items.Remove(d); Save(); } return; }
+            if (d.Note && !Asleep(d.Terminal)) { lock (_lock) { _state.Items.Remove(d); SaveOrLater(); } return; }
             if (!_opened.TryGetValue(d.Terminal, out var t) || DateTime.UtcNow - t > Patience) { _opened[d.Terminal] = DateTime.UtcNow; await Open(d.Terminal); }
         }
         if (live is { Status: "working" }) { _since.Remove(d.Terminal); Interrupt(live, d.Terminal); return; }
         if (Been(d.Terminal) <= (d.By is not null && live is { Status: "waiting" } ? Attention : Patience) || d.Told) return;
-        lock (_lock) { d.Told = d.Message.Received = true; Save(); }
+        lock (_lock) { d.Told = d.Message.Received = true; SaveOrLater(); }
         if (d.By is null && live is null) Warn(d, Texts.T("⏸️ The terminal that answers here did not open. Your message is kept, and goes to it as soon as it opens.", "⏸️ O terminal que atende aqui não abriu. A sua mensagem está guardada e vai para ele assim que abrir."));
         else if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
-        else if (!d.Note) lock (_lock) { (d.Question, d.News) = (live is null ? "The terminal did not open." : Shown(live), true); Save(); }
+        else if (!d.Note) lock (_lock) { d.Question = live is null ? "The terminal did not open." : Shown(live); d.HasNews(); SaveOrLater(); }
     }
 
     /// <summary>Whoever writes in a conversation is heard while the terminal works, even before a task that waits, or in the middle of one.</summary>
@@ -513,15 +601,21 @@ internal sealed class Deliveries
         lock (_lock) d = _state.Items.FirstOrDefault(x => x is { By: null, Typed: false } && x.Terminal == terminal);
         if (d is null || d.Mid || !live.Ready) return;
         var all = Together(d);
+        var line = Compose(all, true);
         // Written down first, as when it is free.
-        lock (_lock) { foreach (var x in all) (x.Typed, x.Mid, x.At, x.With) = (true, true, DateTime.UtcNow, all[^1].Id); Save(); }
+        lock (_lock)
+        {
+            var before = all.Select(x => (Of: x, x.Typed, x.Mid, x.At, x.With)).ToList();
+            foreach (var x in all) (x.Typed, x.Mid, x.At, x.With) = (true, true, DateTime.UtcNow, all[^1].Id);
+            SaveOr(() => { foreach (var b in before) (b.Of.Typed, b.Of.Mid, b.Of.At, b.Of.With) = (b.Typed, b.Mid, b.At, b.With); });
+        }
         var how = Slipped.Left;
-        try { how = Slip(live, Line(all, Atray, true)); }
+        try { how = Slip(live, line); }
         finally
         {
             if (how == Slipped.Sent) foreach (var x in all) Track(x, "delivered", "in the middle of a turn");
             // An answer may have come already.
-            else lock (_lock) { foreach (var x in all.Where(x => x.Owed)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); Save(); }
+            else lock (_lock) { foreach (var x in all.Where(x => x.Owed)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); SaveOrLater(); }
         }
         if (how == Slipped.Left) _store.Log($"terminal {terminal}: typed in the middle of a turn, and not seen in its box. It goes again when it is free");
     }
@@ -544,12 +638,12 @@ internal sealed class Deliveries
         if (live is { Status: "working" })
         {
             _since.Remove(d.Terminal);
-            if (d.Question is not null) lock (_lock) { (d.Question, d.News) = (null, false); Save(); }
+            if (d.Question is not null) lock (_lock) { (d.Question, d.News) = (null, false); SaveOrLater(); }
             Interrupt(live, d.Terminal);
         }
         // It may be only that Agent Tray, or the computer, is starting again.
         else if (live is null) { if (Been(d.Terminal) > Patience) End(d, "closed", null); }
-        else if (d.Question is null && Been(d.Terminal) > (live.Status == "waiting" ? Attention : Patience)) lock (_lock) { (d.Question, d.News) = (Shown(live), true); Save(); }
+        else if (d.Question is null && Been(d.Terminal) > (live.Status == "waiting" ? Attention : Patience)) lock (_lock) { d.Question = Shown(live); d.HasNews(); SaveOrLater(); }
         return System.Threading.Tasks.Task.CompletedTask;
     }
 
@@ -564,7 +658,7 @@ internal sealed class Deliveries
 
     private void End(Delivery d, string how, string? answer)
     {
-        lock (_lock) { (d.Over, d.Answer, d.Question, d.News) = (how, answer, null, true); Save(); }
+        lock (_lock) { (d.Over, d.Answer, d.Question) = (how, answer, null); d.HasNews(); SaveOrLater(); }
         _since.Remove(d.Terminal);
         _calm.Remove(d.Terminal);
     }
@@ -580,5 +674,28 @@ internal sealed class Deliveries
     /// <summary>How to call it from there: by its name if it is in PATH.</summary>
     private static string Atray => Programs.Find("atray") is not null ? "atray" : $"\"{Path.Combine(AppContext.BaseDirectory, "atray" + (OperatingSystem.IsWindows() ? ".exe" : "")).Replace('\\', '/')}\"";
 
-    private void Save() => Store.Write(_file, _state, FileJson.Default.DeliveryState);
+    /// <summary>What is here is ahead of what is on disk. The loop does not end like this.</summary>
+    private bool _unsaved;
+
+    private void Save()
+    {
+        _unsaved = true;
+        Store.Write(_file, _state, FileJson.Default.DeliveryState);
+        _unsaved = false;
+    }
+
+    /// <summary>For what may only happen once it is on disk. When it cannot be written, it is as if nothing had changed, and the error goes up. Under the lock.</summary>
+    private void SaveOr(Action undo)
+    {
+        var before = _unsaved;
+        try { Save(); }
+        catch { undo(); _unsaved = before; throw; }
+    }
+
+    /// <summary>For what already happened: the disk does not change that, so it is written as soon as it can be. Under the lock.</summary>
+    private void SaveOrLater()
+    {
+        try { Save(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.LogOnce("deliveries.json", e); Wake(); }
+    }
 }

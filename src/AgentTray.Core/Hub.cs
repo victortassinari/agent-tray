@@ -45,7 +45,7 @@ public sealed partial class Hub : IDisposable
         _marks = new((state, ids) => new Courier(_settings.CourierFolder, _store).Mark(state, ids), store);
         _deliveries = new(store)
         {
-            Took = _answers.Took, Mark = _marks.Put, Warn = (d, text) => _notices.Add(d.Message.Id, d.Message.From, text),
+            Took = _answers.Took, Mark = _marks.Put, Warn = (d, text) => _notices.Add(d.Message.Id, d.Message.From, text, anyway: true),
             Look = id =>
             {
                 LiveSession? l;
@@ -113,6 +113,7 @@ public sealed partial class Hub : IDisposable
             try
             {
                 await Task.Delay(DateTime.UtcNow < _fastUntil ? 1500 : 10_000, _end.Token);
+                WakeAll();
                 Refresh();
                 List<Agent> agents;
                 lock (_lock) agents = [.. _agents.Values];
@@ -123,6 +124,17 @@ public sealed partial class Hub : IDisposable
             catch (OperationCanceledException) { return; }
             catch (Exception e) { _store.Log($"watch: {e}"); }
         }
+    }
+
+    /// <summary>If one of the loops that carry messages fell, what waits there does not wait for the next message. One that runs, or has nothing to do, stays as it is.</summary>
+    internal void WakeAll()
+    {
+        List<Agent> agents;
+        lock (_lock) agents = [.. _agents.Values];
+        List<(string Who, Action Wake)> loops = [("deliveries", _deliveries.Wake), ("notices", _notices.Wake), .. agents.Select(a => (a.Id, (Action)a.Wake))];
+        foreach (var (who, wake) in loops)
+            try { wake(); }
+            catch (Exception e) { _store.LogOnce($"waking {who}", e); }
     }
 
     private string AgentsStamp()
@@ -432,7 +444,7 @@ public sealed partial class Hub : IDisposable
                 a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
                 a.Mark = _marks.Put;
                 a.Pending = _deliveries.Pending;
-                a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text); };
+                a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text, anyway: true); };
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
                 a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice) : Task.FromResult(false);
@@ -525,7 +537,7 @@ public sealed partial class Hub : IDisposable
             var by = CallerOf(r, caller);
             if (by is not null) Allow(by, r);
             var response = await Do(r, by);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "task" or "peek")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "task" or "peek" or "message")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -617,6 +629,7 @@ public sealed partial class Hub : IDisposable
                 return new() { Screen = Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) is { Length: > 0 } text ? text : throw new InvalidOperationException("Its screen cannot be read here. See it with: atray show " + r.Id) };
             }
             case "messages": return new() { Steps = _store.Trail.Last(r.Text, r.Flag ? 1000 : 20) };
+            case "message": return new() { Text = _deliveries.Text(r.Id ?? "") };
             case "reply": await _deliveries.Reply(r.Id!, r.Text ?? ""); return new();
             case "models":
             {

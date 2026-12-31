@@ -10,6 +10,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | `settings.json` | settings, groups and routes |
 | `sessions.json` | the terminals you kept |
 | `deliveries.json` | messages and tasks for terminals, including their text and the last answers |
+| `messages/` | the whole text of the messages that were too long to be typed in a terminal, as `atray message <id>` prints it. They are deleted with their messages: the last hundred that are over stay |
 | `open.json` | what is open now, to bring back after a restart |
 | `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages |
 | `*.json.bak` | the version before, used by itself when a power cut breaks a file |
@@ -49,7 +50,8 @@ going on is left alone. Antigravity and terminals on another computer are not to
 be what brings it down. To turn it off: `atray settings continue off`, or in Settings.
 
 In the end, the conversation where you approve things (`atray settings approvals`) hears which terminals came back, which were told to go on, which did not
-come back and why, and which accounts of claude-swap need you to sign in again. The same goes to `agent-tray.log`.
+come back and why, and which accounts of claude-swap need you to sign in again. The same goes to `agent-tray.log`. If the
+courier refuses that text, for example because a name in it looks like a password, only the numbers go.
 
 Agent Tray starts when you sign in. For the computer to come back by itself after a power cut, the system also has to sign in by itself.
 
