@@ -426,7 +426,9 @@ public sealed class RouteTests : IDisposable
         };
         async Task Ask(string id, string? about = null) { a.Ask(new() { Id = id, Text = "x", From = "phone/team", Reply = true, Answers = about, At = DateTimeOffset.Now }); await Until(() => a.Queued == 0); await Task.Delay(60, TestContext.Current.CancellationToken); }
         await Ask("m1");
+        await Until(() => _marks.Count == 2); // the mark comes right after the answer
         await Ask("m2");
+        await Until(() => _marks.Count == 4);
         Assert.Equal(["read m1", "done m1", "read m2", "done m2"], _marks);
         Assert.Equal(["the answer"], said);
         await Ask("m3");
@@ -437,12 +439,13 @@ public sealed class RouteTests : IDisposable
         Assert.Equal("read m4", _marks[^1]);
         busy = false;
         await Ask("n1", "m4");
-        Assert.Equal("done m4", _marks[^1]);
+        await Until(() => _marks[^1] == "done m4");
         answers.Enqueue("refused text");
         await Ask("m5");
         await Until(() => _warned.Count == 1);
         Assert.Equal("m5 " + Notices.Refused, _warned[0]);
         Assert.Equal("read m5", _marks[^1]);
+        await Until(() => Steps("m5").EndsWith("failed"));
         Assert.Equal(["queued delivered read answered", "queued delivered read closed", "queued delivered read failed", "queued delivered read answered answered", "queued delivered read failed"], new[] { "m1", "m2", "m3", "m4", "m5" }.Select(Steps));
     }
 
@@ -583,7 +586,7 @@ public sealed class RouteTests : IDisposable
         Assert.Equal(["3 helper ended", "3 its news"], said[2..]);
         await Slowly(() => !a.Working);
         Assert.Equal(0, a.Queued);
-        Assert.Equal("queued delivered read answered", Steps("2"));
+        await Slowly(() => Steps("2") == "queued delivered read answered"); // written right after the answer goes out
         a.Ask(From("phone/team", "4", "again"));
         await Slowly(() => said.Count == 5 && !a.Working);
         Assert.Equal("4 answer to again", said[4]);
@@ -603,7 +606,7 @@ public sealed class RouteTests : IDisposable
         a.Ask(From("phone/team", "3", "and this"));
         await Slowly(() => said.Count == 2);
         Assert.Equal("1 both: and this", said[1]);
-        Assert.Equal("queued delivered read answered", Steps("3"));
+        await Slowly(() => Steps("3") == "queued delivered read answered"); // written right after the answer goes out
         await Slowly(() => !a.Working);
         Assert.Equal(0, a.Queued);
     }
