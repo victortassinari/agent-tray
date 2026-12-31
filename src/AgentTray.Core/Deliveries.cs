@@ -502,7 +502,7 @@ internal sealed class Deliveries
             SaveOrLater();
         }
         foreach (var x in owed) Track(x, parts.Count == 0 ? "closed" : held ? "accepted" : "answered", parts.Count == 0 ? "it chose not to answer" : held ? Courier.Kept : null);
-        Mark(Marks.Done, all.SelectMany(x => x.Message.With.Prepend(x.Message.Id)));
+        Mark(Marks.Done, all.Select(x => x.Message.Id));
         return held ? "ok, but it may not be there yet: the courier has it, and sends it when it can. Do not send it again." : null;
 
         async Task<bool> Out(string part, bool voice)
@@ -612,7 +612,7 @@ internal sealed class Deliveries
             {
                 lock (_lock) { foreach (var d in one) d.Read = true; SaveOrLater(); }
                 foreach (var d in one) Track(d, "read");
-                Mark(Marks.Read, one.SelectMany(d => d.Message.With.Prepend(d.Message.Id)));
+                Mark(Marks.Read, one.Select(d => d.Message.Id));
             }
         if (live is { Cli: "grok", Status: "working" } && MidTurn.CanPush(live.Seen ?? "") && typed.Any(b => b[0] is { Mid: true, Read: false })) Slip(live, "");
         static TimeSpan Since(Dictionary<string, DateTime> from, string key) { if (!from.TryGetValue(key, out var t)) from[key] = t = DateTime.UtcNow; return DateTime.UtcNow - t; }

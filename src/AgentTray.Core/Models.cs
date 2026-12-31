@@ -276,8 +276,6 @@ public sealed class QueuedMessage
     /// <summary>The conversation where the answer goes, when no message there asked for it: it came from the schedule.</summary>
     public string? To { get; set; }
     public string Text { get; set; } = "";
-    /// <summary>The messages that the owner had forwarded and that go inside of this one.</summary>
-    public List<string> With { get; set; } = [];
     /// <summary>Route it came by, as account/conversation. Empty: the agent's own conversation.</summary>
     public string From { get; set; } = "";
     public string? Permission { get; set; }
@@ -423,7 +421,6 @@ public sealed class Response
 [JsonSerializable(typeof(DeliveryState))]
 [JsonSerializable(typeof(AgendaState))]
 [JsonSerializable(typeof(List<Notice>))]
-[JsonSerializable(typeof(List<HeldMessage>))]
 [JsonSerializable(typeof(List<SaidNotice>))]
 [JsonSerializable(typeof(List<WrittenQuestion>))]
 public sealed partial class FileJson : JsonSerializerContext;
