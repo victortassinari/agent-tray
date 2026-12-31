@@ -228,6 +228,46 @@ public sealed class AnswerTests : IDisposable
         Assert.Equal("queued delivered read answered", Steps("m1"));
     }
 
+    [Fact]
+    public async Task The_same_long_answer_again_sends_only_the_parts_that_did_not_go()
+    {
+        var off = true;
+        Task<bool> Send(Delivery _, string text) => off && text[0] == 'b' ? throw new InvalidOperationException("the courier is off") : Task.FromResult(true);
+        var d = Terminal(Send);
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        var (id, a, b, c) = (IdIn(_typed[0]), new string('a', 1200), new string('b', 1200), new string('c', 1200));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(id, $"{a}\n\n{b}\n\n{c}"));
+        Assert.Equal([a], _sent);
+        Assert.True(Assert.Single(OnDisk).Owed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(id, $"{a}\n\n{b}\n\n{c}")); // still off
+        Assert.Equal([a], _sent);
+        off = false;
+        // Also by another start of the program.
+        var after = Terminal(Send);
+        await after.Reply(id, $"{a}\n\n{b}\n\n{c}\n");
+        Assert.Equal([a, b, c], _sent);
+        await after.Reply(id, $"{a}\n\n{b}\n\n{c}"); // all of it had gone: asked again, it goes again
+        Assert.Equal([a, b, c, a, b, c], _sent);
+    }
+
+    [Fact]
+    public async Task Another_answer_after_a_part_starts_over()
+    {
+        var off = true;
+        var d = Terminal((_, text) => off && text[0] == 'b' ? throw new InvalidOperationException("the courier is off") : Task.FromResult(true));
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        var (id, a, b, c) = (IdIn(_typed[0]), new string('a', 1200), new string('b', 1200), new string('c', 1200));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(id, $"{a}\n\n{b}"));
+        off = false;
+        await d.Reply(id, $"{a}\n\n{c}");
+        Assert.Equal([a, a, c], _sent);
+        var kept = Assert.Single(OnDisk);
+        Assert.Equal((false, 0), (kept.Owed, kept.Parts));
+        Assert.Null(kept.Partly);
+    }
+
     private static bool HasPython()
     {
         if (Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") is not { } python) return false;

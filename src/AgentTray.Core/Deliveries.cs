@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -42,6 +44,10 @@ public sealed class Delivery
     public bool News { get; set; }
     /// <summary>How many times there was something new: the same question may come twice, and whoever gave it hears both.</summary>
     public int Event { get; set; }
+
+    /// <summary>A long answer that went out only in part: which one, and how many of its parts are already there. The same one again goes on from there.</summary>
+    public string? Partly { get; set; }
+    public int Parts { get; set; }
 
     /// <summary>How many answers to it are on their way out now. It is still owed, also on disk, and meanwhile nobody reminds, types again or gives up.</summary>
     internal int Leaving;
@@ -368,15 +374,24 @@ internal sealed class Deliveries
             return [.. _state.Items.Where(x => x.Terminal == d.Terminal && !x.Typed).SkipWhile(x => x != d).TakeWhile(x => x.By is null && x.Message.From == d.Message.From && ((size += Plain(x).Length + 10) <= Longest || x == d))];
     }
 
-    /// <summary>Answers a message, in the account and the conversation it came from.</summary>
+    /// <summary>
+    /// Answers a message, in the account and the conversation it came from. When only some parts of a long one went out, the same one again sends the
+    /// others; another text starts over.
+    /// </summary>
     public async Task Reply(string id, string text)
     {
         Delivery d;
         lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
         List<Delivery> all, owed;
+        List<string> parts = text.Trim() == "[silent]" ? [] : Courier.Split(text);
+        // Of the parts, and not of the text: a version that cuts in another way does not go on from there.
+        var which = parts.Count > 1 ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts)))) : null;
+        int gone;
         lock (_lock)
         {
+            if (d.Partly != which) (d.Partly, d.Parts) = (which, 0);
+            gone = d.Parts;
             // The id that was typed is of all that went together; another one, only of its own message.
             all = d.Id == d.Batch ? [.. _state.Items.Where(x => x.By is null && x.Batch == d.Id)] : [d];
             // Before it goes out, so that "I got it" does not come after the answer. Owed until it is out: a fall on the way does not forget it.
@@ -385,9 +400,13 @@ internal sealed class Deliveries
         }
         try
         {
-            if (text.Trim() != "[silent]" && !(d.Message.Voice && text.Length <= 1000 && await Send(d, text, true)))
-                foreach (var part in Courier.Split(text))
-                    if (!await Send(d, part, false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
+            if (parts.Count > 0 && !(d.Message.Voice && text.Length <= 1000 && await Send(d, text, true)))
+                for (var i = gone; i < parts.Count; i++)
+                {
+                    if (!await Send(d, parts[i], false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
+                    // The last one is written with the end, below. Another answer to the same message may have begun meanwhile: then this count is not of this one.
+                    if (i < parts.Count - 1) lock (_lock) if (d.Partly == which) { d.Parts = i + 1; SaveOrLater(); }
+                }
         }
         catch
         {
@@ -399,6 +418,7 @@ internal sealed class Deliveries
         {
             owed = [.. all.Where(x => x.Owed)];
             foreach (var x in all) { x.Leaving--; x.Owed = false; }
+            if (d.Partly == which) (d.Partly, d.Parts) = (null, 0);
             SaveOrLater();
         }
         foreach (var x in owed) Track(x, text.Trim() == "[silent]" ? "closed" : "answered", text.Trim() == "[silent]" ? "it chose not to answer" : null);

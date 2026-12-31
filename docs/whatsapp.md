@@ -82,7 +82,8 @@ No message is left out in silence. When one reaches nobody, or gets no answer, t
 - It was forwarded, or its author is uncertain: that never wakes an agent, but whoever sent it hears about it.
 
 When the courier refuses the text of an answer, for example because it looks like it has a password, trying again is no use. A terminal gets the reason from `atray reply`, still
-owes the answer, and can write it in another way. For an agent, the conversation is told at once, the reason is in the history of the agent, and the answers behind it go out.
+owes the answer, and can write it in another way. When only a part of a long answer went out, the same `atray reply` again sends what is missing, and another text
+goes whole. For an agent, the conversation is told at once, the reason is in the history of the agent, and the answers behind it go out.
 The same goes for whatever will never work as it was asked, as a conversation that is no longer in the courier: it is tried once, and since that conversation cannot be told
 either, the record says `failed` and `untold`.
 
