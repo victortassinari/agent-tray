@@ -9,7 +9,10 @@ internal sealed class Approval
 {
     public required string Id { get; init; }
     public required string Who { get; init; }
+    /// <summary>False when the owner did not see all of it here: nobody says yes to what they did not see.</summary>
     public bool CanAllow { get; set; }
+    /// <summary>It also waits on a screen. What an agent asks for does not: what cannot be approved here is refused at once.</summary>
+    public required bool OnScreen { get; init; }
     /// <summary>Carries the decision out. Null when it worked, or why it did not.</summary>
     public required Func<bool, Task<string?>> Give { get; init; }
 }
@@ -46,14 +49,14 @@ internal sealed partial class Approvals(Store store)
     private static readonly string[] Yes = ["aprovar", "aprovo", "aprova", "aprove", "aprovado", "approve", "approved", "allow", "sim", "yes", "ok", "pode", "liberar", "libero", "libera"];
     private static readonly string[] No = ["negar", "nego", "nega", "negue", "negado", "recusar", "recuso", "deny", "denied", "nao", "no"];
 
-    private Approval Add(string who, bool canAllow, Func<bool, Task<string?>> give)
+    private Approval Add(string who, bool canAllow, bool onScreen, Func<bool, Task<string?>> give)
     {
         const string letters = "bcdfghjkmnpqrstvwxz";
         lock (_lock)
         {
             string id;
             do id = string.Concat(Enumerable.Range(0, 3).Select(_ => letters[Random.Shared.Next(letters.Length)])) + Random.Shared.Next(2, 10); while (!_used.Add(id));
-            return _open[id] = new() { Id = id, Who = Agent.Short(Secrets.Hide(Clean(who)).ReplaceLineEndings(" "), 80), CanAllow = canAllow, Give = give };
+            return _open[id] = new() { Id = id, Who = Agent.Short(Secrets.Hide(Clean(who)).ReplaceLineEndings(" "), 80), CanAllow = canAllow, OnScreen = onScreen, Give = give };
         }
     }
 
@@ -63,17 +66,25 @@ internal sealed partial class Approvals(Store store)
     // ---------------------------------------------------------------- asking
 
     /// <summary>What a person reads is what is there: nothing invisible, nothing that WhatsApp would draw in another way.</summary>
-    private static string Clean(string text) => string.Concat(text.ReplaceLineEndings("\n").Replace("```", "'''").Select(c =>
-        c != '\n' && CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator ? '·' : c));
+    private static string Clean(string text) => string.Concat(text.ReplaceLineEndings("\n").Replace("```", "'''").EnumerateRunes().Select(r =>
+        r.Value is not ('\n' or Secrets.Broken or Secrets.Hidden) && Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
+            or UnicodeCategory.ParagraphSeparator or UnicodeCategory.PrivateUse ? "·" : r.ToString()));
 
-    /// <summary>False when what it asks could not be shown.</summary>
+    /// <summary>False when it has something private, so that all of it could not be shown.</summary>
     private async Task<bool> Tell(Approval a, string what, bool now)
     {
-        var body = Secrets.Hide(Clean(what)).Trim();
+        var body = Secrets.Hide(Clean(what), out var hidden).Trim();
+        // What was hidden may be a command that only looks like a password, so there is no yes to it from here.
+        if (hidden) a.CanAllow = false;
         if (body.Length > Longest) (body, a.CanAllow) = (Agent.Short(body, Part), false);
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
         var head = Texts.T($"✋ *{a.Who}* needs your approval:", $"✋ *{a.Who}* precisa da sua aprovação:");
         string Foot() => a.CanAllow ? Texts.T($"Answer *approve {a.Id}* or *deny {a.Id}*, or quote this message with yes or no.", $"Responda *aprovar {a.Id}* ou *negar {a.Id}*, ou cite esta mensagem com sim ou não.")
+            : !a.OnScreen ? hidden ? Texts.T("It was refused without waiting for you: a part of it is hidden here, because it looks like a password or personal data. The agent was told and may ask in another way. There is nothing to answer.",
+                    "Foi recusado sem esperar por você: uma parte está oculta aqui, porque parece senha ou dado pessoal. O agente foi avisado e pode pedir de outro jeito. Não precisa responder.")
+                : Texts.T("It was refused without waiting for you: it is too long to be shown here in full. The agent was told. There is nothing to answer.", "Foi recusado sem esperar por você: é longo demais para aparecer inteiro aqui. O agente foi avisado. Não precisa responder.")
+            : hidden ? Texts.T($"A part of it is hidden here, because it looks like a password or personal data, so from here it can only be denied: *deny {a.Id}*. To approve, see it on the computer.",
+                $"Uma parte está oculta aqui, porque parece senha ou dado pessoal, então daqui só dá para negar: *negar {a.Id}*. Para aprovar, veja no computador.")
             : Texts.T($"It does not fit here in full, so from here it can only be denied: *deny {a.Id}*. To approve, use the computer.", $"Não coube inteiro aqui, então daqui só dá para negar: *negar {a.Id}*. Para aprovar, use o computador.");
         var parts = Courier.Split(body, Part);
         for (var i = 0; i < parts.Count; i++)
@@ -81,24 +92,27 @@ internal sealed partial class Approvals(Store store)
             var text = $"{(i == 0 ? head + "\n" : "")}```{parts[i]}```{(i == parts.Count - 1 ? "\n" + Foot() : $"\n({i + 1}/{parts.Count})")}";
             if (await Send(project, null, text, now)) continue;
             a.CanAllow = false;
-            await Send(project, null, Texts.T($"{head}\nWhat it asks is not shown here: it seems to have a password or personal data. See it on the computer, or answer *deny {a.Id}*.",
-                $"{head}\nO que ele pede não aparece aqui: parece ter senha ou dado pessoal. Veja no computador, ou responda *negar {a.Id}*."), now);
+            var why = Texts.T("What it asks is not shown here: it seems to have a password or personal data.", "O que ele pede não aparece aqui: parece ter senha ou dado pessoal.");
+            var then = a.OnScreen ? Texts.T($"See it on the computer, or answer *deny {a.Id}*.", $"Veja no computador, ou responda *negar {a.Id}*.")
+                : Texts.T("It was refused without waiting for you, and the agent was told. There is nothing to answer.", "Foi recusado sem esperar por você, e o agente foi avisado. Não precisa responder.");
+            await Send(project, null, $"{head}\n{why} {then}", now);
             return false;
         }
-        return true;
+        return !hidden;
     }
 
     /// <summary>Waits for the decision about something an agent asked for. Null: the owner said yes. Otherwise, what to tell the agent.</summary>
     internal async Task<string?> Ask(string who, string what, CancellationToken end)
     {
         var decided = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var a = Add(who, true, yes => Task.FromResult(decided.TrySetResult(yes) ? null : Gone));
+        var a = Add(who, true, false, yes => Task.FromResult(decided.TrySetResult(yes) ? null : Gone));
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(end);
         limit.CancelAfter(Patience);
         try
         {
             // Nobody has this one on a screen: what cannot be shown in the conversation cannot be approved anywhere.
-            if (!await Tell(a, what, true)) return "The request seems to have a password or personal data, so it could not be shown to the owner. It was not approved.";
+            if (!await Tell(a, what, true)) return "The request has a part that looks like a password or personal data, which could not be shown to the owner. It was not approved. "
+                + "Ask again without that part in the command: let the program read the password from a file or a variable that already exists, or use a short hash. If that is not possible, tell the owner what you need.";
             if (!a.CanAllow) return "The request is too long to be shown to the owner. It was not approved.";
             return await decided.Task.WaitAsync(limit.Token) ? null : "The owner said no.";
         }
@@ -150,7 +164,7 @@ internal sealed partial class Approvals(Store store)
                     else
                     {
                         var (at, print) = (s.At, q.Print);
-                        s.Open = Add(NameOf(l), q.CanAllow, yes => Task.Run(() =>
+                        s.Open = Add(NameOf(l), q.CanAllow, true, yes => Task.Run(() =>
                         {
                             // The moment it stopped tells two equal questions apart.
                             if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && Press(l, print, yes)) return null;
@@ -216,7 +230,9 @@ internal sealed partial class Approvals(Store store)
         lock (_lock)
         {
             if (!_open.TryGetValue(id, out a)) return Gone;
-            if (yes == true && !a.CanAllow) return Texts.T($"This one can only be approved on the computer, because it was not shown here in full. To deny: *deny {id}*.", $"Esse só pode ser aprovado no computador, porque não apareceu inteiro aqui. Para negar: *negar {id}*.");
+            if (yes == true && !a.CanAllow) return a.OnScreen
+                ? Texts.T($"This one can only be approved on the computer, because it was not shown here in full. To deny: *deny {id}*.", $"Esse só pode ser aprovado no computador, porque não apareceu inteiro aqui. Para negar: *negar {id}*.")
+                : Texts.T("This one cannot be approved, because it was not shown here in full. The agent is told.", "Esse não pode ser aprovado, porque não apareceu inteiro aqui. O agente é avisado.");
             _open.Remove(id); // one answer, even if two arrive together
         }
         if (await a.Give(yes.Value) is { } why) return why;

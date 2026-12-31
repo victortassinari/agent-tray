@@ -113,14 +113,14 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
     /// <summary>What it wants to do, for the owner to read. Of a file, only which one and how much: the content may be private.</summary>
     internal static string Describe(string tool, JsonElement input)
     {
-        var text = new StringBuilder(tool);
+        var text = new StringBuilder(Secrets.Unmarked(tool));
         if (input.ValueKind != JsonValueKind.Object) return text.ToString();
         var file = tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit";
         foreach (var p in input.EnumerateObject().Where(p => p.Name != "description" || tool is not ("Bash" or "PowerShell")))
         {
             var value = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()! : p.Value.GetRawText();
-            text.Append('\n').Append(p.Name).Append(": ").Append(Secrets.IsName(p.Name) ? Texts.T("(hidden)", "(oculto)")
-                : file && !p.Name.EndsWith("_path") && value.Length > 20 ? Texts.T($"({value.Length} characters, not shown here)", $"({value.Length} caracteres, não aparecem aqui)") : value);
+            text.Append('\n').Append(Secrets.Unmarked(p.Name)).Append(": ").Append(Secrets.IsName(p.Name) ? Secrets.Hidden.ToString()
+                : file && !p.Name.EndsWith("_path") && value.Length > 20 ? Texts.T($"({value.Length} characters, not shown here)", $"({value.Length} caracteres, não aparecem aqui)") : Secrets.Unmarked(value));
         }
         return text.ToString();
     }
