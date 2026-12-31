@@ -119,7 +119,7 @@ public sealed partial class Hub : IDisposable
                 lock (_lock) agents = [.. _agents.Values];
                 foreach (var a in agents) { a.Neglected(TimeSpan.FromMinutes(2)); a.Overdue(DateTimeOffset.Now); }
                 var now = AgentsStamp();
-                if (now != agentsSeen) { agentsSeen = now; LoadAgents(); }
+                if (now != agentsSeen || Doubtful) { agentsSeen = now; LoadAgents(); }
             }
             catch (OperationCanceledException) { return; }
             catch (Exception e) { _store.Log($"watch: {e}"); }
@@ -139,7 +139,7 @@ public sealed partial class Hub : IDisposable
 
     private string AgentsStamp()
     {
-        if (!Directory.Exists(_settings.AgentsFolder)) return "";
+        if (!Directory.Exists(_settings.AgentsFolder)) return "-"; // not the same as one with nothing in it
         return string.Join('|', Directory.EnumerateDirectories(_settings.AgentsFolder).Select(d => Path.Combine(d, "agent.json")).Where(File.Exists).Order().Select(f => f + File.GetLastWriteTimeUtc(f).Ticks));
     }
 
@@ -440,19 +440,57 @@ public sealed partial class Hub : IDisposable
 
     // ---------------------------------------------------------------- agents
 
-    private void LoadAgents()
+    /// <summary>Agents that are not in their folder now, since when, and in how many looks.</summary>
+    private readonly Dictionary<string, (DateTime Since, int Looks)> _absent = [];
+    /// <summary>Agents that left with all the others, or with the folder: each one comes back with its queue if its folder does.</summary>
+    private readonly Dictionary<string, Agent> _parted = [];
+    private bool Doubtful { get { lock (_lock) return _absent.Count > 0; } }
+
+    /// <summary>
+    /// An agent that is not there may be on a disk that is not connected, or be in the middle of a copy. It is only taken for removed when the folder of the agents
+    /// can be read and it was missing for a minute, in several looks. Until then it does nothing, and its queue waits.
+    /// </summary>
+    private bool Left(string id, Agent a, bool there, DateTime now)
+    {
+        if (Moved(a)) return true; // the person chose another folder
+        if (!there) { _absent.Remove(id); return false; }
+        var (since, looks) = _absent.GetValueOrDefault(id, (now, 0));
+        _absent[id] = (since, looks + 1);
+        return looks >= 2 && now - since >= TimeSpan.FromMinutes(1);
+    }
+
+    private bool Moved(Agent a) => !Path.TrimEndingDirectorySeparator(Path.GetFullPath(_settings.AgentsFolder)).Equals(Path.GetDirectoryName(Path.GetFullPath(a.Folder)), StringComparison.OrdinalIgnoreCase);
+
+    internal void LoadAgents(DateTime? at = null)
     {
         lock (_lock)
         {
             var found = new Dictionary<string, Agent>();
-            if (Directory.Exists(_settings.AgentsFolder))
+            var there = Directory.Exists(_settings.AgentsFolder);
+            if (there)
                 foreach (var d in Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))))
                 {
                     var id = Path.GetFileName(d).ToLowerInvariant();
-                    if (_agents.TryGetValue(id, out var a) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d)).EndLeftovers();
+                    if ((_agents.TryGetValue(id, out var a) || _parted.TryGetValue(id, out a)) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d)).EndLeftovers();
+                    if (_parted.Remove(id)) a.Back();
+                    _absent.Remove(id);
                     found[id] = a;
                 }
-            foreach (var gone in _agents.Where(x => !found.ContainsKey(x.Key))) gone.Value.Stop();
+            var alone = found.Count == 0;
+            foreach (var (id, a) in _agents.Where(x => !found.ContainsKey(x.Key)).ToList())
+            {
+                if (!Left(id, a, there, at ?? DateTime.UtcNow)) { a.Reload(); found[id] = a; continue; } // it says there that its settings cannot be read
+                if (alone || Moved(a))
+                {
+                    // All of them at once is what a disk that went away looks like: what waits stays on disk.
+                    a.Neglected(TimeSpan.Zero);
+                    a.Quit();
+                    _parted[id] = a;
+                }
+                else a.Stop();
+                _absent.Remove(id);
+                _store.Log($"agent {id}: its folder is gone{(alone || Moved(a) ? ", and its queue is kept" : "")}");
+            }
             _agents = found;
             foreach (var (id, box) in _inboxes.ToList())
                 if (!found.TryGetValue(id, out var a) || !Listens(a) || box.Key != Inbox.KeyOf(a, _settings.CourierFolder)) { box.Dispose(); _inboxes.Remove(id); }

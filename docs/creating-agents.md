@@ -97,6 +97,11 @@ It works with Claude Code, Codex and opencode, which were tested by asking them,
 protection, by turning the tools of the CLI off, and not a separate machine: do not put secrets in `AGENTS.md`, since a clever customer may get it to
 repeat them.
 
+## Removing one
+
+Delete its folder. About a minute later it is stopped, its queue is cleared, and whoever waited for it is told. If the whole agents folder is missing, as when its disk is not connected, the
+agents do nothing and show the problem, and what is in their queues waits for the folder to come back.
+
 ## A browser of its own
 
 With `browser.enabled`, the agent gets a separate Chrome or Edge profile: you sign in once, in its window, and the logins stay there. With a `port`,

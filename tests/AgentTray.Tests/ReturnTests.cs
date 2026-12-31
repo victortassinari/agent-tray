@@ -107,6 +107,55 @@ public sealed class ReturnTests : IDisposable
         Assert.Equal((5, 3), (opened, cleared));
     }
 
+    // ---------------------------------------------------------------- the folder of the agents
+
+    [Fact]
+    public async Task An_agent_whose_folder_is_missing_for_a_moment_keeps_its_queue()
+    {
+        var agents = Path.Combine(_dir, "agents");
+        foreach (var name in new[] { "one", "two" }) Agent.Create(agents, new() { Name = name, Enabled = false });
+        Store.Write(_store.PathOf("settings.json"), new Settings { AgentsFolder = agents }, FileJson.Default.Settings);
+        using var hub = new Hub(_store); // not started: nothing else looks at the folder
+        var now = DateTime.UtcNow;
+        void Look(params int[] seconds) { foreach (var s in seconds) hub.LoadAgents(now.AddSeconds(s)); }
+        int Queue(string id) => Store.Read(_store.PathOf("agents", id, "state.json"), FileJson.Default.AgentState).Queue.Count;
+        async Task<string?> Asked(string id) => (await hub.Handle(new() { Command = "ask", Id = id, Text = "x" })).Error;
+        Look(0);
+        Assert.Null(await Asked("one"));
+        Assert.Null(await Asked("two"));
+
+        // The disk went away: however long it takes.
+        Directory.Move(agents, agents + "-away");
+        Look(1, 100, 200, 300, 400);
+        Assert.Equal((1, 1), (Queue("one"), Queue("two")));
+        Assert.Null(await Asked("one")); // still there to take more
+        Directory.Move(agents + "-away", agents);
+        Look(500);
+        Assert.Equal((2, 1), (Queue("one"), Queue("two")));
+
+        // One that is being replaced, and then one that was really deleted.
+        var folder = Path.Combine(agents, "one");
+        Directory.Move(folder, folder + "-away");
+        File.Move(Path.Combine(folder + "-away", "agent.json"), Path.Combine(folder + "-away", "x"));
+        Look(600, 610, 620);
+        Assert.Equal(2, Queue("one"));
+        Look(700);
+        Assert.Equal((0, 1), (Queue("one"), Queue("two")));
+        Assert.Contains("no agent", await Asked("one"));
+
+        // The folder is there with nothing in it, as where a disk was connected.
+        Directory.Move(agents, agents + "-away");
+        Directory.CreateDirectory(agents);
+        Look(800, 810, 820, 900);
+        Assert.Contains("no agent", await Asked("two"));
+        Assert.Equal(1, Queue("two"));
+        Directory.Delete(agents);
+        Directory.Move(agents + "-away", agents);
+        Look(1000);
+        Assert.Null(await Asked("two"));
+        Assert.Equal(2, Queue("two"));
+    }
+
     [Fact]
     public void A_list_from_before_has_nobody_missing() => Assert.Empty(JsonSerializer.Deserialize("""{"boot":5,"sessions":[{"id":"a1b2c3"}]}""", FileJson.Default.OpenSnapshot)!.Missing);
 }

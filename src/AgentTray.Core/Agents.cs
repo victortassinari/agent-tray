@@ -125,7 +125,7 @@ public sealed class Agent
             _ = Cli.Get(Config.Cli);
             Problem = null;
         }
-        catch (Exception e) when (e is IOException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
         lock (_lock)
             if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
     }
@@ -389,6 +389,8 @@ public sealed class Agent
     /// </summary>
     internal void Quit() { lock (_lock) { _quit = true; foreach (var l in _lanes.Values) Kill(l); } }
     private bool _quit;
+    /// <summary>Its folder came back after <see cref="Quit"/>.</summary>
+    internal void Back() { lock (_lock) _quit = false; }
 
     /// <summary>Agent Tray fell and left runs behind: they end before the same work begins again. Only the very same processes.</summary>
     internal void EndLeftovers()
@@ -432,7 +434,7 @@ public sealed class Agent
                 foreach (var m in _state.Queue.Where(m => m.Guest && !Serves)) Track(m, "dropped", "the agent no longer serves other people");
                 if (_state.Queue.RemoveAll(m => m.Guest && !Serves) > 0) Save();
                 var mine = _state.Queue.Where(m => SessionKey(m) == key).ToList();
-                if (mine.Count == 0 || !Config.Enabled) { lane.Loop = Task.CompletedTask; break; }
+                if (mine.Count == 0 || !Config.Enabled || Problem is not null) { lane.Loop = Task.CompletedTask; break; }
                 // What arrived together is answered together: one run instead of several.
                 var head = mine[0];
                 batch = mine.TakeWhile(m => m.Reply == head.Reply && m.Permission == head.Permission).ToList();
