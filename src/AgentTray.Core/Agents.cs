@@ -109,7 +109,7 @@ public sealed class Agent
         foreach (var (key, m) in _state.Behind)
             // Whoever waits in the queue there is told the same by its own run.
             if (!_state.Queue.Any(q => q.Begun && SessionKey(q) == key))
-                _state.Queue.Insert(0, new() { Id = $"cut-{Guid.NewGuid():n}", From = m.From, Permission = m.Permission, Guest = m.Guest, Reply = m.Reply, Answers = m.Answers ?? m.Id, At = DateTimeOffset.Now, Text = Cut });
+                _state.Queue.Insert(0, new() { Id = $"cut-{Guid.NewGuid():n}", From = m.From, Permission = m.Permission, Guest = m.Guest, Reply = m.Reply, Answers = m.Answers ?? m.Id, To = m.To, At = DateTimeOffset.Now, Text = Cut });
         if (_state.Behind.Count > 0) { _state.Behind.Clear(); Save(); }
     }
 
@@ -252,7 +252,7 @@ public sealed class Agent
         lock (_lock)
         {
             // The news of a task come from a terminal: nobody in the conversation wrote them.
-            foreach (var talk in _state.Queue.Where(m => m.Reply && m.Answers is null).GroupBy(m => m.From).ToList())
+            foreach (var talk in _state.Queue.Where(m => m is { Reply: true, Answers: null, To: null }).GroupBy(m => m.From).ToList())
             {
                 var last = talk.Last();
                 var lane = _lanes.GetValueOrDefault(SessionKey(last)) is { Loop.IsCompleted: false } l ? l : null;
@@ -301,7 +301,7 @@ public sealed class Agent
     /// <summary>In the middle of a run. One with another permission waits for a run of its own. Under the lock.</summary>
     private void Hand(string key, Lane lane)
     {
-        if (lane is { Closed: false, Stopped: false, Leaving: false, Send: { } send } && lane.Permission == Config.Permission && Next(key, lane) is { Count: > 0 } more)
+        if (!Over() && lane is { Closed: false, Stopped: false, Leaving: false, Send: { } send } && lane.Permission == Config.Permission && Next(key, lane) is { Count: > 0 } more)
         {
             var one = new Handed(string.Join("\n", more.Select(m => m.Text)), more);
             var fresh = more.Where(m => !m.Begun).ToList();
@@ -449,10 +449,70 @@ public sealed class Agent
         }
     }
 
+    /// <summary>Tokens that it may use today, or 0 for no limit. Under the lock.</summary>
+    private long Allowed => Serves || Config.DailyTokens <= 0 ? 0 : Config.DailyTokens + _state.Extra;
+    private bool Over() { NewDay(); return Allowed is > 0 and var most && _state.Tokens >= most; }
+    internal long Tokens { get { lock (_lock) { NewDay(); return _state.Tokens; } } }
+    internal int? Used { get { lock (_lock) { NewDay(); return Allowed is > 0 and var most ? (int)Math.Min(999, _state.Tokens * 100 / most) : null; } } }
+
+    /// <summary>Tells the owner something about this agent.</summary>
+    internal Action<string>? Tell { get; set; }
+
+    /// <summary>The owner hears once that it is near the limit of the day. Under the lock.</summary>
+    private void Near()
+    {
+        if (Allowed is not (> 0 and var most) || _state.Near >= most || _state.Tokens < most * 8 / 10 || _state.Tokens >= most) return;
+        _state.Near = most;
+        Tell?.Invoke(Texts.T($"⛽ {Config.Name} used about {_state.Tokens * 100 / most}% of its limit of today ({Agenda.Count(most)} tokens). When it ends, I ask you before it goes on.",
+            $"⛽ {Config.Name} usou cerca de {_state.Tokens * 100 / most}% do limite de hoje ({Agenda.Count(most)} tokens). Quando acabar, pergunto a você antes de ele continuar."));
+    }
+
+    private readonly SemaphoreSlim _ceiling = new(1);
+    private DateTime _refused;
+
+    /// <summary>Over its limit of the day, nothing begins without the owner. Null: it may. A run that is going on is not cut in the middle.</summary>
+    private async Task<string?> Ceiling(Lane lane, List<QueuedMessage> batch)
+    {
+        // Stopped meanwhile. Under the lock.
+        bool Gone() => !batch.Any(_state.Queue.Contains) && (lane.Stopped = true);
+        lock (_lock) if (!Over()) return null;
+        await _ceiling.WaitAsync(); // two conversations ask once
+        try
+        {
+            long used, most, more;
+            lock (_lock)
+            {
+                if (Gone()) return "";
+                if (!Over()) return null;
+                (used, most, more) = (_state.Tokens, Allowed, Math.Max(1000, Config.DailyTokens / 2));
+            }
+            var full = Texts.T($"I reached my limit of today, about {Agenda.Count(most)} tokens, and did not do this.", $"Cheguei ao meu limite de hoje, cerca de {Agenda.Count(most)} tokens, e não fiz isto.");
+            if (Approve is null) return full + " " + Texts.T("To let me ask for more, choose the conversation of the approvals.", "Para eu poder pedir mais, escolha a conversa das aprovações.");
+            if (DateTime.UtcNow - _refused < TimeSpan.FromMinutes(10)) return full;
+            using var end = new CancellationTokenSource();
+            var asked = Approve(Texts.T($"Go on after the limit of today\nused: about {Agenda.Count(used)} of {Agenda.Count(most)} tokens\nmore for today: {Agenda.Count(more)} tokens",
+                $"Continuar depois do limite de hoje\nusou: cerca de {Agenda.Count(used)} de {Agenda.Count(most)} tokens\nmais para hoje: {Agenda.Count(more)} tokens"), Origin(batch), end.Token);
+            while (await Task.WhenAny(asked, Task.Delay(500)) != asked)
+                lock (_lock) if (_quit || Gone() || !Over()) end.Cancel(); // when it is closing, the queue stays for the next time
+            var no = await asked;
+            lock (_lock)
+            {
+                if (Gone()) return "";
+                if (!Over()) return null; // another day began, or the owner raised the limit
+                if (no is not null) { if (!end.IsCancellationRequested) _refused = DateTime.UtcNow; return full; }
+                // From where it is now: a long run may have gone far above.
+                _state.Extra = _state.Tokens - Config.DailyTokens + more;
+                SaveOrLater();
+            }
+            return null;
+        }
+        finally { _ceiling.Release(); }
+    }
+
     private void NewDay()
     {
         var today = DateOnly.FromDateTime(DateTime.Now);
-        if (_state.Day != today) (_state.Day, _state.Tokens, _state.Messages) = (today, 0, []);
+        if (_state.Day != today) (_state.Day, _state.Tokens, _state.Extra, _state.Near, _state.Messages) = (today, 0, 0, 0, []);
     }
 
     /// <summary>
@@ -546,6 +606,7 @@ public sealed class Agent
             try
             {
                 if (full) throw new OverLimit();
+                if (await Ceiling(lane, batch) is { } no) throw new InvalidOperationException(no);
                 if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
                 if (beside) prompt = "[Agent Tray: at this moment you also work on something else, for another conversation. Do not repeat it nor change the files it may be changing; if this needs them, say so.]\n" + prompt;
                 if (Pretend is not null) Read(batch);
@@ -592,7 +653,7 @@ public sealed class Agent
     internal static string Origin(IEnumerable<QueuedMessage> messages) => string.Join("; ", messages.Select(m =>
     {
         if (m is { By: null, Reply: false, From: "" }) return Texts.T("someone at the computer", "alguém no computador");
-        var (who, place) = (m.By, m.From);
+        var (who, place) = (m.By, m.To is null ? m.From : "");
         // What Agent Tray puts before the line of the courier has no quote that is not escaped, so this is the first one of the line itself.
         if (who is null && m.Reply && m.Text.IndexOf("{\"id\"", StringComparison.Ordinal) is var at and >= 0)
             try
@@ -609,7 +670,7 @@ public sealed class Agent
     private void Read(List<QueuedMessage> batch)
     {
         foreach (var m in batch) Track(m, "read");
-        Mark(Marks.Read, batch.Where(m => m.Reply && m.Answers is null).Select(m => m.Id));
+        Mark(Marks.Read, batch.Where(m => m is { Reply: true, Answers: null, To: null }).Select(m => m.Id));
     }
 
     /// <summary>An answer: to the messages of <paramref name="batch"/> or, without any, something it says by itself in that conversation.</summary>
@@ -620,7 +681,7 @@ public sealed class Agent
         if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, text, answer) = (true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
         var to = batch.FirstOrDefault(m => m.Reply) ?? last;
         var reply = to.Reply && answer.Length > 0 && answer != "[silent]";
-        List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m.Reply).Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
+        List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m is { Reply: true, To: null }).Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
         // A customer does not read what went wrong here.
         if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
         else if (failed) answer = $"⚠️ {Short(answer, 400)}";
@@ -635,10 +696,10 @@ public sealed class Agent
             _state.Runs++;
             Save();
         }
-        if (!reply && done.Count > 0)
+        if (!reply && done.Count + batch.Count(m => m.To is not null) > 0)
         {
             foreach (var m in batch) Track(m, "closed", "it chose not to answer");
-            Mark(Marks.Done, done);
+            if (done.Count > 0) Mark(Marks.Done, done);
         }
         Note(failed ? "error" : "out", text);
         Wake();
@@ -734,7 +795,7 @@ public sealed class Agent
             var questions = new Questions(this, p.StandardInput, write, ended.Token)
             {
                 Origin = () => { lock (_lock) return Origin(lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages).DefaultIfEmpty(lane.For ?? from)); },
-                Over = () => { lock (_lock) return lane.Closed = !c.Streams || lane.Leaving || lane.Open.Count == 0 && Next(SessionKey(from), lane).Count == 0; },
+                Over = () => { lock (_lock) return lane.Closed = !c.Streams || lane.Leaving || lane.Open.Count == 0 && (this.Over() || Next(SessionKey(from), lane).Count == 0); },
             };
             lock (_lock) (lane.Send, lane.Closed) = (questions.Send, !c.Streams);
             Wake();
@@ -763,7 +824,7 @@ public sealed class Agent
                 }
                 catch (JsonException) { continue; }
                 if (e.SessionId is not null && !lane.Leaving) Remember(e.SessionId, SessionKey(from));
-                if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; }
+                if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; Near(); }
                 size += e.Text?.Length ?? 0;
                 if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; Started(); }
                 if (e.Tool is not null) { lane.Doing = e.Tool; Started(); Note("tool", e.Tool); }
@@ -806,7 +867,7 @@ public sealed class Agent
                 (lane.Process, lane.Doing, lane.Closed, lane.Send) = (null, "", true, null);
                 if (_state.Pids.Remove(p.Id) | (!_quit && _state.Behind.Remove(SessionKey(from)))) Save();
                 // Killed before saying what it spent: a guess from above, or a limit would be free to go around.
-                if (Serves && spent == 0) { NewDay(); _state.Tokens += size / 3 + 5000; Save(); }
+                if ((Serves || Config.DailyTokens > 0) && spent == 0) { NewDay(); _state.Tokens += size / 3 + 5000; Save(); }
             }
         }
     }

@@ -73,6 +73,7 @@ internal static partial class Grants
             Hold(before is null, browser.Port == 0 ? "browser" : $"browser (port {browser.Port})", () => c.Browser = had.Browser);
             Hold(before is not null && browser.Port != 0 && browser.Port != before.Port, $"browser.port ({browser.Port})", () => c.Browser!.Port = before!.Port);
         }
+        Hold(had.DailyTokens > 0 && (asked.DailyTokens <= 0 || asked.DailyTokens > had.DailyTokens), $"dailyTokens ({(asked.DailyTokens <= 0 ? "no limit" : asked.DailyTokens)})", () => c.DailyTokens = had.DailyTokens);
         if (had.Service is { Enabled: true } limits)
         {
             Hold(!serves, "service (off)", () => c.Service = limits);

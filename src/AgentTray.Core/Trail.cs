@@ -48,14 +48,23 @@ public sealed class Trail(Store store)
 
     internal void Put(QueuedMessage m, string what, string? who = null, string? why = null) => Put(m.Id, m.From, what, who, why);
 
-    /// <summary>The steps of the last messages, together, the oldest message first. <paramref name="about"/> is an id or a part of the conversation.</summary>
-    internal List<Step> Last(string? about, int messages)
+    private List<Step> All()
     {
         var all = new List<Step>();
         lock (_lock)
             foreach (var file in new[] { FileName + ".old", FileName }.Where(File.Exists))
                 foreach (var line in Store.ReadShared(file).Split('\n').Select(l => l.Trim('\0'))) // a power cut may leave zeros in the middle
                     try { if (line.Length > 1 && JsonSerializer.Deserialize(line, WireJson.Default.Step) is { } s) all.Add(s); } catch (JsonException) { /* cut by a crash */ }
+        return all;
+    }
+
+    /// <summary>Every step after this moment, in order.</summary>
+    internal List<Step> Since(DateTimeOffset from) => [.. All().Where(s => s.At > from)];
+
+    /// <summary>The steps of the last messages, together, the oldest message first. <paramref name="about"/> is an id or a part of the conversation.</summary>
+    internal List<Step> Last(string? about, int messages)
+    {
+        var all = All();
         return [.. all.GroupBy(s => s.Id).Where(g => about is not { Length: > 0 } || g.Key == about || g.Any(s => s.From.Contains(about, StringComparison.OrdinalIgnoreCase))).TakeLast(messages).SelectMany(g => g)];
     }
 }

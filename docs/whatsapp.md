@@ -246,7 +246,35 @@ These are only for the `owner`, and only in the conversation of [the approvals](
 | `/screen shop` or `/tela shop` | the end of the screen of that terminal, with what looks like a password hidden; `/screen shop 60` shows 60 lines, up to 80 |
 | `/stop shop` | stops that agent or terminal |
 
+| `/schedule` or `/agenda` | what is [scheduled](#tasks-with-a-time), and how to add or take away |
+| `/summary` or `/resumo` | the last 24 hours; `/summary 19:00` sends it every day, `/summary off` stops it |
+
 The name may be a part of it, or the id. When it fits more than one, nothing is done and you see the ids.
+
+## Tasks with a time
+
+An agent can do something by itself: "every weekday at 8:00, sum up the open pull requests". Write it in the conversation of the approvals, or on the computer:
+
+```bash
+/schedule reports 08:00 weekdays Sum up the open pull requests     # on the phone; also /agenda reports 08:00 uteis ...
+atray schedule reports 08:00 weekdays "Sum up the open pull requests" --conversation team
+```
+
+- The days are `daily`, `weekdays` or a list as `mon,wed,fri`. The hour is the one of the computer.
+- The answer goes to the conversation of the approvals, or to the one of `--conversation`. When there is nothing worth saying, the agent may say nothing.
+- Each task has a conversation of its own, so the agent remembers what it did the day before. It runs with the permission of the agent, and what needs an approval asks for it as always.
+- **If the computer was off at that time**, it runs when it comes back, up to three hours late. After that it is left out until the next day, and the summary says so. It
+  never runs twice for the same day.
+- Only the owner, or an agent with full permission, schedules. An agent that serves other people cannot have a schedule, and neither can a terminal.
+
+## Summary and limit of the day
+
+`/summary 19:00`, or `atray settings summary 19:00`, sends each day how many requests were done, how many failed, how many wait for you, what did not run at its time, and
+about how many tokens each agent used. It counts the messages and the scheduled tasks, and not what you type on the computer. On a day when nothing happened, nothing comes.
+
+An agent may have a limit of tokens for each day: `atray edit-agent shop --daily-tokens 500000`, or in the window. At 80% you are told. At the limit it finishes what it is doing,
+and asks you before it begins anything else; each yes gives half of the limit more, only for today. The number is the one that each CLI says, and is an estimate. Terminals are
+not counted. An agent cannot raise its own limit.
 
 ## Who can ask for what
 
