@@ -5,7 +5,20 @@ using System.Text.RegularExpressions;
 namespace AgentTray.Core;
 
 /// <param name="Types">It opens a box to write in, so choosing it does not end the question.</param>
-public sealed record ChoiceOption(string Label, string About, bool Types);
+public sealed partial record ChoiceOption(string Label, string About, bool Types)
+{
+    [GeneratedRegex(@"\b(don.t ask (?:me )?again|always|in the future|all future|for (this|the rest of the) session|from now on|switch to|auto mode|accept edits|bypass|sempre|n[ãa]o perguntar|siempre)\b", RegexOptions.IgnoreCase)] private static partial Regex Lasting();
+    /// <summary>It also decides what was not asked yet. An answer from far is only for this time.</summary>
+    public bool Lasts { get; init; }
+    /// <summary>A long option goes on in the next line.</summary>
+    internal ChoiceOption Marked() => this with { Lasts = Lasting().IsMatch($"{Label} {About}") };
+    [GeneratedRegex(@"^(?:Yes, proceed|Yes, allow once|Yes, continue|Sim, permitir uma vez|No\b|N[ãa]o\b)", RegexOptions.IgnoreCase)] private static partial Regex Once();
+    /// <summary>For a CLI that speaks many languages: only what is known to be for one time.</summary>
+    internal ChoiceOption Known() => this with { Lasts = !Once().IsMatch(Label) || Lasting().IsMatch(Label) };
+}
+
+/// <summary>Of the first two, an answer in words is as good: leaving the question gives the turn back, and the words are typed then.</summary>
+public enum ChoiceKind { Other, Ask, Plan }
 
 /// <summary>
 /// Any other question of Claude Code with a list to choose from: whether to import files, to use a server, which of these, a plan. It is read as it is, and who
@@ -16,6 +29,7 @@ public sealed record ChoiceOption(string Label, string About, bool Types);
 /// <param name="Print">The same for the same question, wherever the cursor is.</param>
 public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Options, bool Whole, int Cursor, string? Esc, string Print)
 {
+    public ChoiceKind Kind { get; init; }
     [GeneratedRegex(@"^(\s*)❯ (?:(\d+)\. )?(\S.*)$")] private static partial Regex Pointed();
     [GeneratedRegex(@"\besc to (\w[\w ]*)", RegexOptions.IgnoreCase)] private static partial Regex Leave();
     [GeneratedRegex(@"\bDo you want to \S|\btrust (this folder|the files in this folder)\?", RegexOptions.IgnoreCase)] private static partial Regex Permission();
@@ -27,18 +41,75 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     private static bool Rule(string line, params ReadOnlySpan<char> of) => line.Length >= 20 && line.AsSpan().TrimStart(' ').IndexOfAnyExcept(of) < 0;
     private static int Indent(string line) => line.Length - line.TrimStart(' ').Length;
 
-    public static ScreenChoice? Read(string screen)
+    [GeneratedRegex(@"\s{3,}[↑↓]$")] private static partial Regex Scrolls();
+    private static string PrintOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
+
+    public static ScreenChoice? Read(string screen, string cli = "claude") => cli == "claude" ? OfClaude(screen) : OfOther(cli, screen);
+
+    [GeneratedRegex(@"^(\s*)› (\d+)\. (\S.*)$")] private static partial Regex Marked();
+    [GeneratedRegex(@"^\s+(\d+)\. (\S.*)$")] private static partial Regex Unmarked();
+    [GeneratedRegex(@"^  (Would you like to|Do you want to|Do you trust|Allow) \S.*")] private static partial Regex CodexAsks();
+    [GeneratedRegex(@"^  \? \S")] private static partial Regex QwenAsks();
+    [GeneratedRegex(@"\[… .*lines?\]|\bview all\b|\blines? hidden\b|\bshow more lines\b|\bfullscreen\b", RegexOptions.IgnoreCase)] private static partial Regex Cut();
+
+    /// <summary>
+    /// The list of Codex, and the one of Qwen Code. The others are left alone: opencode does not say which button is marked, and cuts a command without saying it.
+    /// </summary>
+    private static ScreenChoice? OfOther(string cli, string screen)
+    {
+        if (cli is not ("codex" or "qwen") || ScreenState.Read(cli, screen) != "waiting") return null;
+        var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
+        var at = lines.FindLastIndex(l => Marked().IsMatch(l));
+        if (at < 0) return null;
+        var column = Marked().Match(lines[at]).Groups[2].Index;
+        (int Number, string Label)? One(int i) => i == at ? (int.Parse(Marked().Match(lines[i]).Groups[2].Value), Marked().Match(lines[i]).Groups[3].Value)
+            : Unmarked().Match(lines[i]) is { Success: true } m && m.Groups[1].Index == column ? (int.Parse(m.Groups[1].Value), m.Groups[2].Value) : null;
+        var starts = new List<int> { at };
+        for (var i = at - 1; i >= 0 && One(starts[0])!.Value.Number > 1; i--)
+        {
+            if (One(i) is { } o && o.Number == One(starts[0])!.Value.Number - 1) starts.Insert(0, i);
+            else if (lines[i].Length == 0 || Indent(lines[i]) <= column) return null;
+        }
+        if (One(starts[0])!.Value.Number != 1) return null;
+        var last = at;
+        for (var i = at + 1; i < lines.Count && lines[i].Length > 0; i++)
+        {
+            if (One(i) is { } o && o.Number == One(starts[^1])!.Value.Number + 1) starts.Add(i);
+            else if (Indent(lines[i]) <= column) break;
+            last = i;
+        }
+        if (starts.Count < 2) return null;
+        var options = starts.Select((s, n) => new ChoiceOption(string.Join(' ', lines[s..(n + 1 < starts.Count ? starts[n + 1] : last + 1)].Select((l, i) => i == 0 ? One(s)!.Value.Label : l.Trim())), "", false).Known()).ToList();
+        // The first one that looks like it: a command may have a line like that, and what comes before it would not be seen.
+        var top = lines.FindIndex(l => (cli == "codex" ? CodexAsks() : QwenAsks()).IsMatch(l));
+        if (top > starts[0]) top = -1;
+        var body = lines[(top < 0 ? Math.Max(0, starts[0] - 20) : top)..starts[0]];
+        // Only a command, or the trust in a folder, is known to be all there: a change in a file, or a tool of a server, may show only a part and not say it.
+        var known = top >= 0 && (cli == "qwen" ? lines[top].StartsWith("  ? Shell ") : lines[top].StartsWith("  Do you trust") || lines[top].StartsWith("  Would you like to run") && body.Any(l => l.StartsWith("  $ ")));
+        var whole = known && !lines[top..].Any(Cut().IsMatch);
+        var width = lines.Max(l => l.Length);
+        var text = new StringBuilder();
+        foreach (var l in body) text.Append(Secrets.Unmarked(l.Trim())).Append(l.Length >= Math.Max(60, width - 2) ? Secrets.Broken : '\n');
+        var asked = Blank().Replace(text.ToString(), "\n\n").Trim();
+        return new(asked, options, whole, starts.IndexOf(at), "cancel", PrintOf(string.Join('\n', options.Select(o => o.Label).Prepend(asked)) + (whole ? "" : "\ncut")));
+    }
+
+    private static ScreenChoice? OfClaude(string screen)
     {
         var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
         // The question is the last thing on the screen, and says how to leave it.
         var end = lines.FindLastIndex(l => l.Length > 0);
         if (end > 0 && !Leave().IsMatch(lines[end]) && lines[end].StartsWith('─')) end = lines.FindLastIndex(end - 1, l => l.Length > 0); // the name of the conversation
         if (end < 0 || Leave().Match(lines[end]) is not { Success: true } leave) return null;
-        // More than one answer, or more than one question, does not fit one number.
-        if (lines[end].Contains("to toggle", StringComparison.OrdinalIgnoreCase) || lines[end].Contains("to switch", StringComparison.OrdinalIgnoreCase)) return null;
         var top = lines.FindLastIndex(end, l => l.Length > 0 && l[0] != ' ' && Rule(l, '─', '▔'));
         var body = lines[(top + 1)..end];
         if (body.Any(Permission().IsMatch)) return null;
+        // More than one answer, or more than one question, does not fit one number: it is answered in words.
+        if (lines[end].Contains("to toggle", StringComparison.OrdinalIgnoreCase) || lines[end].Contains("to switch", StringComparison.OrdinalIgnoreCase))
+        {
+            var several = Blank().Replace(string.Join('\n', body.Select(l => Secrets.Unmarked(l.Replace('❯', ' ').Trim()))), "\n\n").Trim();
+            return new(several, [], false, 0, leave.Groups[1].Value.Trim(), PrintOf(several)) { Kind = ChoiceKind.Ask };
+        }
         var at = body.FindLastIndex(l => Pointed().IsMatch(l));
         if (at < 0 || body.Count(l => l.TrimStart().StartsWith('❯')) != 1) return null;
 
@@ -80,27 +151,29 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
             options.Add(new(label, string.Join(' ', about), Written().IsMatch(label)));
         }
 
-        var whole = top >= 0 && !body.Any(More().IsMatch);
+        var whole = top >= 0 && !body.Any(l => More().IsMatch(l) || Scrolls().IsMatch(l));
         var width = top < 0 ? int.MaxValue : lines[top].Length;
         var text = new StringBuilder();
         // A line that goes to the edge goes on in the next one: a password cut in two would not be seen as one.
         foreach (var l in body[..starts[0]].Where(l => !Rule(l, '─', '╌', '▔'))) text.Append(Secrets.Unmarked((l.StartsWith(" │ ") ? l[3..] : l).Trim())).Append(l.Length >= width - 2 ? Secrets.Broken : '\n');
         var asked = Blank().Replace(text.ToString(), "\n\n").Trim();
         var print = string.Join('\n', options.Select(o => $"{o.Label}\n{o.About}").Prepend(asked)) + (whole ? "" : "\ncut");
-        return new(asked, options, whole, starts.IndexOf(at), leave.Groups[1].Value.Trim(), Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(print)))[..32]);
+        var kind = lines[end].Contains("to navigate", StringComparison.OrdinalIgnoreCase) ? ChoiceKind.Ask : body.Any(l => l.Trim() == "Would you like to proceed?") ? ChoiceKind.Plan : ChoiceKind.Other;
+        // What an agent asks may say "always" about anything.
+        return new(asked, kind == ChoiceKind.Ask ? options : [.. options.Select(o => o.Marked())], whole, starts.IndexOf(at), leave.Groups[1].Value.Trim(), PrintOf(print)) { Kind = kind };
     }
 
     /// <summary>
     /// Chooses in the question with this print, and in no other: it is read again after each key, and the Enter only comes with the cursor on the option. The
     /// options count from 1; 0 leaves with Esc. True when the question went away.
     /// </summary>
-    public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200)
+    public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200, string cli = "claude")
     {
-        ScreenChoice? Same() => Read(screen()) is { } q && q.Print == print ? q : null;
+        ScreenChoice? Same() => Read(screen(), cli) is { } q && q.Print == print ? q : null;
         for (var i = 0; i < 30; i++)
         {
             if (Same() is not { } q || option < 0 || option > q.Options.Count) return false;
-            if (option > 0 && (!q.Whole || q.Options[option - 1].Types)) return false;
+            if (option > 0 && q.Options[option - 1] is { Types: true } or { Lasts: true }) return false;
             var far = option == 0 ? 0 : option - 1 - q.Cursor;
             if (far != 0) { arrow(far > 0); Thread.Sleep(pause); continue; }
             Thread.Sleep(pause);

@@ -133,23 +133,22 @@ public sealed class ChoiceTests : IDisposable
     }
 
     [Fact]
-    public void A_permission_is_never_a_list_and_neither_is_more_than_one_answer()
+    public void A_permission_is_never_a_list_and_more_than_one_answer_has_no_number()
     {
         Assert.Null(ScreenChoice.Read(ApprovalTests.Command()));
         Assert.Null(ScreenChoice.Read(ApprovalTests.Command().Replace("3. No", "3. Never")));
         Assert.Null(ScreenChoice.Read($"{Line}\n Trust this folder?\n\n C:\\code\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel"));
-        Assert.Null(ScreenChoice.Read(Several));
+        Assert.Equal((0, false, ChoiceKind.Ask), ScreenChoice.Read(Several) is { } s ? (s.Options.Count, s.Whole, s.Kind) : default);
         Assert.Null(ScreenChoice.Read(Which() + "\n\n❯ typing here"));
         Assert.Null(ScreenChoice.Read(""));
     }
 
     [Fact]
-    public void One_that_did_not_fit_can_only_be_left()
+    public void One_that_did_not_fit_says_so_and_can_be_left()
     {
         var cut = Which().Replace(Line, "").Replace("❯ earlier", "");
         var q = ScreenChoice.Read(cut)!;
         Assert.False(q.Whole);
-        Assert.False(ScreenChoice.Answer(() => cut, _ => Assert.Fail("moved"), () => Assert.Fail("chose"), () => Assert.Fail("left"), q.Print, 1, 1));
         var left = false;
         Assert.True(ScreenChoice.Answer(() => left ? "" : cut, _ => { }, () => Assert.Fail("chose"), () => left = true, q.Print, 0, 1));
     }
@@ -222,7 +221,7 @@ public sealed class ChoiceTests : IDisposable
         await a.Watch([Stopped()]);
         var id = Last.Project.Split(' ')[^1];
         Assert.False(a.Take(Message("2")));
-        Assert.False(a.Take(Message(id + " 2", conversation: "other")));
+        Assert.False(a.Take(Message(id + " 2", "execute", conversation: "other")));
         Assert.True(a.Take(Message(id + " 2", "execute")));
         await Until(() => Said == 2);
         Assert.Contains("Only the owner", Last.Text);
@@ -264,11 +263,11 @@ public sealed class ChoiceTests : IDisposable
     }
 
     [Fact]
-    public async Task One_that_cannot_be_answered_from_there_shows_what_it_says()
+    public async Task Several_questions_that_are_not_known_whole_can_only_be_left()
     {
         var a = Make(Several, _ => false);
         await a.Watch([Stopped()]);
-        Assert.Contains("answered on the computer", Last.Text);
+        Assert.Contains("it can only be left", Last.Text);
         Assert.Contains("Which features?", Last.Text);
         Assert.Contains("[ ] Beta", Last.Text);
     }
@@ -321,7 +320,8 @@ public sealed class ChoiceTests : IDisposable
         // After a restart it is still known who asked.
         var later = Writing(Home, store: new(Path.Combine(_dir, "data")));
         Assert.False(later.Take(Message(answer, "execute", quotes: quotes)));
-        Assert.False(later.Take(Message(answer, conversation: "other", quotes: quotes)));
+        Assert.False(later.Take(Message(answer, "execute", conversation: "other", quotes: quotes)));
+        if (quotes is not null) Assert.False(later.Take(Message(answer, conversation: "other", quotes: quotes)));
         Assert.False(later.Take(Message("something else")));
         Assert.Empty(_given);
         Assert.True(later.Take(Message(answer, quotes: quotes)));
@@ -341,6 +341,26 @@ public sealed class ChoiceTests : IDisposable
         Assert.Empty(_said);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Writing(Home, _ => Handover.Refused).Ask("abc123", "Shop", "A or B?"));
         Assert.Contains("when it can", await Writing(Home, _ => Handover.Later).Ask("abc123", "Shop", "A or B?"));
+    }
+
+    private const string Page = "https://acervo.example.com/confirmar-cofre/Ab3dEf6hIj9kLmN0pQrStUvWxYz12345";
+
+    [Theory, InlineData("Release the test key? " + Page), InlineData("Open " + Page + ".\nIt lives 10 minutes."), InlineData("https://acervo.example.com/en/confirmar-cofre/Ab3dEf6hIj9kLmN0pQrStUvWxYz12-_5")]
+    public async Task The_page_of_the_vault_goes_to_the_owner(string text)
+    {
+        await Writing(Home).Ask("abc123", "Shop", text);
+        Assert.Contains(text, Last.Text);
+    }
+
+    [Theory, InlineData(Page + "?ticket=Zb3dEf6hIj9kLmN0pQrStUvWxYz12345"), InlineData(Page + "#Zb3dEf6hIj9kLmN0pQrStUvWxYz12345"), InlineData(Page + " password=hunter22")]
+    [InlineData("https://me:hunter22@acervo.example.com/confirmar-cofre/Ab3dEf6hIj9kLmN0pQrStUvWxYz12345"), InlineData("https://acervo.example.com/api/secret-links/Ab3dEf6hIj9kLmN0pQrStUvWxYz12345/wait")]
+    [InlineData("curl -H \"X-Secret-Ticket: Zb3dEf6hIj9kLmN0pQrStUvWxYz12345\" https://acervo.example.com/a")]
+    public async Task Nothing_else_of_the_vault_goes(string text)
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => Writing(Home).Ask("abc123", "Shop", text));
+        Assert.Empty(_said);
+        Secrets.Hide(text, out var hidden); // and a command with it has no yes from the phone
+        Assert.True(hidden);
     }
 
     [Fact]

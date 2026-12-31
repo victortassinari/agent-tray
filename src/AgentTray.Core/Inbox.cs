@@ -108,6 +108,13 @@ public sealed partial class Courier(string folder, Store store)
         throw Failure(r.Code, r.Error, why);
     }
 
+    /// <summary>Sends a file to a conversation, and tells whether it is already there.</summary>
+    internal async Task<Handover> HandFile(string project, string to, string file, string caption)
+    {
+        var r = await Run(Client("--agent", Approvals.Signature, "--project", project, "send", "--as-document", "--caption", caption, "--to", to, "--", file), TimeSpan.FromMinutes(6));
+        return r.Code switch { 0 => Handover.Sent, 3 => Handover.Later, _ => throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300)) };
+    }
+
     /// <summary>Every conversation of every account, and one line for whoever is in none.</summary>
     public async Task<List<ConversationView>> Conversations()
     {

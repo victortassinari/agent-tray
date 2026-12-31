@@ -292,7 +292,7 @@ try
             return 0;
         }
         case "caret": return OperatingSystem.IsWindows() ? PrintText(Native.Caret(int.Parse(Needs(1)))) : 1;
-        case "answer": return OperatingSystem.IsWindows() && (int.TryParse(Needs(3), out var option) ? Native.Choose(int.Parse(Needs(1)), Needs(2), option) : Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes")) ? 0 : 1;
+        case "answer": return OperatingSystem.IsWindows() && (int.TryParse(Needs(3), out var option) ? Native.Choose(int.Parse(Needs(1)), Needs(2), option, args.ElementAtOrDefault(4) ?? "claude") : Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes")) ? 0 : 1;
         case "models":
         {
             var clis = args.Length > 1 ? [args[1]] : (await State()).Clis;

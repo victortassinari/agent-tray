@@ -80,8 +80,8 @@ public static partial class Native
         Attach(pid) is var (input, output) && ScreenQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), print, yes);
 
     /// <summary>The same for a question with a list: an option from 1, or 0 to leave it.</summary>
-    public static bool Choose(int pid, string print, int option) =>
-        Attach(pid) is var (input, output) && ScreenChoice.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), () => Press(input, '\x1b', 27), print, option);
+    public static bool Choose(int pid, string print, int option, string cli = "claude") =>
+        Attach(pid) is var (input, output) && ScreenChoice.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), () => Press(input, '\x1b', 27), print, option, cli: cli);
 
     /// <summary>Types in a CLI that is in the middle of a turn, if that is safe.</summary>
     public static Slipped Slip(int pid, string cli, string line)

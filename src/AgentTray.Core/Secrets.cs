@@ -30,6 +30,10 @@ public static partial class Secrets
     /// <summary>Is this the name of something that is not shown?</summary>
     public static bool IsName(string name) => Name().IsMatch(name);
 
+    [GeneratedRegex(@"(?:^|[\\/])(?:\.env(?:\.(?!example|sample|template)[\w.-]+)?|\.(?:npmrc|netrc|pgpass)|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.\w+)?|secrets?\.\w+|[^\\/]+\.(?:pem|key|pfx|p12|kdbx?))$", RegexOptions.IgnoreCase)] private static partial Regex Keeps();
+    /// <summary>Is this a file that is made to keep passwords?</summary>
+    public static bool IsFile(string path) => Keeps().IsMatch(path.Trim()) || Keeps().IsMatch(string.Concat(path.Where(c => !char.IsWhiteSpace(c)))); // the screen breaks a long one
+
     /// <summary>A text from outside, without the two signs that only this program writes.</summary>
     internal static string Unmarked(string text) => text.Replace(Broken, '·').Replace(Hidden, '·');
 
