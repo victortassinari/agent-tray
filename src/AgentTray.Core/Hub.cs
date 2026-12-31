@@ -147,7 +147,8 @@ public sealed partial class Hub : IDisposable
                 var dropped = _deliveries.Stopped(i.Id, from);
                 Changed?.Invoke();
                 _store.Log($"terminal {i.Id}: stopped by the owner{(from.Length > 0 ? " from the phone" : "")}");
-                return Texts.T($"⏹️ {i.Name}: stopped.", $"⏹️ {i.Name}: parado.") + (dropped > 0 ? Texts.T($" {dropped} messages in line were left out.", $" {dropped} mensagens da fila foram descartadas.") : "")
+                var left = live.Cli is not "agy" && Desktop.Current.Caret(_terminals.Find(live.TrayId ?? ""), live.Pid) is var (column, above, line) && !ScreenState.Empty(live.Cli, column, above, line);
+                return Texts.T($"⏹️ {i.Name}: stopped.", $"⏹️ {i.Name}: parado.") + (left ? Texts.T(" ⚠️ There is text in its box that was not sent: the next message would go together with it.", " ⚠️ Ficou um texto não enviado na caixa dele: a próxima mensagem iria junto com ele.") : "") + (dropped > 0 ? Texts.T($" {dropped} messages in line were left out.", $" {dropped} mensagens da fila foram descartadas.") : "")
                     + (_deliveries.Waiting(i.Id) is > 0 and var tasks ? Texts.T($" It still has {tasks} tasks in line, and goes on with them.", $" Ele ainda tem {tasks} tarefas na fila e segue com elas.") : "");
             }
         }

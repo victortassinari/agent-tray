@@ -192,7 +192,7 @@ public sealed partial class LinuxDesktop : Desktop
 
     public override bool Retry(nint h, int pid) => h > 0 && ScreenState.HeldElsewhere(Screen(h, pid)) && Tmux("send-keys", "-t", $"={IdOf(h)}:", "-l", "r").Code == 0;
 
-    public override bool Escape(nint h, int pid, string cli) => h > 0 && ScreenState.AtWork(cli, Screen(h, pid)) && Tmux("send-keys", "-t", $"={IdOf(h)}:", "Escape").Code == 0;
+    public override bool Escape(nint h, int pid, string cli) => h > 0 && ScreenState.Stop(cli, () => Screen(h, pid), () => Caret(h, pid), () => Tmux("send-keys", "-t", $"={IdOf(h)}:", "Escape"));
 
     public override string Screen(nint h, int pid) => h <= 0 ? "" : Tmux("capture-pane", "-p", "-t", $"={IdOf(h)}:").Output;
 

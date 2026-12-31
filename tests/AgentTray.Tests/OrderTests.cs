@@ -159,6 +159,22 @@ public sealed class OrderTests : IDisposable
         Assert.False(ScreenState.AtWork("codex", "› Ask Codex\n\n  gpt"));
     }
 
+    [Theory, InlineData("", true, 3), InlineData("my draft", true, 1), InlineData("", false, 1)]
+    public void What_goes_back_to_the_box_is_cleared_and_a_draft_is_not(string draft, bool givesBack, int presses)
+    {
+        var (box, working, pressed) = (draft, true, 0);
+        var stopped = ScreenState.Stop("claude", () => working ? "✻ Thinking…\n❯ \n  auto mode on · esc to interrupt" : "❯ \n  auto mode on" + (pressed == 2 && box.Length > 0 ? " · Esc again to clear" : ""),
+            () => (2 + box.Length, new string('─', 60), "❯ " + box), () =>
+            {
+                pressed++;
+                if (working) { working = false; if (givesBack) box = "the wrong thing" + box; }
+                else if (pressed == 3) box = "";
+            }, 1);
+        Assert.True(stopped);
+        Assert.Equal(presses, pressed);
+        Assert.Equal(draft.Length > 0 ? "the wrong thingmy draft" : "", box);
+    }
+
     [Fact]
     public async Task The_buttons_write_the_answer_that_the_text_asks_for()
     {

@@ -57,6 +57,24 @@ public static partial class ScreenState
     public static bool AtWork(string cli, string screen) => screen.Trim().Length > 0
         && (cli == "claude" ? ScreenQuestion.Read(screen) is null && ScreenChoice.Read(screen) is null && !screen.Split('\n').Where(l => l.Trim().Length > 0).TakeLast(8).Any(l => Leaves().IsMatch(l)) && !screen.Split('\n').Any(l => Trust().IsMatch(l)) : Read(cli, screen) == "working");
 
+    /// <summary>
+    /// Ends the turn with Esc. Claude Code gives back to its box what it had not begun to answer, and the next message would be typed after it and go together: that is
+    /// cleared, with two more, only when the box was empty before and so nobody was writing there.
+    /// </summary>
+    public static bool Stop(string cli, Func<string> screen, Func<(int Column, string Above, string Line)?> caret, Action escape, int pause = 200)
+    {
+        bool? Clean() => caret() is var (column, above, line) ? Empty(cli, column, above, line) : null;
+        if (!AtWork(cli, screen())) return false;
+        var clean = Clean() == true;
+        escape();
+        if (cli != "claude" || !clean) return true;
+        for (var i = 0; i < 15 && screen().Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase); i++) Thread.Sleep(pause);
+        Thread.Sleep(pause * 2);
+        // In an empty box two of them open a menu, so it is looked at before each one.
+        for (var i = 0; i < 2 && AtWork(cli, screen()) && !screen().Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase) && Clean() == false; i++) { escape(); Thread.Sleep(pause); }
+        return true;
+    }
+
     /// <summary>A question or a menu, known or not: there the Esc is for it.</summary>
     [GeneratedRegex(@"\besc to (?!interrupt\b)\w", RegexOptions.IgnoreCase)] private static partial Regex Leaves();
 

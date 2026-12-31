@@ -53,7 +53,9 @@ public static partial class Native
     /// <summary>Presses R only while Codex offers to try again, and says whether it was so.</summary>
     public static bool Retry(int pid) => Attach(pid) is var (input, output) && ScreenState.HeldElsewhere(Screen(output)) && Press(input, 'r', 'R');
 
-    public static bool Escape(int pid, string cli) => Attach(pid) is var (input, output) && ScreenState.AtWork(cli, Screen(output)) && Press(input, '\x1b', 27);
+    /// <summary>Ends the turn of the CLI in the console of the program.</summary>
+    public static bool Escape(int pid, string cli) => Attach(pid) is var (input, output) && ScreenState.Stop(cli, () => Screen(output),
+        () => Caret(output)?.Split('\n') is [var column, var above, var at] ? (int.Parse(column), above, at) : null, () => Press(input, '\x1b', 27));
 
     /// <summary>What the console of the program shows, or null.</summary>
     public static string? Screen(int pid) => Attach(pid) is var (_, output) ? Screen(output) : null;
