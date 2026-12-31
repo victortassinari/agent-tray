@@ -35,13 +35,21 @@ internal sealed partial class InWriting(Store store)
     [GeneratedRegex(@"^(?:question|pergunta) (?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])$")] private static partial Regex Quoted();
     [GeneratedRegex(@"^\W*(?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])\b", RegexOptions.IgnoreCase)] private static partial Regex Called();
 
+    /// <summary>
+    /// The page of the vault of Acervo where the owner decides. The link looks like a key and opens nothing by itself: it asks for the login of who has to decide, is used once and
+    /// lives 10 minutes. The ticket that brings the password is another thing, and does not pass.
+    /// </summary>
+    [GeneratedRegex(@"(?<!\S)https://[a-z0-9.-]+(?::\d+)?/(?:[a-z]{2}/)?confirmar-cofre/[\w-]{8,64}(?=[.,;)]?(?:\s|$))", RegexOptions.ECMAScript)] private static partial Regex Confirmation();
+
     // ---------------------------------------------------------------- how Claude Code opens
 
     private const string Mark = "[Agent Tray] ", Off = "AskUserQuestion,EnterPlanMode";
     /// <summary>Only letters that go through every command line as they are.</summary>
     internal const string Rule = Mark + "Nobody watches this screen, so there is no box of questions and no plan mode here. When you need an answer or a decision of the owner, write the whole question as text, "
         + "with the options and the one you recommend. If you are on a task or a message that came from [Agent Tray], write it in your answer to that. Otherwise run this command - atray question YOUR TEXT - (or with a single hyphen "
-        + "as the text, to read it from standard input). Then end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once.";
+        + "as the text, to read it from standard input). Then end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once. "
+        + "Never ask for a password or a code in a conversation. If you have the tools of a password vault, as the one of Acervo, ask it for the confirmation link, send only that link to the owner in the same way, "
+        + "and wait in the background with the command that saves to a file, never with one that prints the password.";
 
     /// <summary>What is added to the command line. The person may have words of their own for the system prompt, and those stay.</summary>
     internal static List<string> Arguments(IReadOnlyList<string> args) =>
@@ -58,7 +66,7 @@ internal sealed partial class InWriting(Store store)
         if (text.Length == 0) throw new ArgumentException("The question is empty.");
         if (text.Length > Longest) throw new ArgumentException($"The question is too long: {text.Length} characters, and up to {Longest} fit.");
         if (Where() is null) throw new InvalidOperationException("No conversation was chosen for this. Write the question as the last thing you say, and end your turn. The owner chooses one with: atray settings approvals");
-        if (Secrets.Hide(text) != text) throw new ArgumentException("The question has something that looks like a password or personal data. Write it without that.");
+        if (Confirmation().Replace(text, "-") is var rest && Secrets.Hide(rest) != rest) throw new ArgumentException("The question has something that looks like a password or personal data. Write it without that.");
         string id;
         lock (_lock)
         {

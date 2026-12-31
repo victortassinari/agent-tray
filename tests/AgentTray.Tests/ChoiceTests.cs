@@ -343,6 +343,26 @@ public sealed class ChoiceTests : IDisposable
         Assert.Contains("when it can", await Writing(Home, _ => Handover.Later).Ask("abc123", "Shop", "A or B?"));
     }
 
+    private const string Page = "https://acervo.example.com/confirmar-cofre/Ab3dEf6hIj9kLmN0pQrStUvWxYz12345";
+
+    [Theory, InlineData("Release the test key? " + Page), InlineData("Open " + Page + ".\nIt lives 10 minutes."), InlineData("https://acervo.example.com/en/confirmar-cofre/Ab3dEf6hIj9kLmN0pQrStUvWxYz12-_5")]
+    public async Task The_page_of_the_vault_goes_to_the_owner(string text)
+    {
+        await Writing(Home).Ask("abc123", "Shop", text);
+        Assert.Contains(text, Last.Text);
+    }
+
+    [Theory, InlineData(Page + "?ticket=Zb3dEf6hIj9kLmN0pQrStUvWxYz12345"), InlineData(Page + "#Zb3dEf6hIj9kLmN0pQrStUvWxYz12345"), InlineData(Page + " password=hunter22")]
+    [InlineData("https://me:hunter22@acervo.example.com/confirmar-cofre/Ab3dEf6hIj9kLmN0pQrStUvWxYz12345"), InlineData("https://acervo.example.com/api/secret-links/Ab3dEf6hIj9kLmN0pQrStUvWxYz12345/wait")]
+    [InlineData("curl -H \"X-Secret-Ticket: Zb3dEf6hIj9kLmN0pQrStUvWxYz12345\" https://acervo.example.com/a")]
+    public async Task Nothing_else_of_the_vault_goes(string text)
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => Writing(Home).Ask("abc123", "Shop", text));
+        Assert.Empty(_said);
+        Secrets.Hide(text, out var hidden); // and a command with it has no yes from the phone
+        Assert.True(hidden);
+    }
+
     [Fact]
     public async Task Only_a_terminal_asks_the_owner_this_way()
     {

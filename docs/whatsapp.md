@@ -193,6 +193,20 @@ Allow the command once, as `atray reply`, so that a `safe` terminal does not sto
 opens; `atray settings written-questions off`, or the option in Settings, brings the box back. A terminal with an `--append-system-prompt` of its own keeps it, and
 only loses the box. Permissions, and the questions of Claude Code itself when it starts, are not affected: they arrive as above.
 
+### Passwords and codes
+
+A password or a code never goes through a conversation, in either direction. An agent that needs one asks a vault, and you decide in the page of the vault, also on the phone. With the
+one of [Acervo](https://acervodigital.ai):
+
+1. The agent calls `request_secret_reveal` (to use one), `request_secret_creation` or `request_secret_rotation` (you type it in the page), and sends you only the link, in its answer or with
+   `atray question`. Agent Tray lets that link through; the rest of the text is still checked. The courier needs `allowLinks` on.
+2. You open it, sign in to Acervo on the phone, and choose. The link is used once, lives 10 minutes, and works only for the account that the agent is connected with.
+3. The agent waits with the command `howToSave`, which writes what you released to files of a folder and shows only their names. `howToWait` would print the password in the
+   record of the agent, so it is only for links that bring no password back.
+
+What has no way from the phone: a password that a program asks for in the terminal itself (`sudo`, an SSH key, a login), and the approval of the `howToSave` command when the terminal
+stops to ask for it, because it has the ticket that brings the password, and that is hidden. The connection of the agent to Acervo needs the permission **Access to the vault**.
+
 When the courier says that it will never send a request, as when the conversation no longer exists, the terminal is not asked about again: the window and `atray status` say
 that it waits, and why. Choosing another conversation asks again.
 
