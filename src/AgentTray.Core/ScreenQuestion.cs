@@ -66,7 +66,7 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
         var width = top < 0 ? int.MaxValue : lines[top].Length;
         // A command that breaks into lines has a border on the left, which is not part of it and would cut a password in two.
         var shown = new StringBuilder();
-        foreach (var l in about.Append(trust ? "" : " " + question)) shown.Append((l.StartsWith(" │ ") ? l[3..] : l).Trim()).Append(l.Length >= width - 2 && !Rule(l.Trim(), '╌') ? Secrets.Broken : '\n');
+        foreach (var l in about.Append(trust ? "" : " " + question)) shown.Append(Secrets.Unmarked((l.StartsWith(" │ ") ? l[3..] : l).Trim())).Append(l.Length >= width - 2 && !Rule(l.Trim(), '╌') ? Secrets.Broken : '\n');
         var print = string.Join('\n', body[..asked].Append(question).Concat(options)) + (top < 0 || cut ? "\ncut" : "");
         return new(Blank().Replace(shown.ToString(), "\n\n").Trim(), file || top >= 0 && !cut, cursors[0], yes, no, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(print)))[..32]);
     }

@@ -139,6 +139,7 @@ public sealed class ApprovalTests : IDisposable
     [InlineData("export DB_PASSWORD=hunter22 && run", "hunter22")]
     [InlineData("curl -H \"Authorization: Bearer abc.def-123\" https://x.dev", "abc.def")]
     [InlineData("curl -u admin:hunter22 https://x.dev", "hunter22")]
+    [InlineData("curl --user=\"admin:hunter 22\" https://x.dev", "hunter")]
     [InlineData("psql postgres://bob:hunter22@db/x", "hunter22")]
     [InlineData("login --token hunter22", "hunter22")]
     [InlineData("""echo "{\"password\": \"hunter 22\"}" """, "hunter")]
@@ -153,10 +154,29 @@ public sealed class ApprovalTests : IDisposable
         Assert.Contains("(hidden)", r);
         Assert.DoesNotContain(secret, r);
         Assert.DoesNotContain(Secrets.Broken, r);
+        Secrets.Hide(text, out var hidden);
+        Assert.True(hidden);
     }
 
-    [Theory, InlineData("git push origin main"), InlineData(@"rm -rf C:\code\shop\node_modules"), InlineData("dotnet test --filter Name=ApprovalTests -m:2")]
-    public void Ordinary_commands_stay_whole(string text) => Assert.Equal(text, Secrets.Hide(text));
+    [Theory, InlineData("git push origin main"), InlineData(@"rm -rf C:\code\shop\node_modules"), InlineData("dotnet test --filter Name=ApprovalTests -m:2"), InlineData("echo (hidden)"), InlineData("git push -u origin fix/cart"), InlineData("python -u job.py --user ana")]
+    public void Ordinary_commands_stay_whole(string text)
+    {
+        Assert.Equal(text, Secrets.Hide(text, out var hidden));
+        Assert.False(hidden);
+    }
+
+    [Fact]
+    public void Only_this_program_writes_the_sign_of_something_hidden()
+    {
+        using var j = JsonDocument.Parse("""{"token value":"my-own","note":"a\uE000b\uE001c"}""");
+        var r = Questions.Describe("mcp__shop__save", j.RootElement);
+        Assert.Equal($"mcp__shop__save\ntoken value: {Secrets.Hidden}\nnote: a·b·c", r);
+        Assert.Equal("mcp__shop__save\ntoken value: (hidden)\nnote: a·b·c", Secrets.Hide(r, out var hidden));
+        Assert.True(hidden);
+        var q = ScreenQuestion.Read(Command("echo a\uE000b\uE001c"))!;
+        Assert.Contains("echo a·b·c", Secrets.Hide(q.Text, out hidden));
+        Assert.False(hidden);
+    }
 
     [Fact]
     public void Of_what_an_agent_writes_only_the_file_is_told()
@@ -301,8 +321,74 @@ public sealed class ApprovalTests : IDisposable
         Assert.DoesNotContain("hunter22", all);
         Assert.DoesNotContain('\u202E', all);
         Assert.Contains("word299 last", all);
-        Assert.Single(_said, s => s.Text.Contains("Answer *approve"));
+        Assert.DoesNotContain("*approve", all);
+        Assert.Single(_said, s => s.Text.Contains("refused without waiting"));
         Assert.All(_said, s => Assert.InRange(s.Text.Length, 1, 1500));
+        end.Cancel();
+        await asked;
+    }
+
+    /// <summary>A command that only looks like a password: the first in a value that the shell runs, the second after a key that never ends.</summary>
+    public static TheoryData<string> Disguised => new() { "API_TOKEN=\"$(echo hidden-command)\" npm test", "echo -----BEGIN PRIVATE KEY; echo hidden-command" };
+
+    [Theory, MemberData(nameof(Disguised))]
+    public async Task An_agent_is_refused_at_once_when_a_part_was_hidden(string command)
+    {
+        var a = Make();
+        var why = await a.Ask("Helper", "Bash\ncommand: " + command, CancellationToken.None);
+        Assert.Contains("looks like a password", why);
+        Assert.Contains("Ask again without", why);
+        Assert.Equal((1, 0), (Said, a.Count));
+        Assert.DoesNotContain("hidden-command", Last.Text);
+        Assert.Contains("(hidden)", Last.Text);
+        Assert.Contains("There is nothing to answer", Last.Text);
+        Assert.DoesNotContain("on the computer", Last.Text);
+        a.Take(Message("approve " + await Request()));
+        await Until(() => Said == 2);
+        Assert.Contains("no longer open", Last.Text);
+    }
+
+    [Fact]
+    public async Task What_an_agent_cannot_get_approved_asks_nothing_of_the_owner()
+    {
+        await Make().Ask("Helper", new string('x', 9000), CancellationToken.None);
+        Assert.Contains("too long", Last.Text);
+        Assert.Contains("There is nothing to answer", Last.Text);
+        Assert.Contains("Ask again without", await Make(takes: t => !t.Contains("command")).Ask("Helper", "Bash\ncommand: x", CancellationToken.None)); // the courier refused it
+        Assert.Contains("There is nothing to answer", Last.Text);
+        Assert.DoesNotContain("deny", Last.Text);
+    }
+
+    [Fact]
+    public async Task A_parameter_with_the_name_of_a_secret_counts_as_hidden()
+    {
+        using var j = JsonDocument.Parse("""{"token value":"my-own","path":"/code"}""");
+        var why = await Make().Ask("Helper", Questions.Describe("mcp__shop__save", j.RootElement), CancellationToken.None);
+        Assert.Contains("looks like a password", why);
+        Assert.Contains("token value: (hidden)", Last.Text);
+        Assert.DoesNotContain("my-own", Last.Text);
+    }
+
+    [Fact]
+    public async Task What_hides_nothing_can_still_be_approved()
+    {
+        var a = Make();
+        var asked = a.Ask("Helper", "Bash\ncommand: echo (hidden) " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")), CancellationToken.None);
+        var id = await Request(3);
+        Assert.Contains($"Answer *approve {id}*", Last.Text);
+        a.Take(Message("approve " + id));
+        Assert.Null(await asked);
+    }
+
+    [Fact]
+    public async Task Nothing_invisible_is_left_out_of_what_is_shown()
+    {
+        var a = Make();
+        using var end = new CancellationTokenSource();
+        var asked = a.Ask("Hel\u200B\U000E0041per", "Bash\ncommand: echo a\U000E0041b\uE123c 😀", end.Token);
+        await Request();
+        Assert.Contains("*Hel··per*", Last.Text);
+        Assert.Contains("echo a·b·c 😀", Last.Text);
         end.Cancel();
         await asked;
     }
@@ -371,6 +457,29 @@ public sealed class ApprovalTests : IDisposable
         Assert.Empty(pressed);
         a.Take(Message("deny " + id));
         await Until(() => Said == 3);
+        Assert.Equal([false], pressed);
+    }
+
+    [Theory, MemberData(nameof(Disguised))]
+    public async Task What_was_hidden_can_only_be_denied(string command)
+    {
+        var pressed = new List<bool>();
+        var a = Make(_ => Command(command), press: (_, _, yes) => { pressed.Add(yes); return true; });
+        await a.Watch([Terminal()]);
+        var id = await Request();
+        Assert.DoesNotContain("hidden-command", Last.Text);
+        Assert.Contains("A part of it is hidden here", Last.Text);
+        Assert.DoesNotContain("*approve", Last.Text);
+        a.Take(Message("approve " + id));
+        await Until(() => Said == 2);
+        Assert.Contains("only be approved on the computer", Last.Text);
+        a.Take(Message("yes", quotes: "request " + id));
+        await Until(() => Said == 3);
+        Assert.Empty(pressed);
+        Assert.Equal(1, a.Count);
+        a.Take(Message("deny " + id));
+        await Until(() => Said == 4);
+        Assert.Contains("Denied", Last.Text);
         Assert.Equal([false], pressed);
     }
 
