@@ -48,13 +48,18 @@ public static partial class Accounts
             // A number is a place in the list, and places change.
             return Read(home).FirstOrDefault(a => a.Slot == name)?.Name ?? (Valid(name) ? name : null);
         }
-        var parts = (configFolder ?? "").Replace('\\', '/').TrimEnd('/').Split('/');
-        if (parts is not [.., var root, "sessions", var profile] || !root.Contains("claude-swap")) return null;
+        if (!IsFolder(configFolder)) return null;
+        var profile = Parts(configFolder)[^1];
         var dash = profile.IndexOf('-');
         if (dash <= 0) return null;
         var (slot, slug) = (profile[..dash], profile[(dash + 1)..]);
         return Read(home).Where(a => NotInName().Replace(a.Email, "_") == slug).OrderBy(a => a.Slot != slot).FirstOrDefault()?.Name;
     }
+
+    private static string[] Parts(string? folder) => (folder ?? "").Replace('\\', '/').TrimEnd('/').Split('/');
+
+    /// <summary>Whether it is the folder that cswap gives to one account.</summary>
+    internal static bool IsFolder(string? folder) => Parts(folder) is [.., var root, "sessions", _] && root.Contains("claude-swap");
 
     /// <summary>The accounts that need the person to sign in again, by the name used here. Empty when cswap cannot say.</summary>
     internal static async Task<List<string>> Expired()

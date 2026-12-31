@@ -262,13 +262,20 @@ try
         case "message": { var r = await Ask(new() { Command = "message", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "reply": { var r = await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }); return Print(r, r.Text is null ? null : () => Console.WriteLine(r.Text)); }
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
-        case "window" or "trust" or "retry" or "type" or "slip" or "screen" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window" or "trust" or "retry" or "type" or "slip" or "screen" or "screens" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "retry": return OperatingSystem.IsWindows() && Native.Retry(int.Parse(Needs(1))) ? 0 : 1;
         case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1;
         case "slip": return OperatingSystem.IsWindows() ? Native.Slip(int.Parse(Needs(1)), Needs(2), Input()) switch { Slipped.Sent => 0, Slipped.NotNow => 3, _ => 4 } : 1;
         case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1;
+        case "screens":
+        {
+            if (!OperatingSystem.IsWindows()) return 1;
+            using var o = Console.OpenStandardOutput(); // before the first console: it goes from one to the next
+            foreach (var pid in args.Skip(1).Select(int.Parse)) { o.Write(Encoding.UTF8.GetBytes(ScreenState.Line(pid, Native.Screen(pid)))); o.Flush(); }
+            return 0;
+        }
         case "caret": return OperatingSystem.IsWindows() ? PrintText(Native.Caret(int.Parse(Needs(1)))) : 1;
         case "answer": return OperatingSystem.IsWindows() && Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes") ? 0 : 1;
         case "models":

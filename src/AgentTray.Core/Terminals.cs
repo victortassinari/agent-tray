@@ -40,7 +40,7 @@ public sealed class LiveSession
 public sealed class Terminals(Store store)
 {
     private readonly Dictionary<int, (DateTime Started, LiveSession? Session)> _known = [];
-    private readonly Dictionary<string, nint> _windows = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, nint> _windows = []; // the watch, the requests and what waits all look for windows, at the same time
     private readonly Conversations _conversations = new();
     private readonly string _claude = Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "sessions");
@@ -104,12 +104,13 @@ public sealed class Terminals(Store store)
     }
 
     /// <summary>Claude Code writes the name, id and status of each session in a small file.</summary>
-    private void ReadClaude(LiveSession s)
+    internal void ReadClaude(LiveSession s)
     {
         try
         {
             var path = Path.Combine(s.ConfigFolder is { Length: > 0 } own ? Path.Combine(own, "sessions") : _claude, $"{s.Pid}.json");
-            if (!File.Exists(path))
+            // One from before this process is of another that had the same number and did not end well. The slack is for a clock that was set meanwhile.
+            if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < s.Started.ToUniversalTime() - TimeSpan.FromMinutes(1))
             {
                 // It only writes the file after the first questions (trust this folder?, sign in): in a hidden window nobody would see them.
                 s.Status = s.TrayId is not null && DateTime.UtcNow - s.Started.ToUniversalTime() > TimeSpan.FromSeconds(20) ? "waiting" : "idle";
@@ -139,9 +140,24 @@ public sealed class Terminals(Store store)
     }
 
     /// <summary>The same, without writing it down. The status is null when the screen is not recognized.</summary>
-    internal (string? Status, bool Background, string Text) OnScreen(LiveSession l)
+    internal (string? Status, bool Background, string Text) OnScreen(LiveSession l) => Shown(l, Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid));
+
+    /// <summary>The same for all of these, which is done every few seconds: with one helper program, and not one for each.</summary>
+    internal List<(LiveSession Session, string? Status, bool Background)> OnScreens(List<LiveSession> all)
     {
-        var text = Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid);
+        if (all.Count == 0) return [];
+        var texts = Desktop.Current.Screens([.. all.Select(l => (Find(l.TrayId ?? ""), l.Pid))]);
+        var r = new List<(LiveSession, string?, bool)>();
+        foreach (var l in all)
+        {
+            var (status, background, _) = Shown(l, texts.GetValueOrDefault(l.Pid, ""));
+            r.Add((l, status, background));
+        }
+        return r;
+    }
+
+    private static (string? Status, bool Background, string Text) Shown(LiveSession l, string text)
+    {
         l.Seen = text;
         return (ScreenState.Read(l.Cli, text), ScreenState.Background(l.Cli, text), text);
     }
@@ -236,7 +252,7 @@ public sealed class Terminals(Store store)
     {
         // On macOS the first one seen may be an empty window that Terminal brought back; there, the list itself is kept for a moment.
         if (!OperatingSystem.IsMacOS() && _windows.TryGetValue(id, out var h) && Desktop.Current.IsWindow(h)) return h;
-        _windows.Remove(id);
+        _windows.TryRemove(id, out _);
         var w = Desktop.Current.FindTerminal(Mark(id));
         return w == 0 ? 0 : _windows[id] = w;
     }

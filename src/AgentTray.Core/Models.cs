@@ -145,6 +145,8 @@ public sealed class OpenSnapshot
     public List<SavedSession> Sessions { get; set; } = [];
     /// <summary>The ids of those that were in the middle of a work.</summary>
     public List<string> Working { get; set; } = [];
+    /// <summary>The ids of those that did not come back after a restart: they stay in the list, for the next one, until they are open or forgotten.</summary>
+    public List<string> Missing { get; set; } = [];
     /// <summary>The browsers of agents and groups that were open.</summary>
     public List<string> Browsers { get; set; } = [];
 }

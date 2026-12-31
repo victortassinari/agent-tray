@@ -8,6 +8,19 @@ namespace AgentTray.Core;
 /// </summary>
 public static partial class ScreenState
 {
+    /// <summary>One screen among several, in a line of its own.</summary>
+    public static string Line(int pid, string? text) => $"{pid} {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text ?? ""))}\n";
+
+    /// <summary>The screens in those lines. The last one may have been cut in the middle: without its end, it does not count.</summary>
+    internal static Dictionary<int, string> Several(string lines)
+    {
+        var r = new Dictionary<int, string>();
+        foreach (var line in lines.Split('\n')[..^1])
+            if (line.TrimEnd('\r').Split(' ') is [var pid, var text] && int.TryParse(pid, out var n))
+                try { r[n] = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(text)); } catch (FormatException) { /* as if it was not read */ }
+        return r;
+    }
+
     [GeneratedRegex(@"^\s*[⠁-⣿]\s*\S")] private static partial Regex Spinner();
     [GeneratedRegex(@"^\s*› \d+\. ")] private static partial Regex Choice();
     [GeneratedRegex(@"^\s*(>|❯|›) \d+\. ")] private static partial Regex AnyChoice();

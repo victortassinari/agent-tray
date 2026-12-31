@@ -119,7 +119,7 @@ public sealed partial class Hub : IDisposable
                 lock (_lock) agents = [.. _agents.Values];
                 foreach (var a in agents) { a.Neglected(TimeSpan.FromMinutes(2)); a.Overdue(DateTimeOffset.Now); }
                 var now = AgentsStamp();
-                if (now != agentsSeen) { agentsSeen = now; LoadAgents(); }
+                if (now != agentsSeen || Doubtful) { agentsSeen = now; LoadAgents(); }
             }
             catch (OperationCanceledException) { return; }
             catch (Exception e) { _store.Log($"watch: {e}"); }
@@ -139,7 +139,7 @@ public sealed partial class Hub : IDisposable
 
     private string AgentsStamp()
     {
-        if (!Directory.Exists(_settings.AgentsFolder)) return "";
+        if (!Directory.Exists(_settings.AgentsFolder)) return "-"; // not the same as one with nothing in it
         return string.Join('|', Directory.EnumerateDirectories(_settings.AgentsFolder).Select(d => Path.Combine(d, "agent.json")).Where(File.Exists).Order().Select(f => f + File.GetLastWriteTimeUtc(f).Ticks));
     }
 
@@ -175,7 +175,7 @@ public sealed partial class Hub : IDisposable
     /// Keeps the list of open terminals on disk. One that disappears stays on the list for a minute: when Windows shuts down it ends the
     /// programs one by one, and the list must not shrink on the way.
     /// </summary>
-    private void Remember()
+    internal void Remember(DateTime? at = null)
     {
         List<LiveSession> live;
         lock (_lock) live = [.. _live];
@@ -183,10 +183,12 @@ public sealed partial class Hub : IDisposable
         var browsers = BrowsersOf().Keys.Where(_browsers.IsOpen).Order().ToList();
         lock (_lock)
         {
-            var now = DateTime.UtcNow;
+            var now = at ?? DateTime.UtcNow;
             var open = live.Select(AsSaved).ToList();
             var working = live.Where(busy.Contains).Select(l => AsSaved(l).Id).ToList();
-            foreach (var old in _open.Sessions)
+            // One that did not come back was not closed by anyone. It leaves the list when it is open again, or forgotten.
+            var missing = _settings.RestoreSessions ? _open.Sessions.Where(s => _open.Missing.Contains(s.Id) && !live.Any(l => IsOpen(s, l))).ToList() : [];
+            foreach (var old in _open.Sessions.Except(missing))
             {
                 if (open.Any(o => Same(o, old))) { _goneSince.Remove(KeyOf(old)); continue; }
                 if (!_goneSince.TryGetValue(KeyOf(old), out var since)) _goneSince[KeyOf(old)] = since = now;
@@ -194,11 +196,14 @@ public sealed partial class Hub : IDisposable
                 open.Add(old);
                 if (_open.Working.Contains(old.Id)) working.Add(old.Id);
             }
+            open.AddRange(missing);
+            working.AddRange(missing.Select(s => s.Id).Where(_open.Working.Contains));
+            var absent = missing.Select(s => s.Id).ToList();
             var boot = Desktop.Current.BootTime();
             // Compared with what was written, not with the last list: both hold the same objects, which learn the id of their conversation later.
-            var print = Print(open) + "\n" + string.Join(' ', working.Order()) + "\n" + string.Join(' ', browsers);
-            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { (_open.Sessions, _open.Working) = (open, working); return; }
-            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working, Browsers = browsers }, print);
+            var print = Print(open) + "\n" + string.Join(' ', working.Order()) + "\n" + string.Join(' ', browsers) + "\n" + string.Join(' ', absent.Order());
+            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { (_open.Sessions, _open.Working, _open.Missing) = (open, working, absent); return; }
+            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working, Missing = absent, Browsers = browsers }, print);
             Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
         }
     }
@@ -298,21 +303,34 @@ public sealed partial class Hub : IDisposable
             }
             if (rebooted) await Prepare();
             var (opened, failed) = (new List<SavedSession>(), new Dictionary<string, string>());
-            var used = new HashSet<string>();
-            foreach (var s in list.OrderBy(s => s.Host is not null)) // the network takes longer than the rest
+            var (used, apart) = (new HashSet<string>(), new HashSet<SavedSession>());
+            await Bring(list, s =>
             {
-                try { lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; } }
+                try { lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) return false; } }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); } // what cannot be seen does not keep the others from coming back
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
                 var resume = s.SessionId is not null || s.Blank || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
-                if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); continue; }
-                try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); opened.Add(s); }
-                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); failed[s.Id] = e.Message; }
+                // It does not stay in the list: opened by hand, it would take the conversation that the other one has open.
+                if (!resume) { apart.Add(s); lock (failed) failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); return false; }
+                if (s.Host is null) return true;
+                apart.Add(s); // that one sees to itself
+                lock (failed) failed[s.Id] = Texts.T("The other computer did not answer yet. It is tried for a few minutes; after that, open it by hand.", "O outro computador ainda não respondeu. Tento por alguns minutos; depois disso, abra à mão.");
+                if (rebooted) lock (_lock) _open.Missing = [.. _open.Missing.Union([s.Id])]; // it is on its way: the list of what is open keeps it meanwhile
+                return true;
+            }, async s =>
+            {
+                try { await OpenTerminal(s, !_settings.RestoreHidden); opened.Add(s); }
+                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); lock (failed) failed[s.Id] = e.Message; }
                 if (s is { Cli: "claude", Host: null, SessionId: null }) _deliveries.Leave(s.Id); // its conversation is gone: there is nothing to go on with
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
+            }, s => OpenRemote(s, !_settings.RestoreHidden, rebooted, failed));
+            await Stage("a look at what is open", () => { lock (_lock) _live = _terminals.Scan(); return Task.CompletedTask; });
+            if (rebooted)
+            {
+                await Stage("another chance", () => Again(opened));
+                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !apart.Contains(s) && !IsBack(s))]); return Task.CompletedTask; });
+                _ = Task.Run(() => Report(list, failed, told));
             }
-            lock (_lock) _live = _terminals.Scan();
-            if (rebooted) { await Again(opened); _ = Task.Run(() => Report(list, failed, told)); }
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { _store.Log($"restore: {e}"); }
@@ -320,16 +338,25 @@ public sealed partial class Hub : IDisposable
     }
 
     /// <summary>Right after the sign-in the network may not be there yet, and ssh gives up: it is tried for some minutes.</summary>
-    private async Task OpenRemote(SavedSession s, bool visible)
+    private async Task OpenRemote(SavedSession s, bool visible, bool rebooted, Dictionary<string, string> failed)
     {
-        for (var i = 0; i < 8; i++)
+        try
         {
-            await OpenTerminal(s, visible);
-            await Task.Delay(TimeSpan.FromSeconds(20), _end.Token);
-            if (_terminals.Scan().Any(l => l.TrayId == s.Id)) return;
-            if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w);
+            bool kept;
+            lock (_lock) kept = _saved.Any(x => x.Id == s.Id);
+            var at = default(DateTime);
+            bool Ours() { lock (_lock) return _launched.GetValueOrDefault(s.Id) == at && (!kept || _saved.Any(x => x.Id == s.Id)); }
+            if (await Insist(async () => { await OpenTerminal(s, visible); lock (_lock) at = _launched.GetValueOrDefault(s.Id); }, () => _terminals.Scan().Any(l => l.TrayId == s.Id), Ours,
+                () => { if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w); }, 8, TimeSpan.FromSeconds(20), _end.Token)) return;
+            _store.Log($"restore {s.Name}: {s.Host} did not answer");
         }
-        _store.Log($"restore {s.Name}: {s.Host} did not answer");
+        catch (OperationCanceledException) { return; }
+        catch (Exception e)
+        {
+            _store.Log($"restore {s.Name}: {e.Message}");
+            lock (failed) failed[s.Id] = e.Message;
+        }
+        if (rebooted) await Stage(s.Name, () => { NotBack([s]); return Task.CompletedTask; });
     }
 
     /// <summary>Windows is ending the session: from here on nothing is forgotten.</summary>
@@ -414,19 +441,57 @@ public sealed partial class Hub : IDisposable
 
     // ---------------------------------------------------------------- agents
 
-    private void LoadAgents()
+    /// <summary>Agents that are not in their folder now, since when, and in how many looks.</summary>
+    private readonly Dictionary<string, (DateTime Since, int Looks)> _absent = [];
+    /// <summary>Agents that left with all the others, or with the folder: each one comes back with its queue if its folder does.</summary>
+    private readonly Dictionary<string, Agent> _parted = [];
+    private bool Doubtful { get { lock (_lock) return _absent.Count > 0; } }
+
+    /// <summary>
+    /// An agent that is not there may be on a disk that is not connected, or be in the middle of a copy. It is only taken for removed when the folder of the agents
+    /// can be read and it was missing for a minute, in several looks. Until then it does nothing, and its queue waits.
+    /// </summary>
+    private bool Left(string id, Agent a, bool there, DateTime now)
+    {
+        if (Moved(a)) return true; // the person chose another folder
+        if (!there) { _absent.Remove(id); return false; }
+        var (since, looks) = _absent.GetValueOrDefault(id, (now, 0));
+        _absent[id] = (since, looks + 1);
+        return looks >= 2 && now - since >= TimeSpan.FromMinutes(1);
+    }
+
+    private bool Moved(Agent a) => !Path.TrimEndingDirectorySeparator(Path.GetFullPath(_settings.AgentsFolder)).Equals(Path.GetDirectoryName(Path.GetFullPath(a.Folder)), StringComparison.OrdinalIgnoreCase);
+
+    internal void LoadAgents(DateTime? at = null)
     {
         lock (_lock)
         {
             var found = new Dictionary<string, Agent>();
-            if (Directory.Exists(_settings.AgentsFolder))
+            var there = Directory.Exists(_settings.AgentsFolder);
+            if (there)
                 foreach (var d in Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))))
                 {
                     var id = Path.GetFileName(d).ToLowerInvariant();
-                    if (_agents.TryGetValue(id, out var a) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d)).EndLeftovers();
+                    if ((_agents.TryGetValue(id, out var a) || _parted.TryGetValue(id, out a)) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d)).EndLeftovers();
+                    if (_parted.Remove(id)) a.Back();
+                    _absent.Remove(id);
                     found[id] = a;
                 }
-            foreach (var gone in _agents.Where(x => !found.ContainsKey(x.Key))) gone.Value.Stop();
+            var alone = found.Count == 0;
+            foreach (var (id, a) in _agents.Where(x => !found.ContainsKey(x.Key)).ToList())
+            {
+                if (!Left(id, a, there, at ?? DateTime.UtcNow)) { a.Reload(); found[id] = a; continue; } // it says there that its settings cannot be read
+                if (alone || Moved(a))
+                {
+                    // All of them at once is what a disk that went away looks like: what waits stays on disk.
+                    a.Neglected(TimeSpan.Zero);
+                    a.Quit();
+                    _parted[id] = a;
+                }
+                else a.Stop();
+                _absent.Remove(id);
+                _store.Log($"agent {id}: its folder is gone{(alone || Moved(a) ? ", and its queue is kept" : "")}");
+            }
             _agents = found;
             foreach (var (id, box) in _inboxes.ToList())
                 if (!found.TryGetValue(id, out var a) || !Listens(a) || box.Key != Inbox.KeyOf(a, _settings.CourierFolder)) { box.Dispose(); _inboxes.Remove(id); }
@@ -602,6 +667,7 @@ public sealed partial class Hub : IDisposable
                 {
                     if (_settings.Routes.Any(x => x.Agent == Deliveries.Prefix + r.Id)) throw new ArgumentException("It answers a conversation. Take that away first.");
                     _saved.RemoveAll(s => s.Id == r.Id);
+                    if (_open.Missing.Remove(r.Id!)) _open.Sessions.RemoveAll(s => s.Id == r.Id);
                     SaveSaved();
                 }
                 _deliveries.Forget(r.Id!);

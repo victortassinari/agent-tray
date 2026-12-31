@@ -5,7 +5,7 @@ namespace AgentTray.Core;
 /// <summary>A browser with its own profile for an agent or a group: its logins do not mix with the person's.</summary>
 public sealed class Browsers(Store store)
 {
-    private readonly Dictionary<string, nint> _windows = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, nint> _windows = []; // the watch and the requests, at the same time
 
     /// <summary>Shows the browser of <paramref name="key"/>, starting it if needed.</summary>
     public async Task Show(string key, BrowserConfig b, bool visible = true)
@@ -48,7 +48,7 @@ public sealed class Browsers(Store store)
         for (var i = 0; i < 50; i++)
         {
             await Task.Delay(200);
-            _windows.Remove(key);
+            _windows.TryRemove(key, out _);
             if (Window(key) != 0) continue;
             // It is still writing the profile: started again now, it would open in the one that is ending.
             for (var j = 0; j < 50 && File.Exists(Path.Combine(Profile(key), "lockfile")); j++) await Task.Delay(100);
