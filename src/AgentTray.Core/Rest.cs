@@ -107,11 +107,8 @@ public sealed partial class Hub
         {
             if (DateTime.UtcNow >= _nextSeen && _settings is { RestoreSessions: true, ContinueWork: true })
             {
-                foreach (var l in live.Where(l => l is { Remote: null } && l.Cli != "claude"))
-                {
-                    var (status, background, _) = _terminals.OnScreen(l);
+                foreach (var (l, status, background) in _terminals.OnScreens([.. live.Where(l => l is { Remote: null } && l.Cli != "claude")]))
                     lock (_seen) _seen[l.Pid] = (l.Started, background || status is "working" or "waiting");
-                }
                 _terminals.Settle(live);
                 lock (_seen) foreach (var gone in _seen.Keys.Where(p => !live.Any(l => l.Pid == p)).ToList()) _seen.Remove(gone);
                 _nextSeen = DateTime.UtcNow.AddSeconds(9);

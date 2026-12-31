@@ -202,6 +202,21 @@ public sealed class ReturnTests : IDisposable
         Assert.Equal("of-the-other", Read(started.AddSeconds(-20)).SessionId);
     }
 
+    // ---------------------------------------------------------------- several screens with one program
+
+    [Fact]
+    public void Several_screens_come_together_and_one_that_was_cut_does_not_count()
+    {
+        var all = ScreenState.Line(10, "one\ntwo │ ação\n") + ScreenState.Line(20, null) + ScreenState.Line(30, "a long one that was cut");
+        var read = ScreenState.Several(all[..^5]);
+        Assert.Equal([10, 20], read.Keys.Order());
+        Assert.Equal("one\ntwo │ ação\n", read[10]);
+        Assert.Equal("", read[20]); // looked at, and nothing could be read
+        Assert.Equal(3, ScreenState.Several(all.Replace("\n", "\r\n")).Count);
+        Assert.Empty(ScreenState.Several(""));
+        Assert.Empty(new Terminals(_store).OnScreens([]));
+    }
+
     [Fact]
     public void A_list_from_before_has_nobody_missing() => Assert.Empty(JsonSerializer.Deserialize("""{"boot":5,"sessions":[{"id":"a1b2c3"}]}""", FileJson.Default.OpenSnapshot)!.Missing);
 }

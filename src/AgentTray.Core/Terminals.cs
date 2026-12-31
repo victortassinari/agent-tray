@@ -140,9 +140,24 @@ public sealed class Terminals(Store store)
     }
 
     /// <summary>The same, without writing it down. The status is null when the screen is not recognized.</summary>
-    internal (string? Status, bool Background, string Text) OnScreen(LiveSession l)
+    internal (string? Status, bool Background, string Text) OnScreen(LiveSession l) => Shown(l, Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid));
+
+    /// <summary>The same for all of these, which is done every few seconds: with one helper program, and not one for each.</summary>
+    internal List<(LiveSession Session, string? Status, bool Background)> OnScreens(List<LiveSession> all)
     {
-        var text = Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid);
+        if (all.Count == 0) return [];
+        var texts = Desktop.Current.Screens([.. all.Select(l => (Find(l.TrayId ?? ""), l.Pid))]);
+        var r = new List<(LiveSession, string?, bool)>();
+        foreach (var l in all)
+        {
+            var (status, background, _) = Shown(l, texts.GetValueOrDefault(l.Pid, ""));
+            r.Add((l, status, background));
+        }
+        return r;
+    }
+
+    private static (string? Status, bool Background, string Text) Shown(LiveSession l, string text)
+    {
         l.Seen = text;
         return (ScreenState.Read(l.Cli, text), ScreenState.Background(l.Cli, text), text);
     }

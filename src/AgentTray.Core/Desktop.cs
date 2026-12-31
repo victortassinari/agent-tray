@@ -40,6 +40,8 @@ public abstract class Desktop
     public virtual bool ReadsScreen => true;
     /// <summary>What the terminal shows now, or nothing where this system cannot tell.</summary>
     public virtual string Screen(nint window, int pid) => "";
+    /// <summary>The same for several at once, by process.</summary>
+    public virtual Dictionary<int, string> Screens(List<(nint Window, int Pid)> all) => all.ToDictionary(x => x.Pid, x => Screen(x.Window, x.Pid));
     /// <summary>Where the cursor is: its column, that line and the one above. Null where this system cannot tell.</summary>
     public virtual (int Column, string Above, string Line)? Caret(nint window, int pid) => null;
     /// <summary>Answers the question with this print, if it is still the one on the screen. True when it went away.</summary>
@@ -188,6 +190,18 @@ public sealed class WindowsDesktop : Desktop
         if (p.WaitForExit(10_000)) return p.ExitCode == 0 ? text.Result : "";
         p.Kill();
         return "";
+    }
+
+    /// <summary>One helper goes from console to console. The ones it did not get to, because one of them held it, are read one by one.</summary>
+    public override Dictionary<int, string> Screens(List<(nint Window, int Pid)> all)
+    {
+        if (all.Count < 2) return base.Screens(all);
+        using var p = Helper("screens", all[0].Pid, [.. all.Skip(1).Select(x => x.Pid.ToString())]);
+        var text = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(10_000)) p.Kill();
+        var read = ScreenState.Several(text.Result);
+        foreach (var (window, pid) in all.Where(x => !read.ContainsKey(x.Pid))) read[pid] = Screen(window, pid);
+        return read;
     }
 
     public override (int Column, string Above, string Line)? Caret(nint window, int pid)
