@@ -468,7 +468,7 @@ public sealed class SettingsDialog : FormDialog
         _new = Check(Texts.T("Open new terminals hidden", "Abrir terminais novos escondidos"), x.OpenHidden);
         _trust = Check(Texts.T("Always trust the folders I open", "Confiar sempre nas pastas que eu abrir"), x.TrustFolders);
         Note(Texts.T("Claude Code asks this in a new folder. Turned on, Agent Tray answers yes, and files there can run code. Not on macOS.", "O Claude Code pergunta isso numa pasta nova. Ligado, o Agent Tray responde que sim, e os arquivos de lá podem rodar código. Não funciona no macOS."));
-        _written = Check(Texts.T("Claude Code writes its questions", "O Claude Code pergunta por escrito"), x.WrittenQuestions);
+        _written = Check(Texts.T("Claude Code asks where you last spoke", "O Claude Code pergunta por onde você falou por último"), x.WrittenQuestions);
         Note(Texts.T("In the terminals opened here from now on: no box of questions that waits on the screen. The question arrives in the conversation of the approvals, and your answer goes back to the terminal.", "Nos terminais abertos aqui de agora em diante: sem caixa de pergunta parada na tela. A pergunta chega na conversa das aprovações, e a sua resposta volta para o terminal."));
         Put(new Border { Height = 8 });
         _theme = Pick(Texts.T("Theme", "Tema"), [new("system", Texts.T("Same as the system", "Igual ao sistema")), new("light", Texts.T("Light", "Claro")), new("dark", Texts.T("Dark", "Escuro"))], x.Theme);

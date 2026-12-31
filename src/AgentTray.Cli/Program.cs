@@ -11,7 +11,7 @@ const string help = """
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
       atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, summary, theme, language, startup
-                                               written-questions on | off: Claude Code writes its questions, without a box that waits on the screen
+                                               written-questions on | off: Claude Code asks where you last spoke: at the screen, or in the conversation
                                                received on | off | <seconds>: "I got it", said to who waits in a conversation
                                                    hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
       atray settings approvals <account> <conversation>
@@ -311,6 +311,8 @@ try
             }
             return Print(new() { Models = all }, () => { foreach (var m in all) Console.WriteLine(m); });
         }
+        // Claude Code runs it before a box of questions. It says nothing to Agent Tray, and what it reads is only of who runs it.
+        case "question-box": { using var given = new StreamReader(Console.OpenStandardInput()); Console.Write(LastSpoke.Hook(given.ReadToEnd())); return 0; }
         case "question": { var r = await Ask(new() { Command = "question", Text = Words(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Words(2) }));
         case "stop": { var r = await Ask(new() { Command = "stop", Id = Needs(1) }); return Print(r, r.Text is { } how ? () => Console.WriteLine(how) : null); }

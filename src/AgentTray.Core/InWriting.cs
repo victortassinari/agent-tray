@@ -12,7 +12,7 @@ public sealed class WrittenQuestion
 }
 
 /// <summary>
-/// Nobody is in front of a hidden terminal, so Claude Code opens without its box of questions, and writes them: `atray question` takes one to the conversation
+/// Claude Code asks where the owner last spoke (<see cref="LastSpoke"/>). What it asks in writing without anybody waiting, `atray question` takes to the conversation
 /// of the approvals, and what the owner answers there is typed in the terminal that asked, whenever it comes, also after a restart.
 /// </summary>
 internal sealed partial class InWriting(Store store)
@@ -45,18 +45,23 @@ internal sealed partial class InWriting(Store store)
 
     private const string Mark = "[Agent Tray] ", Off = "AskUserQuestion,EnterPlanMode";
     /// <summary>Only letters that go through every command line as they are.</summary>
-    internal const string Rule = Mark + "Nobody watches this screen, so there is no box of questions and no plan mode here. When you need an answer or a decision of the owner, write the whole question as text, "
-        + "with the options and the one you recommend. If you are on a task or a message that came from [Agent Tray], write it in your answer to that. Otherwise run this command - atray question YOUR TEXT - (or with a single hyphen "
-        + "as the text, to read it from standard input). Then end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once. "
+    internal const string Rule = Mark + "The owner speaks to you at this screen or from far, and you ask where they last spoke. If the last message begins with [Agent Tray], nobody looks at this screen: do not use the box of questions nor plan mode. "
+        + "Write the whole question as text, with the options and the one you recommend, in your answer to that message. If the owner typed the last message here, use the box of questions as always. "
+        + "When nobody waits in either place, as in a work of a schedule, run this command - atray question YOUR TEXT - (or with a single hyphen "
+        + "as the text, to read it from standard input). After a question in writing, end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once. "
         + "Never ask for a password or a code in a conversation. If you have the tools of a password vault, as the one of Acervo, ask it for the confirmation link, send only that link to the owner in the same way, "
         + "and wait in the background with the command that saves to a file, never with one that prints the password.";
 
-    /// <summary>What is added to the command line. The person may have words of their own for the system prompt, and those stay.</summary>
-    internal static List<string> Arguments(IReadOnlyList<string> args) =>
-        ["--disallowedTools=" + Off, .. args.Any(a => a.StartsWith("--append-system-prompt")) ? Array.Empty<string>() : ["--append-system-prompt=" + Rule]];
+    /// <summary>
+    /// What is added to the command line. The person may have words of their own for the system prompt, and settings of their own: those stay, and Claude Code takes
+    /// only one of each.
+    /// </summary>
+    internal static List<string> Arguments(IReadOnlyList<string> args, string settings) =>
+        [.. args.Any(a => a == "--settings" || a.StartsWith("--settings=")) ? Array.Empty<string>() : ["--settings=" + settings],
+         .. args.Any(a => a.StartsWith("--append-system-prompt")) ? Array.Empty<string>() : ["--append-system-prompt=" + Rule]];
 
-    /// <summary>Written here at each opening, so it is not an option that the person chose.</summary>
-    internal static bool Ours(string name, IReadOnlyList<string> values) => name == "--disallowedTools" && values is [Off] || name == "--append-system-prompt" && values is [var v] && v.StartsWith(Mark);
+    /// <summary>Written here at each opening, so it is not an option that the person chose. The first is of an earlier version, that never opened the box.</summary>
+    internal static bool Ours(string name, IReadOnlyList<string> values) => name == "--disallowedTools" && values is [Off] || name == "--settings" && values is [var f] && Path.GetFileName(f) == LastSpoke.FileName || name == "--append-system-prompt" && values is [var v] && v.StartsWith(Mark);
 
     // ---------------------------------------------------------------- the question
 

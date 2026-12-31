@@ -107,7 +107,7 @@ public sealed class Answers(string? home = null)
         }
     }
 
-    private static string? Str(JsonElement e, params string[] path)
+    internal static string? Str(JsonElement e, params string[] path)
     {
         foreach (var p in path) if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(p, out e)) return null;
         return e.ValueKind == JsonValueKind.String ? e.GetString() : null;

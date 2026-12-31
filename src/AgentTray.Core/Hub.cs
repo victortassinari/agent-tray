@@ -580,7 +580,7 @@ public sealed partial class Hub : IDisposable
                 if (left.Count > 0) lock (_lock) { s.Omitted = [.. (s.Omitted ?? []).Union(left)]; if (_saved.Contains(s)) SaveSaved(); }
                 if (s.Omitted is { Count: > 0 } missing) _store.Log($"terminal {s.Id} opens without {string.Join(", ", missing)}: a secret, an option that is not known, or one that cannot be written here");
                 if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
-                if (s.Cli == "claude" && _settings.WrittenQuestions) args.AddRange(InWriting.Arguments(args));
+                if (s.Cli == "claude" && _settings.WrittenQuestions) args.AddRange(InWriting.Arguments(args, LastSpoke.Settings(_store, Path.Combine(AppContext.BaseDirectory, "atray" + (OperatingSystem.IsWindows() ? ".exe" : "")))));
                 Dictionary<string, string> environment = [];
                 if (s.OpenedBy is not null) { (var exactly, environment) = Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)); args.AddRange(exactly); }
                 await _terminals.Open(s, args, visible, environment);
