@@ -25,6 +25,8 @@ atray route phone team reviewer --permission safe  # there, it only talks
 ```
 
 - The agent gets everything written in that conversation, even what quotes or calls another name. It sees that name, and what to do about it.
+- Who answers by quoting a notice of Agent Tray (a terminal stopped at a question, what came back after a restart) is heard too: the message goes to the agent of the
+  conversation, with the last notices sent there. An answer to a request for approval goes to the request.
 - The agent does not have to be open. The message starts it, in the conversation it had with that group or person, and the answer goes back there.
 - Each group or person has a separate conversation with the agent.
 - The permission of a route may take freedom away from the agent, never give it.

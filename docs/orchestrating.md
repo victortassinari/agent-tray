@@ -28,6 +28,8 @@ You can use the same commands. What you send is typed as you wrote it, without t
 - **If it stops at a question** for 30 seconds, who gave the task is told, with what looks like a password hidden. Only you answer it: in the window or, for Claude
   Code, [from the phone](whatsapp.md#approving-from-the-phone).
 - A terminal that was closed is opened again, hidden, for a new task.
+- `atray close` ends the tasks of that terminal, also those that did not begin, and who gave them is told. It answers `ok` only when the window is closed, and an error
+  when it is still open. A message of a conversation without an answer still opens the terminal again, and `atray close` says so.
 - A task has up to 6000 characters. For more, write a file in the project and send its path.
 
 ## Permission
