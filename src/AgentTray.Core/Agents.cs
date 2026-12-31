@@ -186,6 +186,7 @@ public sealed class Agent
     {
         lock (_lock)
         {
+            if (_unsaved) SaveOrLater();
             if (Config.Enabled && Problem is null && !_quit)
                 foreach (var key in _state.Queue.Select(SessionKey).Distinct().ToList())
                 {
@@ -203,9 +204,18 @@ public sealed class Agent
         if (lane is { Closed: false, Stopped: false, Leaving: false, Send: { } send } && lane.Permission == Config.Permission && Next(key, lane) is { Count: > 0 } more)
         {
             var one = new Handed(string.Join("\n", more.Select(m => m.Text)), more);
+            var fresh = more.Where(m => !m.Begun).ToList();
             lane.Open.Add(one);
-            foreach (var m in more) m.Begun = true;
-            Save();
+            foreach (var m in fresh) m.Begun = true;
+            try { Save(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Not written, not handed: it waits in the queue, and the next look tries again.
+                lane.Open.Remove(one);
+                foreach (var m in fresh) m.Begun = false;
+                _store.LogOnce($"agent {Id}", e);
+                return;
+            }
             foreach (var m in more) Track(m, "delivered");
             Note("in", one.Text);
             _ = Task.Run(async () =>
@@ -219,10 +229,10 @@ public sealed class Agent
     /// <summary>What waits for the run of a conversation, and may go in it. Under the lock.</summary>
     private List<QueuedMessage> Next(string key, Lane lane) => [.. _state.Queue.Where(m => SessionKey(m) == key && !lane.Open.Any(h => h.Messages.Contains(m))).TakeWhile(m => m.Permission == lane.For?.Permission && (!m.Guest || Serves))];
 
-    /// <summary>Leaves an answer to be sent, without waiting for it.</summary>
+    /// <summary>Leaves an answer to be sent, without waiting for it. It goes out even if it cannot be written now: what it answers was already done.</summary>
     internal void Say(QueuedMessage to, string text, bool voice = false)
     {
-        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now, Done = [to.Id], About = [to.Id] }); Save(); }
+        lock (_lock) { _state.Answers.Add(new() { To = to, Text = text, Voice = voice, At = DateTimeOffset.Now, Done = [to.Id], About = [to.Id] }); SaveOrLater(); }
         Wake();
     }
 
@@ -256,7 +266,7 @@ public sealed class Agent
                 {
                     if (voice && !sent) a.Voice = false; // the same answer, in writing
                     else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) over = _state.Answers.Remove(a);
-                    Save();
+                    SaveOrLater(); // it already went out
                 }
                 if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : "answered", a.Failed ? "it could not do it, and said so" : null);
                 if (over && sent && a.Done.Count > 0) Mark(Marks.Done, a.Done);
@@ -267,7 +277,7 @@ public sealed class Agent
                 if (DateTimeOffset.Now - a.At > TimeSpan.FromDays(1))
                 {
                     Note("error", $"The answer was not sent in a day: {e.Message}");
-                    lock (_lock) { _state.Answers.Remove(a); Save(); }
+                    lock (_lock) { _state.Answers.Remove(a); SaveOrLater(); }
                     if (!a.Receipt) { Track(a, "failed", "the answer was not sent in a day"); Warn(a.To, Notices.Refused); }
                     continue;
                 }
@@ -288,10 +298,27 @@ public sealed class Agent
             if (from is not { Length: > 0 }) _state.SessionId = null;
             foreach (var (key, l) in _lanes) if (l.Process is not null && (from is null || key == from || key == from + TalkOnly)) { l.Leaving = true; if (l.Open.Count == 0) Kill(l); }
             if (from is null) _state.Sessions.Clear(); else { _state.Sessions.Remove(from); _state.Sessions.Remove(from + TalkOnly); }
-            Save();
+            SaveOrLater();
         }
         Note("info", "New conversation");
     }
+
+    /// <summary>
+    /// Whether this message was already taken: the courier brings it again when it did not hear that it was kept. A command is marked here, before it is
+    /// done, so that it is never done twice; any other message, when it enters the queue.
+    /// </summary>
+    internal bool Repeated(QueuedMessage m, bool command)
+    {
+        lock (_lock)
+        {
+            if (_state.Seen.Contains(m.Id)) { Track(m, "repeated"); return true; }
+            if (command) { _state.Seen = [.. _state.Seen.TakeLast(199), m.Id]; SaveOrLater(); }
+            return false;
+        }
+    }
+
+    /// <summary>One that was counted and could not be kept: it comes again, and counts then.</summary>
+    internal void Uncount(string from) { lock (_lock) if (_state.Messages.TryGetValue(from, out var n) && n > 0) { _state.Messages[from] = n - 1; SaveOrLater(); } }
 
     /// <summary>Counts a message of someone it serves. False when that person, or everyone together, went over the limit of the day.</summary>
     internal bool WithinLimit(string from, out bool first)
@@ -302,10 +329,10 @@ public sealed class Agent
             if (Config.Service is not { Enabled: true } s) return true;
             NewDay();
             var n = _state.Messages[from] = _state.Messages.GetValueOrDefault(from) + 1;
-            if (n <= s.MessagesPerDay && _state.Tokens < s.TokensPerDay) { Save(); return true; }
+            if (n <= s.MessagesPerDay && _state.Tokens < s.TokensPerDay) { SaveOrLater(); return true; }
             first = n < 1_000_000; // told once: after that the count goes far above
             _state.Messages[from] = 1_000_000;
-            Save();
+            SaveOrLater();
             return false;
         }
     }
@@ -330,7 +357,7 @@ public sealed class Agent
             foreach (var m in _state.Queue.Where(m => from is null || m.From == from)) Track(m, "failed", "it was stopped before it finished");
             var mine = _lanes.Values.Where(l => l.Process is not null && (from is null || l.For?.From == from)).ToList();
             var had = _state.Queue.RemoveAll(m => from is null || m.From == from) > 0 || mine.Count > 0;
-            Save();
+            SaveOrLater();
             foreach (var l in mine) { l.Stopped = true; Kill(l); }
             return had;
         }
@@ -682,7 +709,17 @@ public sealed class Agent
         }
     }
 
-    private void Save() => Store.Write(_stateFile, _state, FileJson.Default.AgentState);
+    /// <summary>What is here is ahead of what is on disk. Every look at the agents tries again.</summary>
+    private bool _unsaved;
+
+    private void Save() { Store.Write(_stateFile, _state, FileJson.Default.AgentState); _unsaved = false; }
+
+    /// <summary>For what already happened: it is written as soon as it can be. Under the lock.</summary>
+    private void SaveOrLater()
+    {
+        try { Save(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _unsaved = true; _store.LogOnce($"agent {Id}", e); }
+    }
 
     // ---------------------------------------------------------------- activity
 
@@ -703,7 +740,7 @@ public sealed class Agent
                 if (File.Exists(ActivityFile) && new FileInfo(ActivityFile).Length > 2_000_000) File.Move(ActivityFile, ActivityFile + ".old", true);
                 File.AppendAllText(ActivityFile, JsonSerializer.Serialize(e, WireJson.Default.ActivityEntry) + "\n");
             }
-            catch (IOException) { /* history is a convenience */ }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* history is a convenience */ }
         }
     }
 

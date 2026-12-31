@@ -271,6 +271,7 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
     internal static void Give(Agent agent, Incoming m)
     {
         void Answer(string text) => agent.Say(m.Message, text);
+        if (agent.Repeated(m.Message, m.Command is not null)) return;
         if (m.Command is not null) agent.Track(m.Message, "delivered", "a command of Agent Tray");
         switch (m.Command)
         {
@@ -279,7 +280,12 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
             case "/new": agent.NewConversation(m.Message.From); Answer("🆕 OK"); return;
             case "/status": Answer(agent.Working ? $"⚙️ {(agent.Doing.Length > 0 ? agent.Doing : "…")} · +{Math.Max(0, agent.Queued - 1)}" : "💤"); return;
         }
-        if (agent.WithinLimit(m.Message.From, out var first)) { agent.Ask(m.Message); return; }
+        if (agent.WithinLimit(m.Message.From, out var first))
+        {
+            try { agent.Ask(m.Message); }
+            catch { agent.Uncount(m.Message.From); throw; }
+            return;
+        }
         agent.Track(m.Message, "dropped", "over the limit of the day");
         if (!first) return;
         agent.Note("info", $"Over the limit of the day: {m.Conversation}");
