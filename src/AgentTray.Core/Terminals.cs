@@ -104,12 +104,13 @@ public sealed class Terminals(Store store)
     }
 
     /// <summary>Claude Code writes the name, id and status of each session in a small file.</summary>
-    private void ReadClaude(LiveSession s)
+    internal void ReadClaude(LiveSession s)
     {
         try
         {
             var path = Path.Combine(s.ConfigFolder is { Length: > 0 } own ? Path.Combine(own, "sessions") : _claude, $"{s.Pid}.json");
-            if (!File.Exists(path))
+            // One from before this process is of another that had the same number and did not end well. The slack is for a clock that was set meanwhile.
+            if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < s.Started.ToUniversalTime() - TimeSpan.FromMinutes(1))
             {
                 // It only writes the file after the first questions (trust this folder?, sign in): in a hidden window nobody would see them.
                 s.Status = s.TrayId is not null && DateTime.UtcNow - s.Started.ToUniversalTime() > TimeSpan.FromSeconds(20) ? "waiting" : "idle";

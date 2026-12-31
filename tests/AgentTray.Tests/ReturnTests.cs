@@ -181,6 +181,27 @@ public sealed class ReturnTests : IDisposable
         Assert.Equal(["CLAUDE_CONFIG_DIR"], Changes(new() { ["CLAUDE_CONFIG_DIR"] = Swap }, [], true).Keys);
     }
 
+    // ---------------------------------------------------------------- the same number twice
+
+    [Fact]
+    public void The_file_of_an_earlier_process_with_the_same_number_is_not_read()
+    {
+        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir, "sessions")).FullName, "4242.json");
+        File.WriteAllText(file, """{"sessionId":"of-the-other","name":"other","status":"idle"}""");
+        var started = DateTime.UtcNow;
+        LiveSession Read(DateTime written)
+        {
+            File.SetLastWriteTimeUtc(file, written);
+            var s = new LiveSession { Pid = 4242, Cli = "claude", Folder = _dir, Args = [], ConfigFolder = _dir, Started = started, SessionId = "its-own" };
+            new Terminals(_store).ReadClaude(s);
+            return s;
+        }
+        var old = Read(started.AddHours(-3));
+        Assert.Equal(("its-own", false), (old.SessionId, old.Ready)); // not free: nothing is typed there
+        Assert.True(Read(started.AddSeconds(5)).Ready);
+        Assert.Equal("of-the-other", Read(started.AddSeconds(-20)).SessionId);
+    }
+
     [Fact]
     public void A_list_from_before_has_nobody_missing() => Assert.Empty(JsonSerializer.Deserialize("""{"boot":5,"sessions":[{"id":"a1b2c3"}]}""", FileJson.Default.OpenSnapshot)!.Missing);
 }
