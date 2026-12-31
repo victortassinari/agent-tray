@@ -99,7 +99,7 @@ repeat them.
 
 ## Removing one
 
-Delete its folder. About a minute later it is stopped, its queue is cleared, and whoever waited for it is told. If the whole agents folder is missing, as when its disk is not connected, the
+Delete its folder. About a minute later it is stopped, its queue is cleared, and whoever waited for it is told. (If it was the only agent, what waits is kept, in case the folder comes back.) If the whole agents folder is missing, as when its disk is not connected, the
 agents do nothing and show the problem, and what is in their queues waits for the folder to come back.
 
 ## A browser of its own

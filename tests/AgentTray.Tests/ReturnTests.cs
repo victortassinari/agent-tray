@@ -167,7 +167,7 @@ public sealed class ReturnTests : IDisposable
 
         var gone = Changes(inside, [], true);
         Assert.Equal(["AGENT_TRAY_ID", "CLAUDECODE", "CLAUDE_CONFIG_DIR"], gone.Keys.Order(StringComparer.Ordinal));
-        Assert.All(gone.Values, Assert.Null);
+        Assert.All(gone.Values, v => Assert.Null(v));
         Assert.Equal(3, Changes(inside, [], false).Count);
 
         // What the person set for good comes back, or stays.
