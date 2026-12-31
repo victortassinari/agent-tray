@@ -346,7 +346,11 @@ public sealed class ChoiceTests : IDisposable
     [Fact]
     public async Task Only_a_terminal_asks_the_owner_this_way()
     {
+        var agents = Path.Combine(_dir, "agents");
+        Agent.Create(agents, new() { Name = "Helper", Permission = "auto", Enabled = false });
+        Store.Write(_store.PathOf("settings.json"), new() { AgentsFolder = agents }, FileJson.Default.Settings);
         using var hub = new Hub(_store);
+        Assert.True((await hub.Handle(new() { Command = "settings", Settings = hub.Settings })).Ok); // reads the agents
         var r = await hub.Handle(new() { Command = "question", Text = "A or B?" });
         Assert.False(r.Ok);
         Assert.Contains("terminal of Agent Tray", r.Error);
