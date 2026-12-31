@@ -75,6 +75,38 @@ public sealed class ReturnTests : IDisposable
         }
     }
 
+    // ---------------------------------------------------------------- another computer
+
+    [Fact]
+    public async Task A_computer_that_is_off_does_not_hold_the_terminals_of_this_one()
+    {
+        SavedSession Of(string id, string? host = null) => new() { Id = id, Host = host };
+        var (asked, here, far) = (new List<string>(), new List<string>(), new List<string>());
+        var off = new TaskCompletionSource();
+        await Hub.Bring([Of("r1", "server"), Of("a"), Of("r2", "server"), Of("b"), Of("open")], s => { asked.Add(s.Id); return s.Id != "open"; },
+            s => { here.Add(s.Id); return Task.CompletedTask; }, async s => { lock (far) far.Add(s.Id); await off.Task; }).WaitAsync(TimeSpan.FromSeconds(10), End);
+        Assert.Equal(["a", "b"], here);
+        Assert.Equal(["a", "b", "open", "r1", "r2"], asked);
+        for (var i = 0; i < 500; i++) { lock (far) if (far.Count == 2) break; await Task.Delay(10, End); }
+        lock (far) Assert.Equal(["r1", "r2"], far.Order()); // the first one did not hold the second either
+        off.SetResult();
+    }
+
+    [Fact]
+    public async Task What_the_person_opened_by_hand_is_not_closed_to_try_again()
+    {
+        var (opened, cleared, stays, ours) = (0, 0, false, true);
+        Task<bool> Try() => Hub.Insist(() => { opened++; return Task.CompletedTask; }, () => stays, () => ours, () => cleared++, 3, TimeSpan.FromMilliseconds(1), End);
+        Assert.False(await Try());
+        Assert.Equal((3, 3), (opened, cleared));
+        ours = false;
+        Assert.True(await Try());
+        Assert.Equal((4, 3), (opened, cleared));
+        (ours, stays) = (true, true);
+        Assert.True(await Try());
+        Assert.Equal((5, 3), (opened, cleared));
+    }
+
     [Fact]
     public void A_list_from_before_has_nobody_missing() => Assert.Empty(JsonSerializer.Deserialize("""{"boot":5,"sessions":[{"id":"a1b2c3"}]}""", FileJson.Default.OpenSnapshot)!.Missing);
 }

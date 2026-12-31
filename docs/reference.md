@@ -117,7 +117,7 @@ typed.
 
 In New terminal, choose or type a computer: a name from your `~/.ssh/config`, or `user@address`. The folder and the CLI are the ones on that computer.
 It needs a key: Agent Tray never asks for, nor keeps, a password. After a restart it tries for a few minutes, in case the network or a VPN is still
-starting. An SSH terminal opened outside Agent Tray is not recognized.
+starting, and the terminals of this computer do not wait for that. An SSH terminal opened outside Agent Tray is not recognized.
 
 ## Each system
 

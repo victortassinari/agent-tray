@@ -303,24 +303,31 @@ public sealed partial class Hub : IDisposable
             }
             if (rebooted) await Prepare();
             var (opened, failed) = (new List<SavedSession>(), new Dictionary<string, string>());
-            var used = new HashSet<string>();
-            foreach (var s in list.OrderBy(s => s.Host is not null)) // the network takes longer than the rest
+            var (used, away) = (new HashSet<string>(), new HashSet<SavedSession>());
+            await Bring(list, s =>
             {
-                try { lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; } }
+                try { lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) return false; } }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); } // what cannot be seen does not keep the others from coming back
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
                 var resume = s.SessionId is not null || s.Blank || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
-                if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); continue; }
-                try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); opened.Add(s); }
+                if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); return false; }
+                if (s.Host is null) return true;
+                away.Add(s);
+                lock (failed) failed[s.Id] = Texts.T("The other computer did not answer yet. It is tried for a few minutes; after that, open it by hand.", "O outro computador ainda não respondeu. Tento por alguns minutos; depois disso, abra à mão.");
+                if (rebooted) lock (_lock) _open.Missing = [.. _open.Missing.Union([s.Id])]; // it is on its way: the list of what is open keeps it meanwhile
+                return true;
+            }, async s =>
+            {
+                try { await OpenTerminal(s, !_settings.RestoreHidden); opened.Add(s); }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); failed[s.Id] = e.Message; }
                 if (s is { Cli: "claude", Host: null, SessionId: null }) _deliveries.Leave(s.Id); // its conversation is gone: there is nothing to go on with
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
-            }
+            }, s => OpenRemote(s, !_settings.RestoreHidden, rebooted, failed));
             await Stage("a look at what is open", () => { lock (_lock) _live = _terminals.Scan(); return Task.CompletedTask; });
             if (rebooted)
             {
                 await Stage("another chance", () => Again(opened));
-                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !IsBack(s))]); return Task.CompletedTask; });
+                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !away.Contains(s) && !IsBack(s))]); return Task.CompletedTask; });
                 _ = Task.Run(() => Report(list, failed, told));
             }
         }
@@ -330,16 +337,25 @@ public sealed partial class Hub : IDisposable
     }
 
     /// <summary>Right after the sign-in the network may not be there yet, and ssh gives up: it is tried for some minutes.</summary>
-    private async Task OpenRemote(SavedSession s, bool visible)
+    private async Task OpenRemote(SavedSession s, bool visible, bool rebooted, Dictionary<string, string> failed)
     {
-        for (var i = 0; i < 8; i++)
+        try
         {
-            await OpenTerminal(s, visible);
-            await Task.Delay(TimeSpan.FromSeconds(20), _end.Token);
-            if (_terminals.Scan().Any(l => l.TrayId == s.Id)) return;
-            if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w);
+            bool kept;
+            lock (_lock) kept = _saved.Any(x => x.Id == s.Id);
+            var at = default(DateTime);
+            bool Ours() { lock (_lock) return _launched.GetValueOrDefault(s.Id) == at && (!kept || _saved.Any(x => x.Id == s.Id)); }
+            if (await Insist(async () => { await OpenTerminal(s, visible); lock (_lock) at = _launched.GetValueOrDefault(s.Id); }, () => _terminals.Scan().Any(l => l.TrayId == s.Id), Ours,
+                () => { if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w); }, 8, TimeSpan.FromSeconds(20), _end.Token)) return;
+            _store.Log($"restore {s.Name}: {s.Host} did not answer");
         }
-        _store.Log($"restore {s.Name}: {s.Host} did not answer");
+        catch (OperationCanceledException) { return; }
+        catch (Exception e)
+        {
+            _store.Log($"restore {s.Name}: {e.Message}");
+            lock (failed) failed[s.Id] = e.Message;
+        }
+        if (rebooted) await Stage(s.Name, () => { NotBack([s]); return Task.CompletedTask; });
     }
 
     /// <summary>Windows is ending the session: from here on nothing is forgotten.</summary>
