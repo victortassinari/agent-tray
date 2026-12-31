@@ -92,15 +92,18 @@ public sealed partial class Courier(string folder, Store store)
     /// <summary>How many programs already took a message. Null when this courier cannot tell.</summary>
     internal async Task<int?> Readers(string id) => await Run(Client("readers", id), TimeSpan.FromSeconds(30)) is { Code: 0 } r && int.TryParse(r.Output, out var n) ? n : null;
 
-    /// <summary>Asks for an approval, or answers about one. False when the text itself was refused. It throws when it did not go out: <see cref="CourierRefused"/> when it never will.</summary>
-    internal async Task<bool> Notify(string project, string? to, string? answers, string text, bool now)
+    /// <summary>The same as <see cref="Hand"/>, when it is enough that it goes at some time. False when the text itself was refused.</summary>
+    internal async Task<bool> Notify(string project, string? to, string? answers, string text, bool now) => await Hand(project, to, answers, text, now) != Handover.Refused;
+
+    /// <summary>Asks for an approval, or answers about one, and tells whether it is already there. It throws when it did not go out: <see cref="CourierRefused"/> when it never will.</summary>
+    internal async Task<Handover> Hand(string project, string? to, string? answers, string text, bool now)
     {
         var where = answers is not null ? new[] { "--reply-to", answers } : ["--to", to!];
         Task<(int Code, string Output, string Error)> Give(string? how) => Run(Client(["--agent", Approvals.Signature, "--project", project, "notify", .. where, .. how is null ? [] : new[] { how }, "--", text]), TimeSpan.FromMinutes(2));
         var r = await Give(now ? "--now" : null);
         if (r.Code == 2 && r.Error.Contains("unrecognized arguments: --now")) r = await Give("--urgent"); // a courier from before that
-        if (r.Code is 0 or 3) return true;
-        if (Hopeless(r.Code, r.Error) && r.Error.StartsWith("REFUSED")) return false;
+        if (r.Code is 0 or 3) return r.Code == 0 ? Handover.Sent : Handover.Later;
+        if (Hopeless(r.Code, r.Error) && r.Error.StartsWith("REFUSED")) return Handover.Refused;
         var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
         throw Failure(r.Code, r.Error, why);
     }

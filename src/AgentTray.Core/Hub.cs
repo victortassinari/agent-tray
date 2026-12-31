@@ -74,7 +74,7 @@ public sealed partial class Hub : IDisposable
         _approvals = new(store)
         {
             Where = () => _settings.Approvals,
-            Send = (project, answers, text, urgent) => new Courier(_settings.CourierFolder, _store).Notify(project, _settings.Approvals?.Conversation, answers, text, urgent),
+            Send = (project, answers, text, urgent) => new Courier(_settings.CourierFolder, _store).Hand(project, _settings.Approvals?.Conversation, answers, text, urgent),
             NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,

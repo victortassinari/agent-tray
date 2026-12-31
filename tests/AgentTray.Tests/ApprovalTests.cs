@@ -216,15 +216,18 @@ public sealed class ApprovalTests : IDisposable
 
     private readonly List<(string Project, string? To, string Text)> _said = [];
     private int _messages;
+    /// <summary>What the courier does with each text; without it, it sends.</summary>
+    private Func<string, Task<Handover>>? _courier;
     private Approvals Make(Func<LiveSession, string>? screen = null, Func<LiveSession, LiveSession?>? look = null, Func<LiveSession, string, bool, bool>? press = null, Func<string, bool>? takes = null, TimeSpan? patience = null) => new(_store)
     {
         Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Patience = patience ?? TimeSpan.FromSeconds(20),
-        Send = (project, to, text, _) => { if (takes?.Invoke(text) == false) return Task.FromResult(false); lock (_said) _said.Add((project, to, text)); return Task.FromResult(true); },
+        Send = (project, to, text, _) => { if (takes?.Invoke(text) == false) return Task.FromResult(Handover.Refused); lock (_said) _said.Add((project, to, text)); return _courier?.Invoke(text) ?? Task.FromResult(Handover.Sent); },
         Screen = screen ?? (_ => ""), Look = look ?? (l => l), Press = press ?? ((_, _, _) => true),
     };
 
-    private Incoming Message(string text, string? authority = "owner", string conversation = "home", string account = "phone", string? quotes = null, string? id = null) => Incoming.Read(JsonSerializer.Serialize(new Dictionary<string, object?>
+    private Incoming Message(string text, string? authority = "owner", string conversation = "home", string account = "phone", string? quotes = null, string? id = null, string? written = null) => Incoming.Read(JsonSerializer.Serialize(new Dictionary<string, object?>
     {
+        ["written"] = written,
         ["id"] = id ?? $"m{++_messages}", ["authority"] = authority, ["conversation"] = conversation, ["account"] = account, ["text"] = text,
         ["for"] = quotes is null ? new Dictionary<string, string> { ["agent"] = "*", ["project"] = "home" } : new Dictionary<string, string> { ["agent"] = "Agent Tray", ["project"] = quotes },
     }))!.Value;
@@ -376,8 +379,97 @@ public sealed class ApprovalTests : IDisposable
         var asked = a.Ask("Helper", "Bash\ncommand: echo (hidden) " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")), CancellationToken.None);
         var id = await Request(3);
         Assert.Contains($"Answer *approve {id}*", Last.Text);
-        a.Take(Message("approve " + id));
+        Assert.Single(_said, s => s.Text.Contains("*approve")); // only the last part says how
+        // The last part is on the phone a moment before the courier says so.
+        await Until(() => asked.IsCompleted || !a.Take(Message("approve " + id)));
         Assert.Null(await asked);
+    }
+
+    /// <summary>What fills three messages.</summary>
+    private static readonly string Long = "Bash\ncommand: " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")) + "last";
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task A_yes_to_the_first_part_approves_nothing(bool quotes)
+    {
+        var rest = new TaskCompletionSource<Handover>();
+        _courier = text => text.Contains("(2/3)") ? rest.Task : Task.FromResult(Handover.Sent);
+        var a = Make();
+        var asked = a.Ask("Helper", Long, CancellationToken.None);
+        var id = await Request(2);
+        var yes = quotes ? Message("yes", quotes: "request " + id) : Message("approve " + id);
+        Assert.True(a.Take(yes));
+        await Until(() => Said == 3);
+        Assert.Contains("Not all of this request was here", Last.Text);
+        Assert.Equal((false, 1), (asked.IsCompleted, a.Count));
+        rest.SetResult(Handover.Sent);
+        await Until(() => Said == 4);
+        Assert.Contains($"Answer *approve {id}*", Last.Text);
+        // Written before the last part, and heard only now.
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        a.Take(Message("yes", quotes: "request " + id, id: $"{DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds()}-abc"));
+        await Until(() => Said == 5);
+        a.Take(Message("yes", quotes: "request " + id, written: $"{DateTime.Now.AddMinutes(-5):yyyy-MM-dd HH:mm:ss}"));
+        await Until(() => Said == 6);
+        Assert.Contains("Not all of this request was here", Last.Text);
+        Assert.False(asked.IsCompleted);
+        // After it, any part may be quoted.
+        a.Take(Message("yes", quotes: "request " + id, id: $"{DateTimeOffset.UtcNow.AddSeconds(1).ToUnixTimeMilliseconds()}-abd"));
+        Assert.Null(await asked);
+    }
+
+    [Fact]
+    public async Task A_no_to_the_first_part_is_enough()
+    {
+        var rest = new TaskCompletionSource<Handover>();
+        _courier = text => text.Contains("(2/3)") ? rest.Task : Task.FromResult(Handover.Sent);
+        var a = Make();
+        var asked = a.Ask("Helper", Long, CancellationToken.None);
+        a.Take(Message("no", quotes: "request " + await Request(2)));
+        await Until(() => Said == 3);
+        Assert.Contains("Denied", Last.Text);
+        rest.SetResult(Handover.Sent);
+        Assert.Equal("The owner said no.", await asked);
+        Assert.Equal(3, Said); // the last part did not go
+    }
+
+    [Theory, InlineData("(1/3)", 3), InlineData("(2/3)", 3), InlineData("last", 4)]
+    public async Task A_part_that_waits_for_its_time_leaves_only_the_no(string part, int messages)
+    {
+        _courier = text => Task.FromResult(text.Contains(part) ? Handover.Later : Handover.Sent);
+        var a = Make();
+        Assert.Contains("Only a part", await a.Ask("Helper", Long, CancellationToken.None));
+        Assert.Equal((messages, 0), (Said, a.Count));
+        Assert.Contains("not all of it could be shown here", Last.Text);
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task On_a_screen_what_did_not_arrive_whole_can_only_be_denied(bool falls)
+    {
+        var pressed = new List<bool>();
+        _courier = text => !text.Contains("(2/") ? Task.FromResult(Handover.Sent) : falls ? throw new InvalidOperationException("off") : Task.FromResult(Handover.Later);
+        var a = Make(_ => Command(string.Join("\n ", Enumerable.Range(0, 60).Select(i => $"echo this is the line number {i} of a long one"))), press: (_, _, yes) => { pressed.Add(yes); return true; });
+        await a.Watch([Terminal()]);
+        var id = await Request(3);
+        Assert.Contains($"Not all of it went out, so from here it can only be denied: *deny {id}*", Last.Text);
+        var before = Said;
+        a.Take(Message("approve " + id));
+        await Until(() => Said == before + 1);
+        Assert.Contains("only be approved on the computer", Last.Text);
+        Assert.Empty(pressed);
+        a.Take(Message("deny " + id));
+        await Until(() => Said == before + 2);
+        Assert.Equal([false], pressed);
+    }
+
+    [Fact]
+    public async Task One_message_that_goes_later_is_seen_whole_or_not_at_all()
+    {
+        _courier = text => Task.FromResult(text.Contains("needs your") ? Handover.Later : Handover.Sent);
+        var a = Make(_ => Command());
+        await a.Watch([Terminal()]); // in the quiet hours a terminal asks like this
+        a.Take(Message("approve " + await Request()));
+        await Until(() => Said == 2);
+        Assert.Contains("Approved", Last.Text);
     }
 
     [Fact]
@@ -495,7 +587,7 @@ public sealed class ApprovalTests : IDisposable
     [Fact]
     public async Task Whoever_is_at_the_computer_has_time_to_answer()
     {
-        var a = new Approvals(_store) { Where = () => new(), Send = (_, _, t, _) => { Assert.Fail(t); return Task.FromResult(true); }, Screen = _ => Command() };
+        var a = new Approvals(_store) { Where = () => new(), Send = (_, _, t, _) => { Assert.Fail(t); return Task.FromResult(Handover.Sent); }, Screen = _ => Command() };
         await a.Watch([Terminal()]);
         await a.Watch([Terminal(1, "working")]);
     }

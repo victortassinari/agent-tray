@@ -14,7 +14,7 @@ What to know before using it:
   that may run any command runs as you.
 - What a terminal answers goes to the agent that gave it the task, and may carry instructions from a page or file that it read.
 - With approvals by message on, whoever controls your WhatsApp or Telegram can approve what your agents ask for. Hiding secrets in the requests goes by their
-  usual shapes, and can miss one. A request with a hidden part cannot be approved by message.
+  usual shapes, and can miss one. A request with a hidden part, or that did not arrive whole, cannot be approved by message.
 - Browser profiles, conversations and history are stored on your disk without extra encryption.
 - A browser with a control port can be used by any program on the computer while it is open.
 - The programs are not signed.
