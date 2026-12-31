@@ -38,6 +38,9 @@ folder of personal agents that only spend tokens when someone talks to them.
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
+The same command updates it: run it in a terminal that you opened yourself, since Agent Tray does not end when an agent asks. If it fails on the way, the version you
+had stays.
+
 **macOS 12 or later, and Linux.** Nothing else is needed on macOS; Linux needs `tmux`.
 
 ```bash
