@@ -87,6 +87,31 @@ public sealed class GrantTests : IDisposable
         Assert.Equal(before, Json(a.Config));
     }
 
+    [Theory, InlineData("claude"), InlineData("codex"), InlineData("opencode"), InlineData("grok"), InlineData("qwen"), InlineData("agy")]
+    public void A_model_is_never_an_option_of_the_cli(string cli)
+    {
+        var c = Cli.Get(cli);
+        Assert.Throws<ArgumentException>(() => c.Run(new() { Model = "--yolo" }, "hi", null)); // before it looks for the program
+        Assert.Throws<ArgumentException>(() => c.Open(null, false, " -y", Permissions.Safe));
+        if (cli is "claude" or "codex" or "opencode") Assert.Throws<ArgumentException>(() => c.RunService(new() { Model = "--yolo" }, "rules", "hi", null));
+        Assert.Contains("some-model", c.Open(null, false, "some-model", Permissions.Safe));
+    }
+
+    [Fact]
+    public async Task A_model_that_is_an_option_waits_and_cannot_be_saved()
+    {
+        var c = Usual();
+        (c.Cli, c.Model) = ("qwen", "plus");
+        var a = new Agent(_store, Agent.Create(Agents, c));
+        Rewrite(a.Folder, x => (x.Model, x.Effort) = ("--yolo", "--yolo"));
+        a.Reload();
+        Assert.Equal(("plus", null), (a.Config.Model, a.Config.Effort));
+        Assert.Contains("model (--yolo), effort (--yolo)", a.Wants);
+        var (hub, _) = await MakeHub("other");
+        using var end = hub;
+        Assert.Contains("cannot begin with a hyphen", (await hub.Handle(new() { Command = "save-agent", Id = "other", Agent = new() { Name = "Other", Model = "--yolo" } })).Error);
+    }
+
     [Fact]
     public void What_gives_no_power_changes_as_always()
     {
@@ -134,10 +159,12 @@ public sealed class GrantTests : IDisposable
 
     // ---------------------------------------------------------------- who grants
 
-    private async Task<(Hub Hub, string Folder)> MakeHub()
+    private async Task<(Hub Hub, string Folder)> MakeHub(string name = "Helper")
     {
-        foreach (var (name, permission) in new[] { ("lead", "auto"), ("boss", "full") }) Agent.Create(Agents, new() { Name = name, Permission = permission, Enabled = false });
-        var folder = Agent.Create(Agents, Usual());
+        foreach (var (who, permission) in new[] { ("lead", "auto"), ("boss", "full") }) Agent.Create(Agents, new() { Name = who, Permission = permission, Enabled = false });
+        var usual = Usual();
+        usual.Name = name;
+        var folder = Agent.Create(Agents, usual);
         Store.Write(_store.PathOf("settings.json"), new() { AgentsFolder = Agents }, FileJson.Default.Settings);
         var hub = new Hub(_store);
         await Look(hub);

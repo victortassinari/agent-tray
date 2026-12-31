@@ -78,7 +78,7 @@ The exact behavior belongs to each CLI. In particular, for Qwen Code `safe` is i
 The agent works in the folder where its `agent.json` is, so it may write there. What it may do is kept apart, in the [data folder](reference.md#files): when the file asks for
 more than that, the agent goes on with what it had, and you are told once, in its history; its card in the window says it until you decide.
 
-- **More power** is a higher `permission`, any other `extraArgs`, another `cli`, `mcpConfig`, `account` or `inbox`, a browser or its port, `enabled` turned on, and, for customer
+- **More power** is a higher `permission`, any other `extraArgs`, a `model` or `effort` that begins with a hyphen (some CLIs would take it for an option), another `cli`, `mcpConfig`, `account` or `inbox`, a browser or its port, `enabled` turned on, and, for customer
   service, turning it off or raising its limits. It goes for a change that you make in the file by hand too: Agent Tray cannot tell who wrote it.
 - **To grant it**, open **Edit** on the agent, check it and save, or run `atray edit-agent home --grant`. What you change in the window or with `atray edit-agent` is granted by
   that. An agent can only do it within its own permission, and without touching the other fields of the list; one with `full`, as you.

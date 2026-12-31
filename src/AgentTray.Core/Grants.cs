@@ -29,7 +29,7 @@ internal static class Grants
 
     /// <summary>
     /// What is asked for, with every field that would give more power left as it was granted, and the names of those. Less power counts at once. The name, the
-    /// description, the group, the model, the effort, the time limit and the text of the service give none.
+    /// description, the group, the model, the effort, the time limit and the text of the service give none, except for a model or an effort that is an option.
     /// </summary>
     internal static (AgentConfig Config, List<string> Wider) Weigh(AgentConfig asked, AgentConfig granted)
     {
@@ -44,6 +44,8 @@ internal static class Grants
 
         // The same permission is something else in another CLI, and the model belongs to it.
         Hold(asked.Cli != had.Cli, $"cli ({asked.Cli})", () => (c.Cli, c.Model, c.Effort) = (had.Cli, had.Model, had.Effort));
+        Hold(Cli.IsOption(asked.Model) && !Same(asked.Model, had.Model), $"model ({asked.Model})", () => c.Model = had.Model);
+        Hold(Cli.IsOption(asked.Effort) && !Same(asked.Effort, had.Effort), $"effort ({asked.Effort})", () => c.Effort = had.Effort);
         Hold(Permissions.Rank(asked.Permission) > Permissions.Rank(had.Permission), $"permission ({asked.Permission})", () => c.Permission = had.Permission);
         // Any option may open a door, and taking one away may too. Only the ones known to give permission can simply go.
         Hold(!asked.ExtraArgs.SequenceEqual(had.ExtraArgs) && !asked.ExtraArgs.SequenceEqual(Plain(had.ExtraArgs)), $"extraArgs ({string.Join(' ', asked.ExtraArgs)})", () => c.ExtraArgs = had.ExtraArgs);

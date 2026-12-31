@@ -830,6 +830,7 @@ public sealed partial class Hub : IDisposable
     {
         if (c is null || c.Name.Trim().Length == 0) throw new ArgumentException("The agent needs a name.");
         _ = Cli.Get(c.Cli);
+        foreach (var x in new[] { c.Model, c.Effort }) if (Cli.IsOption(x)) throw new ArgumentException($"A model or an effort cannot begin with a hyphen: {x!.Trim()}");
         c.Permission = Permissions.Clean(c.Permission);
         c.Account = string.IsNullOrWhiteSpace(c.Account) || c.Cli != "claude" ? null : c.Account.Trim();
         if (c.Account is not null && !Accounts.Valid(c.Account)) throw new ArgumentException($"This account cannot be used here: {c.Account}");
