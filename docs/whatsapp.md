@@ -164,6 +164,9 @@ A request with a hidden part, even if it is really a password, or one that does 
 - **From an agent**, there is no screen to see it on, so it is refused at once. The message only tells you, with nothing to answer, and the agent is told why: it
   can ask again without the password in the command.
 
+When the courier says that it will never send a request, as when the conversation no longer exists, the terminal is not asked about again: the window and `atray status` say
+that it waits, and why. Choosing another conversation asks again.
+
 Not on macOS terminals, which only warn, nor in the terminals of other CLIs, which only warn while they work on a [task](orchestrating.md), nor of another computer.
 
 ## Whoever is not in the list

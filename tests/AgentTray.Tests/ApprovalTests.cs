@@ -582,6 +582,38 @@ public sealed class ApprovalTests : IDisposable
         Assert.Equal(3, Said);
     }
 
+    [Theory, InlineData(true), InlineData(false)]
+    public async Task What_the_courier_will_never_send_is_asked_once_and_shown_here(bool unknown)
+    {
+        var (place, screen) = ("home", Command());
+        var a = new Approvals(_store)
+        {
+            Where = () => new() { Account = "phone", Conversation = place }, Grace = TimeSpan.Zero, UnknownFor = TimeSpan.Zero, Screen = _ => screen, Look = l => l,
+            Send = (project, to, text, _) => { lock (_said) _said.Add((project, to, text)); return place == "other" ? Task.FromResult(Handover.Sent) : throw (unknown ? (Exception)new CourierUnknown("Unknown target: home") : new CourierRefused("Unknown target: home")); },
+        };
+        for (var i = 0; i < 3; i++) await a.Watch([Terminal()]);
+        Assert.Equal((1, 0), (Said, a.Count));
+        Assert.Contains("Shop waits for your approval, and you could not be asked by message: Unknown target", a.Problem);
+        Assert.Single(File.ReadAllLines(_store.PathOf("agent-tray.log")), l => l.Contains("approval of a terminal"));
+        screen = Command("ls"); // another question
+        await a.Watch([Terminal()]);
+        Assert.Equal(2, Said);
+        place = "other"; // where to ask was put right
+        await a.Watch([Terminal()]);
+        Assert.Equal((3, 1, null), (Said, a.Count, a.Problem));
+    }
+
+    [Fact]
+    public async Task What_may_still_go_is_asked_again()
+    {
+        var a = new Approvals(_store) { Where = () => new(), Grace = TimeSpan.Zero, Screen = _ => Command(), Send = (_, _, _, _) => throw new CourierUnknown("Unknown target: home") };
+        await a.Watch([Terminal()]); // it may have just started
+        Assert.Null(a.Problem);
+        var off = new Approvals(_store) { Where = () => new(), Grace = TimeSpan.Zero, UnknownFor = TimeSpan.Zero, Screen = _ => Command(), Send = (_, _, _, _) => throw new InvalidOperationException("off") };
+        await off.Watch([Terminal()]);
+        Assert.Null(off.Problem);
+    }
+
     [Fact]
     public async Task What_changed_meanwhile_is_not_answered()
     {

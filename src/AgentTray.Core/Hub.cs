@@ -167,7 +167,8 @@ public sealed partial class Hub : IDisposable
 
     private async Task Approve(List<LiveSession> live)
     {
-        try { await _approvals.Watch(live); }
+        var before = _approvals.Problem;
+        try { await _approvals.Watch(live); if (_approvals.Problem != before) Changed?.Invoke(); }
         catch (Exception e) { _store.Log($"approvals: {e}"); }
     }
 
@@ -566,7 +567,7 @@ public sealed partial class Hub : IDisposable
             return new()
             {
                 Items = items, Settings = _settings, Accounts = Accounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
-                StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Concat<Listener>(_routers.Values).Select(b => b.Problem).Prepend(Desktop.Current.Problem).FirstOrDefault(p => p is not null) ?? "",
+                StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Concat<Listener>(_routers.Values).Select(b => b.Problem).Append(_approvals.Problem).Prepend(Desktop.Current.Problem).FirstOrDefault(p => p is not null) ?? "",
             };
         }
     }

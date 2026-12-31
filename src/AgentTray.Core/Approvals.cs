@@ -205,14 +205,22 @@ internal sealed partial class Approvals(Store store)
         public required LiveSession Session { get; init; }
         public required long At { get; init; }
         public DateTime Next { get; set; }
-        /// <summary>The question the owner already heard about; empty for one that can only be seen there.</summary>
+        /// <summary>The question the owner already heard about, or never will by message; empty for one that can only be seen there.</summary>
         public string? Told { get; set; }
+        /// <summary>The courier will never send this one there, and why.</summary>
+        public (string There, string Why)? Failed { get; set; }
+        /// <summary>Since when the courier does not know that conversation.</summary>
+        public DateTime? Unknown { get; set; }
         public int Times { get; set; }
         public Approval? Open { get; set; }
     }
 
     private readonly Dictionary<int, Stopped> _stopped = [];
     private readonly SemaphoreSlim _watching = new(1);
+    /// <summary>A terminal waits for an approval that could not be asked for here. For whoever is at the computer.</summary>
+    internal string? Problem { get; private set; }
+    /// <summary>For how long the courier may not know a conversation before that is for good.</summary>
+    internal TimeSpan UnknownFor { get; init; } = Courier.Starting;
 
     /// <summary>Called at each round with the terminals that are open.</summary>
     internal async Task Watch(IReadOnlyList<LiveSession> live)
@@ -220,17 +228,20 @@ internal sealed partial class Approvals(Store store)
         if (!_watching.Wait(0)) return;
         try
         {
-            var waiting = Where() is null ? [] : live.Where(l => l is { Status: "waiting", Remote: null }).ToList();
+            var place = Where();
+            var there = $"{place?.Account}/{place?.Conversation}";
+            var waiting = place is null ? [] : live.Where(l => l is { Status: "waiting", Remote: null }).ToList();
             foreach (var (pid, s) in _stopped.ToList())
                 if (!waiting.Any(l => l.Pid == pid && l.Started == s.Session.Started && l.StatusAt == s.At)) { Remove(s.Open); _stopped.Remove(pid); }
             foreach (var l in waiting)
             {
                 if (!_stopped.TryGetValue(l.Pid, out var s)) _stopped[l.Pid] = s = new() { Session = l, At = l.StatusAt, Next = DateTime.UtcNow + Grace };
                 if (DateTime.UtcNow < s.Next || s.Times >= 5) continue;
+                if (s.Failed is { } failed && failed.There != there) (s.Told, s.Failed, s.Unknown) = (null, null, null); // the owner chose another conversation
                 var q = ScreenQuestion.Read(Screen(l));
                 if (s.Told is not null && (q is null || q.Print == s.Told)) continue;
                 Remove(s.Open);
-                s.Open = null;
+                (s.Open, s.Failed) = (null, null);
                 s.Told = q?.Print ?? ""; // before it goes: an answer may come while it does, and change this
                 try
                 {
@@ -248,14 +259,20 @@ internal sealed partial class Approvals(Store store)
                         await Tell(s.Open, q.Text, false);
                     }
                     s.Times++;
+                    s.Unknown = null;
                 }
                 catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
                 {
                     Remove(s.Open);
-                    (s.Told, s.Next) = (null, DateTime.UtcNow.AddMinutes(1));
                     store.Log($"approval of a terminal: {e.Message}");
+                    s.Unknown = e is CourierUnknown ? s.Unknown ?? DateTime.UtcNow : null;
+                    // The same question would have the same end every time. It waits at the computer.
+                    if (e is CourierRefused || DateTime.UtcNow - s.Unknown >= UnknownFor) s.Failed = (there, e.Message);
+                    else (s.Told, s.Next) = (null, DateTime.UtcNow.AddMinutes(1));
                 }
             }
+            Problem = _stopped.Values.Where(s => s.Failed is not null).Select(s => Texts.T($"{NameOf(s.Session)} waits for your approval, and you could not be asked by message: {s.Failed!.Value.Why}",
+                $"{NameOf(s.Session)} espera a sua aprovação, e não deu para pedir por mensagem: {s.Failed!.Value.Why}")).FirstOrDefault();
         }
         finally { _watching.Release(); }
     }
