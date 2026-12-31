@@ -214,7 +214,7 @@ public sealed partial class LinuxDesktop : Desktop
     {
         if (h <= 0) return false;
         void Key(string key) => Tmux("send-keys", "-t", $"={IdOf(h)}:", key);
-        return ScreenChoice.Answer(() => Screen(h, pid), down => Key(down ? "Down" : "Up"), () => Key("Enter"), () => Key("Escape"), print, option, cli: cli);
+        return ScreenChoice.Answer(() => Screen(h, pid), down => Key(down ? "Down" : "Up"), () => Key("Enter"), () => Key("Escape"), print, option, cli: cli, key: Key);
     }
 
     private static string[] Attach(string id) => ["-L", Socket, "attach-session", "-t", "=" + id];

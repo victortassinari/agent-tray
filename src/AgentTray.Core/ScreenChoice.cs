@@ -17,8 +17,9 @@ public sealed partial record ChoiceOption(string Label, string About, bool Types
     internal ChoiceOption Known() => this with { Lasts = !Once().IsMatch(Label) || Lasting().IsMatch(Label) };
 }
 
-/// <summary>Of the first two, an answer in words is as good: leaving the question gives the turn back, and the words are typed then.</summary>
-public enum ChoiceKind { Other, Ask, Plan }
+/// <summary>Of the first two, an answer in words is as good: leaving the question gives the turn back, and the words are typed then.
+/// Keys: a screen that is not a list that is known, answered one key at a time.</summary>
+public enum ChoiceKind { Other, Ask, Plan, Keys }
 
 /// <summary>
 /// Any other question of Claude Code with a list to choose from: whether to import files, to use a server, which of these, a plan. It is read as it is, and who
@@ -42,7 +43,9 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     private static int Indent(string line) => line.Length - line.TrimStart(' ').Length;
 
     [GeneratedRegex(@"\s{3,}[↑↓]$")] private static partial Regex Scrolls();
-    private static string PrintOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
+    /// <summary>The window may change its width while the owner reads: the same words in other lines are the same question.</summary>
+    internal static string Bare(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c != Secrets.Broken));
+    internal static string PrintOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
 
     public static ScreenChoice? Read(string screen, string cli = "claude") => cli == "claude" ? OfClaude(screen) : OfOther(cli, screen);
 
@@ -157,18 +160,61 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
         // A line that goes to the edge goes on in the next one: a password cut in two would not be seen as one.
         foreach (var l in body[..starts[0]].Where(l => !Rule(l, '─', '╌', '▔'))) text.Append(Secrets.Unmarked((l.StartsWith(" │ ") ? l[3..] : l).Trim())).Append(l.Length >= width - 2 ? Secrets.Broken : '\n');
         var asked = Blank().Replace(text.ToString(), "\n\n").Trim();
-        var print = string.Join('\n', options.Select(o => $"{o.Label}\n{o.About}").Prepend(asked)) + (whole ? "" : "\ncut");
+        var print = string.Join('\n', options.Select(o => Bare(o.Label + o.About)).Prepend(Bare(asked))) + (whole ? "" : "\ncut");
         var kind = lines[end].Contains("to navigate", StringComparison.OrdinalIgnoreCase) ? ChoiceKind.Ask : body.Any(l => l.Trim() == "Would you like to proceed?") ? ChoiceKind.Plan : ChoiceKind.Other;
         // What an agent asks may say "always" about anything.
         return new(asked, kind == ChoiceKind.Ask ? options : [.. options.Select(o => o.Marked())], whole, starts.IndexOf(at), leave.Groups[1].Value.Trim(), PrintOf(print)) { Kind = kind };
+    }
+
+    [GeneratedRegex(@"\(\+\d+ more|[↑↓] \d+ more|…")] private static partial Regex Unseen();
+    [GeneratedRegex(@"\bbypass|\blog ?in\b|\bsign in\b|\bpassword\b|\bAPI key\b|\bpaste\b", RegexOptions.IgnoreCase)] private static partial Regex Delicate();
+    [GeneratedRegex(@"\bto (?:confirm|select|submit|continue|navigate|toggle|expand|cancel|exit)\b|\bPress \S+ to\b", RegexOptions.IgnoreCase)] private static partial Regex Keyed();
+
+    /// <summary>What each option presses, from 1.</summary>
+    private static readonly string[] Pressed = ["Enter", "Up", "Down", "Right", "Space"];
+    internal const int Opens = 4;
+
+    /// <summary>
+    /// A question of Claude Code that is not a list that is known, as the form of a server: the owner sees the screen and says which key to press, and then sees it
+    /// again. What confirms is only there when all of it is on the screen and it is marked where it is, and never for a permission, the trust in a folder or a sign in. Null when the screen does not
+    /// say that it waits for a key. <paramref name="known"/>: what the screen cuts is shown from the record, so only the marked line has to be whole, and the list of the form. It is not for saying whether a terminal waits: <see cref="Read"/> is.
+    /// </summary>
+    public static ScreenChoice? Keys(string screen, string cli = "claude", bool known = false)
+    {
+        if (cli != "claude" || Read(screen) is not null || ScreenQuestion.Read(screen) is not null) return null;
+        var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
+        var top = lines.FindLastIndex(l => l.StartsWith("──────────") || l.StartsWith("▔▔▔▔▔▔▔▔▔▔"));
+        var body = lines[(top + 1)..].SkipWhile(l => l.Length == 0).ToList();
+        if (!body.Any(Keyed().IsMatch)) return null;
+        var text = Blank().Replace(string.Join('\n', body.Select(l => Secrets.Unmarked(l))), "\n\n").TrimEnd();
+        var marked = body.Where(l => l.TrimStart().StartsWith('❯')).ToList();
+        var seen = top >= 0 && !(known ? marked : body).Any(Unseen().IsMatch) && !body.Any(l => More().IsMatch(l));
+        var confirms = seen && marked.Count == 1 && !body.Any(l => Permission().IsMatch(l) || Delicate().IsMatch(l)) && !body.Any(l => new ChoiceOption(l, "", false).Marked().Lasts);
+        List<ChoiceOption> options = [new("Enter", "", !confirms), new("↑", "", false), new("↓", "", false), new("→", "", false), new(Texts.T("Space", "Espaço"), "", !confirms)];
+        return new(text, options, true, 0, Texts.T("leave it", "sair"), PrintOf("keys\n" + text)) { Kind = ChoiceKind.Keys };
     }
 
     /// <summary>
     /// Chooses in the question with this print, and in no other: it is read again after each key, and the Enter only comes with the cursor on the option. The
     /// options count from 1; 0 leaves with Esc. True when the question went away.
     /// </summary>
-    public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200, string cli = "claude")
+    public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200, string cli = "claude", Action<string>? key = null)
     {
+        if (ServerForm.Read(screen()) is { } form && form.Print == print && option > 0) return key is not null && ServerForm.Answer(screen, key, print, option, pause);
+        // Whether what was cut was shown is known by who asked.
+        if (Keys(screen(), cli, true) is { } raw && raw.Print == print)
+        {
+            if (option < 0 || option > raw.Options.Count || option > 0 && (raw.Options[option - 1].Types || key is null)) return false;
+            if (option == 0) escape(); else key!(Pressed[option - 1]);
+            for (var n = 0; n < 15; n++) { Thread.Sleep(pause); if (Keys(screen(), cli)?.Print != print) return true; }
+            return option > 0; // a key may change nothing, as the arrow at the end of a list
+        }
+        if (option == 0 && ServerForm.Read(screen())?.Print == print)
+        {
+            escape();
+            for (var n = 0; n < 15; n++) { Thread.Sleep(pause); if (ServerForm.Read(screen())?.Print != print) return true; }
+            return false;
+        }
         ScreenChoice? Same() => Read(screen(), cli) is { } q && q.Print == print ? q : null;
         for (var i = 0; i < 30; i++)
         {

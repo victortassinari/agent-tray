@@ -119,7 +119,7 @@ int Told(Response r)
         if (t.State == "done") Console.WriteLine(t.Answer);
         else Console.Error.WriteLine(t.State switch
         {
-            "asking" => $"It is stopped at a question that only the owner answers:\n{t.Question}", "closed" => t.Answer ?? "The terminal was closed before it ended.",
+            "asking" => $"It is stopped at a question that only the owner answers, on the screen or, where approvals by message are on, from the phone:\n{t.Question}", "closed" => t.Answer ?? "The terminal was closed before it ended.",
             "queued" => "Not typed yet: the terminal is not free.", _ => "Still working.",
         });
     });
