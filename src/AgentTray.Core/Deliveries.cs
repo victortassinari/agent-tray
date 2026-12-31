@@ -108,6 +108,34 @@ internal sealed class Deliveries
     {
         (_store, _file) = (store, store.PathOf("deliveries.json"));
         _state = Store.Read(_file, FileJson.Default.DeliveryState);
+        // The ones of a message that is no longer here, left by a fall.
+        try
+        {
+            if (Directory.Exists(_store.PathOf(Folder)))
+                foreach (var f in Directory.GetFiles(_store.PathOf(Folder)).Where(f => !_state.Items.Any(d => d.Id == Path.GetFileNameWithoutExtension(f)))) File.Delete(f);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.LogOnce(Folder, e); }
+    }
+
+    // ---------------------------------------------------------------- messages that do not fit
+
+    private const string Folder = "messages";
+
+    /// <summary>What is typed. A message that does not fit there is in a file before this returns: when it cannot be written, nothing may be typed.</summary>
+    private string Compose(List<Delivery> all, bool mid = false)
+    {
+        if (all is not [{ By: null, Note: false } d] || Plain(d).Length <= Longest) return Line(all, Atray, mid);
+        var (extension, text) = LongMessage.Whole(d.Message.Text);
+        var file = _store.PathOf(Folder, d.Id + extension);
+        if (!File.Exists(file)) Store.WriteText(file, text); // it may have been written the time before: it is the same
+        return Line(d, Atray, mid, file);
+    }
+
+    private void Drop(IEnumerable<Delivery> gone)
+    {
+        foreach (var file in gone.Where(d => d.By is null).SelectMany(d => new[] { ".json", ".txt" }, (d, extension) => _store.PathOf(Folder, d.Id + extension)))
+            try { if (File.Exists(file)) File.Delete(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next start takes it */ }
     }
 
     /// <summary>A question that someone at the computer answers right away is no news.</summary>
@@ -149,6 +177,7 @@ internal sealed class Deliveries
         _state.Items = [.. items.Where(x => !old.Contains(x)), d];
         if (seen is not null) _state.Seen = [.. ids.TakeLast(199), seen];
         SaveOr(() => (_state.Items, _state.Seen) = (items, ids));
+        Drop(old);
         return d;
     }
 
@@ -210,6 +239,7 @@ internal sealed class Deliveries
             _state.Items.RemoveAll(gone.Contains);
             SaveOrLater();
         }
+        Drop(gone);
         foreach (var d in gone.Where(d => d.Owed)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
@@ -272,16 +302,22 @@ internal sealed class Deliveries
     private static string OneLine(string text) => text.Contains('\n') ? Quoted(text) : new(text.Where(c => !char.IsControl(c)).ToArray());
     internal static string Quoted(string text) => "\"" + new string(JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString().Where(c => !char.IsControl(c)).ToArray()) + "\"";
 
-    /// <summary>One line, whatever the message has: JSON escapes the rest. The end is not free text, so no completion list is open at the Enter.</summary>
-    internal static string Line(Delivery d, string atray, bool mid = false)
+    /// <summary>
+    /// One line, whatever the message has: JSON escapes the rest. The end is not free text, so no completion list is open at the Enter. With
+    /// <paramref name="file"/>, where all of a message that does not fit is, the whole line fits. It says so outside of the message, where nobody else writes.
+    /// </summary>
+    internal static string Line(Delivery d, string atray, bool mid = false, string? file = null)
     {
         if (d.Note) return $"[Agent Tray] {OneLine(d.Message.Text)} [end]";
         if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
         if (d.By is not null) return $"[Agent Tray] {Tag(d)} from {d.Message.From}, who works for the owner of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes back to them by itself.) [end]";
-        var text = Plain(d);
-        if (text.Length > Longest) text = Agent.Short(text, Longest);
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
-        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. {(mid ? Midway : "")}The message: {text} [end]";
+        var more = file is null ? "" : $"This one is long, and here is only the start of it: a text that ends in … goes on. All of it is in the file \"{file.Replace('\\', '/')}\", where a long text is a list of pieces to be joined. Read that whole file before you do anything about it. ";
+        var text = Plain(d);
+        if (file is not null) text = LongMessage.Brief(text, Math.Max(Longest - Around("").Length, 1000));
+        else if (text.Length > Longest) text = Agent.Short(text, Longest);
+        return Around(text);
+        string Around(string message) => $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. {(mid ? Midway : "")}{more}The message: {message} [end]";
     }
 
     private const string Midway = "You are in the middle of something, and someone waits: answer now, even if only to say where things are, and then go on with what you were doing, unless the message changes it. ";
@@ -494,6 +530,7 @@ internal sealed class Deliveries
             if (live.Cli != "claude" && (_calm[d.Terminal] = _calm.GetValueOrDefault(d.Terminal) + 1) < 2) return;
             // Written down first. If it stops here, a message of a conversation is missing from the record of the terminal, and is typed again.
             var all = Together(d);
+            var line = Compose(all);
             lock (_lock)
             {
                 var before = all.Select(x => (Of: x, x.Typed, x.At, x.Question, x.With, x.Tries)).ToList();
@@ -505,7 +542,7 @@ internal sealed class Deliveries
             _calm.Remove(d.Terminal);
             _rest.Remove(d.Terminal);
             _free.Remove(d.Terminal);
-            try { Type(live, Line(all, Atray)); foreach (var x in all) Track(x, "delivered"); }
+            try { Type(live, line); foreach (var x in all) Track(x, "delivered"); }
             catch (Exception e) when (d.By is not null && !d.Note) { End(d, "closed", $"It could not be typed: {e.Message}"); throw; }
             await System.Threading.Tasks.Task.Delay(Step * 2); // until the terminal says that it is working
             return;
@@ -532,6 +569,7 @@ internal sealed class Deliveries
         lock (_lock) d = _state.Items.FirstOrDefault(x => x is { By: null, Typed: false } && x.Terminal == terminal);
         if (d is null || d.Mid || !live.Ready) return;
         var all = Together(d);
+        var line = Compose(all, true);
         // Written down first, as when it is free.
         lock (_lock)
         {
@@ -540,7 +578,7 @@ internal sealed class Deliveries
             SaveOr(() => { foreach (var b in before) (b.Of.Typed, b.Of.Mid, b.Of.At, b.Of.With) = (b.Typed, b.Mid, b.At, b.With); });
         }
         var how = Slipped.Left;
-        try { how = Slip(live, Line(all, Atray, true)); }
+        try { how = Slip(live, line); }
         finally
         {
             if (how == Slipped.Sent) foreach (var x in all) Track(x, "delivered", "in the middle of a turn");

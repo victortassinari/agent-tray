@@ -10,6 +10,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | `settings.json` | settings, groups and routes |
 | `sessions.json` | the terminals you kept |
 | `deliveries.json` | messages and tasks for terminals, including their text and the last answers |
+| `messages/` | the whole text of the messages that were too long to be typed in a terminal. They are deleted with their messages: the last hundred that are over stay |
 | `open.json` | what is open now, to bring back after a restart |
 | `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages |
 | `*.json.bak` | the version before, used by itself when a power cut breaks a file |
