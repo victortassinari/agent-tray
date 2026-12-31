@@ -277,6 +277,33 @@ internal sealed class Deliveries
         foreach (var d in gone.Where(d => d.Waits)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
+    /// <summary>
+    /// Someone asked for the terminal to be closed, and it is. What it was asked to do ends here, begun or not, or the queue would open it again; whoever gave it
+    /// hears about it, unless it is who closed it. Returns how many messages of conversations it still owes: a person waits for those, and they do open it.
+    /// </summary>
+    internal int Closed(string terminal, string by)
+    {
+        List<Delivery> notes;
+        int owed;
+        lock (_lock)
+        {
+            _state.Cut.RemoveAll(c => c.Terminal == terminal);
+            notes = [.. _state.Items.Where(d => d.Terminal == terminal && d is { Note: true, Typed: false })];
+            _state.Items.RemoveAll(notes.Contains);
+            foreach (var d in _state.Items.Where(d => d.Terminal == terminal && d is { By: not null, Note: false, Over.Length: 0 }))
+            {
+                (d.Over, d.Answer, d.Question) = ("closed", d.Typed ? null : "the terminal was closed before this began, and nothing of it was done.", null);
+                d.Typed = true;
+                if (d.By == by) d.News = false; else d.HasNews();
+            }
+            owed = _state.Items.Count(d => d.Terminal == terminal && d.Owed);
+            SaveOrLater();
+        }
+        Drop(notes);
+        Wake();
+        return owed;
+    }
+
     public void Wake() { lock (_lock) if (_loop.IsCompleted && (_unsaved || _state.Cut.Count > 0 || _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed))) _loop = System.Threading.Tasks.Task.Run(Work); }
 
     // ---------------------------------------------------------------- after a restart of the computer
@@ -692,6 +719,7 @@ internal sealed class Deliveries
         {
             // The news of a task do not bring back a terminal that the person closed.
             if (d.Note && !Asleep(d.Terminal)) { lock (_lock) { _state.Items.Remove(d); SaveOrLater(); } return; }
+            if (d.Typed) return; // it was closed a moment ago, and this ended with it
             if (!_opened.TryGetValue(d.Terminal, out var t) || DateTime.UtcNow - t > Patience) { _opened[d.Terminal] = DateTime.UtcNow; await Open(d.Terminal); }
         }
         if (live is { Status: "working" }) { _since.Remove(d.Terminal); Interrupt(live, d.Terminal); return; }
@@ -766,7 +794,13 @@ internal sealed class Deliveries
 
     private void End(Delivery d, string how, string? answer)
     {
-        lock (_lock) { (d.Over, d.Answer, d.Question) = (how, answer, null); d.HasNews(); SaveOrLater(); }
+        lock (_lock)
+        {
+            if (d.Over.Length > 0) return; // it was closed meanwhile
+            (d.Over, d.Answer, d.Question) = (how, answer, null);
+            d.HasNews();
+            SaveOrLater();
+        }
         _since.Remove(d.Terminal);
         _calm.Remove(d.Terminal);
     }

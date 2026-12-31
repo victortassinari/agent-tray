@@ -217,6 +217,50 @@ public sealed class LeadingTests : IDisposable
         Assert.Equal(0, opened);
     }
 
+    [Theory]
+    [InlineData("agent:lead", 0)] // who closed it knows
+    [InlineData("", 1)]
+    public async Task A_task_that_waits_at_a_question_does_not_bring_back_a_terminal_that_was_closed(string closer, int told)
+    {
+        var opened = 0;
+        List<string> news = [];
+        LiveSession? live = Now("waiting");
+        var d = new Deliveries(_store)
+        {
+            Look = _ => live, Open = _ => { opened++; return Task.CompletedTask; }, Type = (_, _) => { }, Send = (_, _, _) => Task.FromResult(true), Screen = _ => "Allow it?",
+            Tell = t => { lock (news) news.Add(t.View.State); }, Step = TimeSpan.FromMilliseconds(10), Attention = TimeSpan.FromMilliseconds(30), Patience = TimeSpan.FromMilliseconds(50),
+        };
+        var id = d.Give("a1b2c3", "x", "agent:lead", "Lead", null);
+        await Until(() => news.Count == 1);
+        live = null;
+        Assert.Equal(0, d.Closed("a1b2c3", closer));
+        var before = opened; // the loop may have looked between the two lines above
+        await Pause(200);
+        Assert.Equal(before, opened);
+        Assert.Equal("closed", d.Task(id, "", false)!.State);
+        Assert.Contains("nothing of it was done", d.Task(id, "", false)!.Answer);
+        Assert.Equal(told, news.Count(n => n == "closed"));
+        Assert.False(d.Busy("a1b2c3"));
+
+        d.Give("a1b2c3", "another", "agent:lead", "Lead", null); // a new task still opens it
+        await Until(() => opened > before);
+        d.Closed("a1b2c3", closer);
+        Assert.True(d.Add("a1b2c3", new() { Id = "m1", Text = "hi", From = "phone/team" }));
+        Assert.Equal(1, d.Closed("a1b2c3", closer)); // a person waits for an answer: it is said, and not lost
+        Assert.True(d.Busy("a1b2c3"));
+    }
+
+    [Theory]
+    [InlineData(0, true, 1)]
+    [InlineData(2, true, 3)]
+    [InlineData(99, false, 4)]
+    public async Task Closing_says_that_it_closed_only_when_it_did(int deaf, bool closed, int asked)
+    {
+        var (times, shown) = (0, 0);
+        Assert.Equal(closed, await Hub.Shut(() => times <= deaf, () => times++, () => shown++, TimeSpan.FromMilliseconds(30)));
+        Assert.Equal((asked, asked - 1), (times, shown));
+    }
+
     [Fact]
     public void The_news_say_what_happened_and_who_decides()
     {

@@ -190,6 +190,50 @@ public sealed class RouteTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => d.Reply("ffffff", "x"));
     }
 
+    [Fact]
+    public async Task A_message_that_quotes_a_notice_of_Agent_Tray_reaches_the_agent_whose_own_conversation_it_is()
+    {
+        var agent = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Inbox = new() { Conversation = "home", Project = "house" } })) { Pretend = _ => new TaskCompletionSource<string>().Task };
+        var off = Make("Sleeper");
+        var said = new Said(_store);
+        said.Add("home", "approvals", "Shop is stopped at a question");
+        said.Add("other", "approvals", "not from here");
+        var (typed, told) = (new List<QueuedMessage>(), new List<string>());
+        var router = new Router("phone", new Courier("", _store), _store, () => [new() { Account = "phone", Conversation = "shop", Agent = "terminal:a1b2c3" }], _ => null,
+            id => id == "terminal:a1b2c3" ? new() { Id = "a1b2c3", Name = "My shop", Folder = "/work/shop" } : null, (_, m) => typed.Add(m))
+        {
+            Warn = (_, text, _) => told.Add(text), Own = talk => talk == "home" ? agent : talk == "off" ? off : null, Before = new Said(_store).Before, // read again from the disk
+            Approval = m => m.Words == "yes",
+        };
+        string Quoting(string id, string conversation, string? name, string text = "close it", string authority = "owner") =>
+            $$"""{"id":"{{id}}","account":"phone","authority":"{{authority}}","conversation":"{{conversation}}","text":"{{text}}","for":{{(name is null ? "null" : $$"""{"agent":"{{name}}","project":"approvals"}""")}}}""";
+
+        await router.Keep(Quoting("m1", "home", "Agent Tray"));
+        Assert.Equal(1, agent.Queued);
+        var queued = JsonSerializer.Deserialize(File.ReadAllText(_store.PathOf("agents", "helper", "state.json")), FileJson.Default.AgentState)!.Queue[0];
+        Assert.Contains("Shop is stopped at a question", queued.Text);
+        Assert.DoesNotContain("not from here", queued.Text);
+        Assert.Contains("close it", queued.Text);
+        Assert.Equal("", queued.From); // the same conversation as everything else that comes there
+        await router.Keep(Quoting("m1", "home", "Agent Tray"));
+        await router.Keep(Quoting("m2", "home", "Agent Tray", "yes")); // the approvals come first
+        Assert.Equal(1, agent.Queued);
+        Assert.Empty(told);
+
+        // Its own listener gets these, or another program does.
+        await router.Keep(Quoting("m3", "home", null));
+        await router.Keep(Quoting("m4", "home", "Helper"));
+        await router.Keep(Quoting("m5", "home", "Claude Code"));
+        await router.Keep(Quoting("m6", "off", "Agent Tray"));
+        await router.Keep(Quoting("m7", "home", "Agent Tray", authority: "guest"));
+        Assert.Equal(1, agent.Queued);
+        Assert.Equal([Notices.Nobody, Notices.Nobody, Notices.Nobody, Notices.Off("Sleeper")], told);
+
+        await router.Keep(Quoting("m8", "shop", "Agent Tray")); // the same where a route answers
+        Assert.Contains("this quotes a notice that Agent Tray itself sent", typed.Single().Text);
+        Assert.Contains("no longer known", typed[0].Text);
+    }
+
     private sealed class Box(string account, Store store, List<RouteConfig> routes, Func<string, Agent?> find, Func<string, SavedSession?> terminal, List<QueuedMessage> typed, List<(string Text, bool UnlessRead)> told)
     {
         public readonly Router Router = new(account, new Courier("", store), store, () => routes, find, terminal, (_, m) => typed.Add(m)) { Warn = (_, text, why) => told.Add((text, why is not null)) };

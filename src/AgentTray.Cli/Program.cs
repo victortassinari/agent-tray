@@ -216,7 +216,8 @@ try
             return Print(r, () => { foreach (var c in r.Recent!) Console.WriteLine($"{c.SessionId}  {c.At:yyyy-MM-dd HH:mm}  {c.Title}  ({c.Folder})"); });
         }
         case "hide" when args.Contains("--all"): return Print(await Ask(new() { Command = "hide-all" }));
-        case "show" or "hide" or "close" or "forget": return Print(await Ask(new() { Command = args[0], Id = Needs(1) }));
+        case "close": { var r = await Ask(new() { Command = "close", Id = Needs(1) }); return Print(r, r.Text is { } more ? () => Console.WriteLine(more) : null); }
+        case "show" or "hide" or "forget": return Print(await Ask(new() { Command = args[0], Id = Needs(1) }));
         case "attach":
         {
             var (exe, how) = Desktop.Current.AttachCommand(Needs(1)) ?? throw new ArgumentException(OperatingSystem.IsLinux() ? "This terminal is not open." : "Only on Linux. Here, use: atray show " + args[1]);

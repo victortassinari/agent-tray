@@ -9,6 +9,7 @@ public sealed partial class Hub : IDisposable
     private readonly Store _store;
     private readonly Terminals _terminals;
     private readonly Browsers _browsers;
+    private readonly Said _said;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _opening = new(1);
     private readonly CancellationTokenSource _end = new();
@@ -37,11 +38,16 @@ public sealed partial class Hub : IDisposable
 
     public Hub(Store store)
     {
-        (_store, _terminals, _browsers) = (store, new(store), new(store));
+        (_store, _terminals, _browsers, _said) = (store, new(store), new(store), new(store));
         _settings = Store.Read(SettingsFile, FileJson.Default.Settings);
         _saved = Store.Read(SavedFile, FileJson.Default.ListSavedSession);
         _open = Store.Read(OpenFile, FileJson.Default.OpenSnapshot);
-        _notices = new(store) { Send = (id, text) => new Courier(_settings.CourierFolder, _store).Warn(id, text), Readers = id => new Courier(_settings.CourierFolder, _store).Readers(id) };
+        _notices = new(store) { Send = async (id, text) =>
+        {
+            var gone = await new Courier(_settings.CourierFolder, _store).Warn(id, text);
+            if (gone && _store.Trail.Last(id, 1).FirstOrDefault()?.From is { Length: > 0 } from) _said.Add(from[(from.IndexOf('/') + 1)..], Texts.T("notice", "aviso"), text);
+            return gone;
+        }, Readers = id => new Courier(_settings.CourierFolder, _store).Readers(id) };
         _marks = new((state, ids) => new Courier(_settings.CourierFolder, _store).Mark(state, ids), store);
         _deliveries = new(store)
         {
@@ -56,6 +62,7 @@ public sealed partial class Hub : IDisposable
             Open = async id =>
             {
                 if (_restoring) return; // it is on its way
+                lock (_shutting) if (_shutting.Contains(id)) return; // the person is closing it
                 SavedSession? s;
                 lock (_lock) s = _saved.FirstOrDefault(x => x.Id == id);
                 if (s is null) { _deliveries!.Forget(id); return; }
@@ -74,7 +81,13 @@ public sealed partial class Hub : IDisposable
         _approvals = new(store)
         {
             Where = () => _settings.Approvals,
-            Send = (project, answers, text, urgent) => new Courier(_settings.CourierFolder, _store).Hand(project, _settings.Approvals?.Conversation, answers, text, urgent),
+            Send = async (project, answers, text, urgent) =>
+            {
+                var place = _settings.Approvals?.Conversation;
+                var how = await new Courier(_settings.CourierFolder, _store).Hand(project, place, answers, text, urgent);
+                if (how != Handover.Refused && place is not null) _said.Add(place, project, text);
+                return how;
+            },
             NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,
@@ -506,7 +519,11 @@ public sealed partial class Hub : IDisposable
                 if (!accounts.Contains(account) || !router.Key.StartsWith(courier.Folder + "|")) { router.Dispose(); _routers.Remove(account); }
             foreach (var account in accounts.Where(x => !_routers.ContainsKey(x)))
                 (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
-                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why) }).Start();
+                    (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) 
+                {
+                    Approval = _approvals.Take, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why), Before = _said.Before,
+                    Own = talk => { lock (_lock) return _agents.Values.Where(a => a.Config.Inbox is { Project.Length: > 0 } box && box.Conversation == talk).OrderByDescending(a => a.Config.Enabled).FirstOrDefault(); },
+                }).Start();
             foreach (var a in found.Values)
             {
                 a.Resembles(Namesake(a.Config.Name, a));
@@ -625,7 +642,7 @@ public sealed partial class Hub : IDisposable
             case "show": Reveal(r.Id!); await Show(r.Id!); return new();
             case "hide": HideTerminal(r.Id!); return new();
             case "hide-all": HideAll(); return new();
-            case "close": Reveal(r.Id!); Close(r.Id!); return new();
+            case "close": Reveal(r.Id!); return new() { Text = await Close(r.Id!, by?.Who ?? "") };
             case "open":
             {
                 var s = r.Session ?? throw new ArgumentException("session");
@@ -948,26 +965,46 @@ public sealed partial class Hub : IDisposable
             if (Desktop.Current.IsWindowVisible(w)) Desktop.Current.Hide(w);
     }
 
-    private void Close(string id)
+    /// <summary>The terminals that are closing because someone asked: nothing that waits for them opens them meanwhile.</summary>
+    private readonly HashSet<string> _shutting = [];
+
+    /// <summary>Returns when it is closed, or throws. What it was asked to do ends with it: a task in its queue would open it again. The text says what else will.</summary>
+    private async Task<string?> Close(string id, string by)
     {
-        if (WindowOf(id) is var w and not 0)
+        string queue;
+        lock (_lock) queue = _agents.TryGetValue(id, out var a) ? TerminalId(a) : id;
+        lock (_shutting) if (!_shutting.Add(queue)) throw new InvalidOperationException("It is already closing.");
+        try
         {
-            Desktop.Current.Close(w);
-            // Windows Terminal may not hear it, more so in a window that was never shown. And it may be asking something.
-            _ = Task.Run(async () =>
+            if (WindowOf(id) is var w and not 0)
             {
-                for (var i = 0; i < 3; i++)
-                {
-                    await Task.Delay(3000);
-                    if (_end.IsCancellationRequested || !Desktop.Current.IsWindow(w)) return;
-                    if (Desktop.Current.HasScreen) Desktop.Current.Show(w);
-                    await Task.Delay(500);
-                    Desktop.Current.Close(w);
-                }
-            });
+                if (!await Shut(() => Desktop.Current.IsWindow(w), () => Desktop.Current.Close(w), () => { if (Desktop.Current.HasScreen) Desktop.Current.Show(w); }, TimeSpan.FromSeconds(3)))
+                    throw new InvalidOperationException("It is still open: its window did not close. It may be asking something. See it with: atray show " + id);
+            }
+            else
+            {
+                lock (_lock) if (!_saved.Any(s => s.Id == id) || LiveBy(id) is not null) throw new InvalidOperationException("Close this one in its own window.");
+                if (IsAsleep(id)) lock (_lock) { foreach (var s in _saved.Where(s => s.Id == id)) s.Asleep = false; SaveSaved(); }
+            }
+            return _deliveries.Closed(queue, by) is var n and > 0 ? $"ok, but it opens again by itself, hidden: {n} {(n == 1 ? "message" : "messages")} of a conversation still without an answer" : null;
         }
-        else if (IsAsleep(id)) lock (_lock) { foreach (var s in _saved.Where(s => s.Id == id)) s.Asleep = false; SaveSaved(); }
-        else throw new InvalidOperationException("Close this one in its own window.");
+        finally { lock (_shutting) _shutting.Remove(queue); }
+    }
+
+    /// <summary>Windows Terminal may not hear it, more so in a window that was never shown. And it may be asking something: then it is shown, and asked again.</summary>
+    internal static async Task<bool> Shut(Func<bool> open, Action close, Action show, TimeSpan wait)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            if (i > 0) { show(); await Task.Delay(wait / 6); }
+            close();
+            for (var j = 0; j < 30; j++)
+            {
+                if (!open()) return true;
+                await Task.Delay(wait / 30);
+            }
+        }
+        return !open();
     }
 
     private (string Key, BrowserConfig Config) BrowserOf(string id)

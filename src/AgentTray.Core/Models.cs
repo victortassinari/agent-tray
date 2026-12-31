@@ -400,6 +400,7 @@ public sealed class Response
 [JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(DeliveryState))]
 [JsonSerializable(typeof(List<Notice>))]
+[JsonSerializable(typeof(List<SaidNotice>))]
 public sealed partial class FileJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

@@ -360,6 +360,10 @@ public sealed class Inbox(Agent agent, Courier courier, Store store) : Listener(
 public sealed class Router(string account, Courier courier, Store store, Func<List<RouteConfig>> routes, Func<string, Agent?> find, Func<string, SavedSession?> terminal, Action<string, QueuedMessage> deliver) : Listener($"{courier.Folder}|{account}", courier, store)
 {
     private readonly Store _store = store;
+    /// <summary>The agent that has this as its own conversation. It listens under its own name, so what quotes Agent Tray comes only here.</summary>
+    internal Func<string, Agent?> Own { get; init; } = _ => null;
+    /// <summary>What goes before a message that quotes a notice of Agent Tray: the conversation, and what the notice was signed with.</summary>
+    internal Func<string, string?, string> Before { get; init; } = (_, _) => "";
     protected override string[] Arguments => ["--agent", "Agent Tray", "--project", "routes", "listen", "--account", account];
 
     /// <summary>
@@ -388,13 +392,24 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
             if (!tell || !unlessRead) Mark(m, "dropped", null, why);
             if (tell) Warn(m, notice!, unlessRead ? why : null);
         }
-        if (Choose(account, routes(), m) is not { } route) { Left(m.For is null ? "no route" : $"no route, and it is for \"{m.For}\"", Notices.Nobody, true); return Task.CompletedTask; }
+        var ours = Approvals.Signature.Equals(m.For, StringComparison.OrdinalIgnoreCase);
+        var route = Choose(account, routes(), m);
+        if (route is null && ours && m.Authority != "guest" && Own(m.Conversation) is { } host)
+        {
+            if (!host.Config.Enabled) { Left($"{host.Id} is turned off", Notices.Off(host.Config.Name)); return Task.CompletedTask; }
+            Mark(m, "routed", host.Id, "it quotes a notice of Agent Tray, and this is its own conversation");
+            m.Message.Text = Before(m.Conversation, m.Project) + m.Message.Text;
+            Give(host, m); // without where it is from, as all that comes in its own conversation
+            return Task.CompletedTask;
+        }
+        if (route is null) { Left(m.For is null ? "no route" : $"no route, and it is for \"{m.For}\"", Notices.Nobody, true); return Task.CompletedTask; }
         m.Message.From = $"{account}/{m.Conversation}";
         if (!m.IsFor(find(route.Agent)?.Config.Name ?? terminal(route.Agent)?.Name))
         {
             Mark(m, "routed", route.Agent, $"it quotes or calls \"{m.For}\", and {route.Agent} answers there");
+            if (ours) m.Message.Text = Before(m.Conversation, m.Project) + m.Message.Text;
             // The session in a terminal also writes by itself, with the name of its CLI and the folder as the project. Who quotes that is talking to it.
-            if (terminal(route.Agent) is not { } own || !Path.GetFileName(own.Folder.TrimEnd('/', '\\')).Equals(m.Project, StringComparison.OrdinalIgnoreCase))
+            else if (terminal(route.Agent) is not { } own || !Path.GetFileName(own.Folder.TrimEnd('/', '\\')).Equals(m.Project, StringComparison.OrdinalIgnoreCase))
                 m.Message.Text = $"[Agent Tray: this quotes or calls {Deliveries.Quoted(m.For!)}, which is not your name. You answer this conversation, so it is yours: take care of it. Only if it is clearly the answer to something that another program asked, leave it to that one and answer [silent].] {m.Message.Text}";
         }
         if (terminal(route.Agent) is { } t)
