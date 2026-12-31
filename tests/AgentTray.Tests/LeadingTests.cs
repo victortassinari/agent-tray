@@ -334,6 +334,24 @@ public sealed class LeadingTests : IDisposable
         Assert.Equal(before, File.ReadAllText(file)); // it only reads
     }
 
+    [Theory]
+    [InlineData("safe", "", null, "safe"), InlineData("full", "", null, "full"), InlineData("full", "auto", null, "auto"), InlineData("full", "safe", "full", "safe")]
+    [InlineData("full", "", "full", "full"), InlineData("full", "", "auto", "auto"), InlineData("full", "", "safe", "safe"), InlineData("auto", "", "full", "auto"), InlineData("nonsense", "", null, "safe")]
+    public void A_new_terminal_gets_what_the_owner_chose_up_to_who_opens_it(string chosen, string asked, string? most, string permission) =>
+        Assert.Equal(permission, Hub.Born(new() { TerminalPermission = chosen }, asked, most));
+
+    [Fact]
+    public async Task Only_who_has_it_changes_what_new_terminals_may_do()
+    {
+        var hub = await MakeHub();
+        var s = JsonSerializer.Deserialize(JsonSerializer.Serialize(hub.Settings, FileJson.Default.Settings), FileJson.Default.Settings)!;
+        s.TerminalPermission = "full";
+        Assert.Contains("Only the owner", (await hub.Handle(new() { Command = "settings", FromAgent = "auto", Settings = s })).Error);
+        Assert.Equal("safe", hub.Settings.TerminalPermission);
+        Assert.True((await hub.Handle(new() { Command = "settings", Settings = s })).Ok);
+        Assert.Equal("full", hub.Settings.TerminalPermission);
+    }
+
     [Fact]
     public async Task An_agent_gives_no_more_than_it_has()
     {

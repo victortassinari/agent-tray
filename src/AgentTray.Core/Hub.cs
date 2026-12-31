@@ -610,6 +610,10 @@ public sealed partial class Hub : IDisposable
         catch (Exception e) { _store.Log($"retry: {e.Message}"); }
     }
 
+    /// <summary>What a new terminal may do: what was asked, or else what the owner chose for all, up to what who opens it has.</summary>
+    internal static string Born(Settings settings, string asked, string? most) => asked.Length > 0 ? Permissions.Clean(asked)
+        : most is not null && Permissions.Rank(most) < Permissions.Rank(settings.TerminalPermission) ? Permissions.Clean(most) : Permissions.Clean(settings.TerminalPermission);
+
     /// <summary>The person said yes to the folders that they open. One that an agent chose may have settings and hooks that nobody looked at, so that question waits for the owner.</summary>
     internal static bool Trusts(Settings settings, SavedSession s) => settings.TrustFolders && s is { Cli: "claude", Host: null, OpenedBy: null };
 
@@ -924,6 +928,7 @@ public sealed partial class Hub : IDisposable
             {
                 var s = r.Session ?? throw new ArgumentException("session");
                 _ = Cli.Get(s.Cli);
+                s.Permission = Born(_settings, s.Permission, by?.Permission);
                 s.Id = Store.NewId();
                 (s.OpenedBy, s.Asleep, s.Flags, s.Omitted, s.Blank) = (by?.Who, false, null, null, false);
                 if (by is not null)
@@ -1130,6 +1135,7 @@ public sealed partial class Hub : IDisposable
                     if ((_settings.Approvals?.Account, _settings.Approvals?.Conversation) != (place.Account, place.Conversation) && !(await new Courier(n2.CourierFolder, _store).Conversations()).Any(c => c.Account == place.Account && c.Alias == place.Conversation))
                         throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
                 }
+                n2.TerminalPermission = Permissions.Clean(n2.TerminalPermission);
                 n2.SummaryAt = n2.SummaryAt.Length == 0 ? "" : Agenda.Time(n2.SummaryAt) ?? throw new ArgumentException("The time of the summary is as 19:00.");
                 if (n2.SummaryAt.Length > 0 && n2.SummaryAt != _settings.SummaryAt && n2.Approvals is not { Conversation.Length: > 0 }) throw new ArgumentException("First choose the conversation of the approvals: the summary goes there.");
                 if (n2.ReceivedAfter is < 0 or > 3600) throw new ArgumentException("The time to say that a message arrived goes from 0 (never) to 3600 seconds.");

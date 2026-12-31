@@ -10,7 +10,7 @@ const string help = """
       atray start | quit                           starts it; ends it (hidden terminals are shown again)
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
-      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, summary, theme, language, startup
+      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, terminal-permission, summary, theme, language, startup
                                                written-questions on | off: Claude Code asks where you last spoke: at the screen, or in the conversation
                                                received on | off | <seconds>: "I got it", said to who waits in a conversation
                                                    hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
@@ -201,7 +201,7 @@ try
                 Session = new()
                 {
                     Folder = Option("--host") is null ? Path.GetFullPath(args.Length > 1 && !args[1].StartsWith("--") ? args[1] : ".") : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
-                    Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"), Hibernates = !args.Contains("--keep-open"),
+                    Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? "", SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"), Hibernates = !args.Contains("--keep-open"),
                 },
             }));
         case "send": return Print(await Ask(new() { Command = "send", Id = Needs(1), Text = Words(2) }));
@@ -387,6 +387,7 @@ try
                 case "hibernate": s.HibernateAfter = value == "off" ? 0 : value == "on" ? new Settings().HibernateAfter : int.TryParse(value, out var minutes) ? minutes : throw new ArgumentException("Use on, off or a number of minutes."); break;
                 case "open-hidden": s.OpenHidden = OnOff(value); break;
                 case "trust-folders": s.TrustFolders = OnOff(value); break;
+                case "terminal-permission": s.TerminalPermission = Permission(value)!; break;
                 case "written-questions": s.WrittenQuestions = OnOff(value); break;
                 case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;
                 case "received": s.ReceivedAfter = value == "off" ? 0 : value == "on" ? new Settings().ReceivedAfter : int.TryParse(value, out var seconds) ? seconds : throw new ArgumentException("Use on, off or a number of seconds."); break;

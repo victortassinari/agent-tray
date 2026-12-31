@@ -1051,8 +1051,8 @@ public sealed class Agent
 
         With `atray` you can hand work to other CLIs, each one in its own terminal, that the owner can watch or take over at any time.
 
-        1. Open one in the folder of the project: `atray open <folder> --cli claude --name "Tests" --permission auto`. It prints the id. CLIs: claude, codex,
-           opencode, grok, qwen, agy. It stays in your group and cannot have more permission than you.
+        1. Open one in the folder of the project: `atray open <folder> --cli claude --name "Tests"`. It prints the id. CLIs: claude, codex,
+           opencode, grok, qwen, agy. It stays in your group and has the permission that the owner chose for new terminals, never more than yours; `--permission safe|auto|full` asks for another.
         2. Give it a task: `atray send <id> "the task"`, or `atray send <id> -` to read a long one from standard input. Say what to do, where, how to check it and
            what to answer. Over 6000 characters, write a file in the project and send its path.
         3. End your turn. You are woken with its last answer when it ends, and also if it stops at a question. For something short, `atray wait <id>`.
