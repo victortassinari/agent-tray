@@ -178,7 +178,7 @@ internal sealed partial class Marks(Func<string, string[], Task> put, Store stor
             try { await put(state, ids); return; }
             catch (Exception e)
             {
-                if (i == 2) { store.Log($"mark {state} on {string.Join(", ", ids)}: {e.Message}"); return; }
+                if (i == 2 || e is CourierRefused) { store.Log($"mark {state} on {string.Join(", ", ids)}: {e.Message}"); return; }
                 await Task.Delay(TimeSpan.FromSeconds(1 + i * 4));
             }
     }

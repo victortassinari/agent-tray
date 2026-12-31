@@ -83,6 +83,8 @@ No message is left out in silence. When one reaches nobody, or gets no answer, t
 
 When the courier refuses the text of an answer, for example because it looks like it has a password, trying again is no use. A terminal gets the reason from `atray reply`, still
 owes the answer, and can write it in another way. For an agent, the conversation is told at once, the reason is in the history of the agent, and the answers behind it go out.
+The same goes for whatever will never work as it was asked, as a conversation that is no longer in the courier: it is tried once, and since that conversation cannot be told
+either, the record says `failed` and `untold`.
 
 The same notice goes to a conversation at most once every ten minutes. If the courier is off, it waits on disk for up to a day. Strangers who write to an account are not
 told: that is only in the record. An account without any route is not listened to. A message counts as delivered only after Agent Tray has it on disk: if it stops before

@@ -88,7 +88,7 @@ public sealed partial class Hub
         foreach (var one in new[] { text, brief })
         {
             var sent = false;
-            if (!await Until(async () => { sent = await send(one); return true; }, limit, step, end)) return false;
+            if (!await Until(async () => { try { sent = await send(one); } catch (CourierRefused) { /* as when it is false */ } return true; }, limit, step, end)) return false;
             if (sent) return true;
             store.Log(one == text ? "restore: the courier refused the text for the owner; a short one goes instead" : "restore: the courier refused the short text too");
         }
