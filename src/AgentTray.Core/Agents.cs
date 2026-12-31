@@ -789,8 +789,31 @@ public sealed class Agent
             : cli.RunService(config, File.Exists(Path.Combine(Folder, "AGENTS.md")) ? Store.ReadShared(Path.Combine(Folder, "AGENTS.md")) : Config.Description, prompt, session)
                 ?? throw new InvalidOperationException($"{cli.Label} cannot only talk: it was not proven that it stays away from the computer. For someone who may only read, or for other people, use Claude Code, Codex or opencode.");
         if (!OnlyTalks(permission)) c = cli.Streaming(c) ?? c;
+        if (!OnlyTalks(permission) && cli.Id == "claude")
+        {
+            Room.Enough(config.ExtraArgs, out var small);
+            if (small is { } n && _small != n) Note("info", Room.Raised(n));
+            _small = small;
+        }
         if (Approve is not null && !OnlyTalks(permission) && config.Permission != Permissions.Full) c = cli.Asking(c) ?? c;
         return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
+    }
+
+    /// <summary>The window that was too small, already said in the activity.</summary>
+    private long? _small;
+
+    /// <summary>The owner hears it at most once a week: it stays true until something is taken away.</summary>
+    private void Tight(long taken, long of)
+    {
+        lock (_lock)
+        {
+            if (DateTimeOffset.Now - _state.Tight < TimeSpan.FromDays(7)) return;
+            _state.Tight = DateTimeOffset.Now;
+            SaveOrLater();
+        }
+        var text = Room.Tight(Config.Name, taken, of);
+        Note("info", text);
+        Tell?.Invoke(text);
     }
 
     internal static string Personal(Cli cli, string file) => $"{cli.Label} always reads {file}, so other people could see what you wrote there. Empty that file, or use Claude Code for this agent.";
@@ -834,6 +857,7 @@ public sealed class Agent
             });
             string last = "", final = "";
             string? error = null;
+            var room = cli.Id == "claude" ? new Room(session is null, c.Args, prompt.Length) : null;
             var started = false;
             var settled = false;
             void Started()
@@ -861,6 +885,7 @@ public sealed class Agent
                 try
                 {
                     using var j = JsonDocument.Parse(line);
+                    if (room?.Take(j.RootElement) is { } most) Tight(most.Taken, most.Of);
                     if ((c.Asks || c.Streams) && questions.Take(j.RootElement)) { Started(); continue; }
                     if (c.Streams && Replayed(j.RootElement) is { } said)
                     {

@@ -191,7 +191,7 @@ public abstract class Cli
             Add(r, "--effort", a.Effort);
             Permission(r, a.Permission, true);
             if (!string.IsNullOrWhiteSpace(a.McpConfig)) { r.Add("--strict-mcp-config"); r.Add("--mcp-config=" + a.McpConfig); }
-            r.AddRange(a.ExtraArgs);
+            r.AddRange(Room.Enough(a.ExtraArgs, out _));
             return new(Exe, r, prompt);
         }
 

@@ -68,10 +68,14 @@ No error of a CLI goes to a conversation as it came: there it is said in plain w
 
 What fills a conversation, and what to do:
 
-- **A small window.** `--autocompact 100000` in `extraArgs` is the least that Claude Code takes, and part of it is reserve: in practice it summarizes at about 67,000 tokens.
-  Instructions, skills, tools and the summary itself may take more than that, and then a couple of images are enough. Use `200000` or more in an agent that sees images.
+- **A small window.** Of what `--autocompact` says in `extraArgs`, about 33,000 tokens are reserve: with `100000`, Claude Code summarizes at about 67,000. Instructions, skills,
+  tools and the summary itself may take all of that, and then it summarizes at every step. So Agent Tray runs an agent with `200000` at least, and says in its activity when it
+  raised the value. Without the option, the window is the one of the model.
 - **Images and long files.** Tell the agent, in its `AGENTS.md`, to open few images at a time and long files in parts.
 - **What comes with every request**: rules, skills, plugins and MCP servers that this agent does not use. `mcpConfig` loads only the servers it needs.
+
+When what comes with every request, or what is left after a summary, takes 60% or more of the room of a Claude Code agent, you hear it in the conversation of the approvals, at
+most once a week, and it is in the activity.
 
 The rules of your CLI for the whole computer, like `~/.claude/CLAUDE.md`, also apply.
 
