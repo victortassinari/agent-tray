@@ -305,17 +305,22 @@ internal sealed partial class Approvals(Store store)
                 var screen = Screen(l);
                 var q = l.Cli == "claude" ? ScreenQuestion.Read(screen) : null;
                 var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
-                var seen = q?.Print ?? c?.Print;
-                // One that is answered key by key is not told again by itself: something on it may move.
                 PendingCall? behind = null;
-                if (q is null && c is null && s.Told is null && (c = ScreenChoice.Keys(screen, l.Cli)) is not null && Waiting(l) is [var only] && only.Tool.Split("__") is ["mcp", var server, ..] && c.Text.Contains($"“{server}”"))
-                    try
-                    {
-                        // The form of a server shows only the beginning of what it would do. The record has all of it.
-                        c = ScreenChoice.Keys(screen, l.Cli, true)! with { Text = $"{c.Text}\n\n{Questions.Describe(only.Tool, only.Input)}" };
-                        behind = only;
-                    }
-                    catch (InvalidOperationException) { }
+                if (l.Cli == "claude" && q is null && c is null)
+                {
+                    // The form of a server shows only the beginning of what it would do. The record has all of it.
+                    string? all = null;
+                    if (Waiting(l) is [var only] && only.Tool.Split("__") is ["mcp", var server, ..] && screen.Contains($"MCP server “{server}” requests"))
+                        try { (all, behind) = (Questions.Describe(only.Tool, only.Input), only); } catch (InvalidOperationException) { }
+                    var form = ServerForm.Read(screen);
+                    // Opening its list decides nothing, and shows what there is to choose.
+                    if (form is { Closed: true, At: "field" } && s.Told is null && ScreenChoice.Keys(screen) is { } shut && await Task.Run(() => Choose(l, shut.Print, ScreenChoice.Opens))) form = ServerForm.Read(screen = Screen(l));
+                    c = form?.Asked(all);
+                    // One that is answered key by key is not told again by itself: something on it may move.
+                    if (c is null && s.Told is null && (c = ScreenChoice.Keys(screen, known: all is not null)) is not null && all is not null) c = c with { Text = $"{c.Text}\n\n{all}" };
+                    if (c is null) behind = null;
+                }
+                var seen = q?.Print ?? c?.Print;
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
                 (s.Open, s.Failed) = (null, null);

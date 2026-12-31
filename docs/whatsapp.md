@@ -174,10 +174,12 @@ What asks:
   again", "all future", auto mode) is only for the computer.
 - **Several questions, more than one answer, or an answer of your own**: write it, quoting the message or after the name (`kfm7 Alpha and Beta, in blue`). Agent Tray
   leaves the question on the screen and types your answer. The same for a plan: what you write is what to change in it, and does not approve it.
-- **Any other screen of Claude Code that waits for a key**, as the form of an MCP server: it arrives as it is, and each number presses one key (Enter, the arrows,
-  Space). After each one the screen comes again. What the form cuts comes whole from the
-  record of the conversation. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the
-  trust in a folder or a sign in: then only the arrows and Esc work from there.
+- **What an MCP server asks before it does something**, as whether an e-mail may go: it arrives with all of what would be done, taken from the record of the conversation
+  when the screen cuts it, and with **Accept** and **Decline** as numbers. If there is something to choose, as "just this once", there is one Accept for each. One that is
+  not only for this time stays for the computer. As everywhere here, only `owner` answers, and never with a forwarded message.
+- **Any other screen of Claude Code that waits for a key**: it arrives as it is, and each number presses one key (Enter, the arrows, Space). After each one the screen
+  comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the trust in a folder or a sign in:
+  then only the arrows and Esc work from there.
 - **Codex and Qwen Code terminals**, when they ask to run a command that fits the screen. For anything else they ask, from here you can only leave it.
 - **opencode, Grok and Antigravity terminals** only warn, with what the screen shows: it is not certain there which button is marked, or that nothing was cut.
 - **Terminals on another computer**, when all of it fits the screen.

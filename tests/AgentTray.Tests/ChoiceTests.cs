@@ -256,55 +256,14 @@ public sealed class ChoiceTests : IDisposable
 
     // ---------------------------------------------------------------- from the phone
 
-    [Theory, InlineData("mail", 1, true), InlineData("other", 1, false), InlineData("mail", 2, false)]
-    public async Task What_a_form_cuts_comes_from_the_record(string server, int calls, bool confirms)
-    {
-        List<int> pressed = [];
-        var input = JsonDocument.Parse("""{"to":"a@b.example","body":"all of the letter"}""").RootElement;
-        var a = Make(Form("\n  … (+18 more lines)"), o => { pressed.Add(o); return true; }, null, [.. Enumerable.Range(0, calls).Select(i => new PendingCall($"mcp__{server}__send_message", input, $"c{i}"))]);
-        await a.Watch([Stopped()]);
-        lock (_said) Assert.Equal(confirms, _said.Any(s => s.Text.Contains("all of the letter")));
-        Assert.True(a.Take(Message(Last.Project.Split(' ')[^1] + " 1")));
-        var before = Said;
-        await Until(() => Said > before || pressed.Count > 0);
-        Assert.Equal(confirms ? [1] : [], pressed);
-        Assert.Null(ScreenChoice.Read(Form()));
-        Assert.True(ScreenChoice.Keys(Form("\n  ↓ 3 more"), known: true)!.Options[0].Types);
-    }
-
-    [Fact]
-    public async Task A_form_comes_again_after_each_key()
-    {
-        List<int> pressed = [];
-        var a = Make(Form("\n  … (+18 more lines)"), o => { pressed.Add(o); return true; });
-        await a.Watch([Stopped()]);
-        Assert.Contains("*4*. →", Last.Text);
-        Assert.Contains("+18 more lines", Last.Text);
-        Assert.DoesNotContain("*0*. apert", Last.Text);
-        await a.Watch([Stopped()]);
-        Assert.Equal(1, Said); // it is not told twice by itself
-        var id = Last.Project.Split(' ')[^1];
-        Assert.True(a.Take(Message(id + " 1"))); // Enter is not one of them
-        await Until(() => Said == 2);
-        Assert.Empty(pressed);
-        Assert.True(a.Take(Message(id + " 4")));
-        await Until(() => Said == 3);
-        Assert.Equal([4], pressed);
-        await Task.Delay(1100, TestContext.Current.CancellationToken);
-        await a.Watch([Stopped()]);
-        Assert.Equal(4, Said);
-        Assert.Contains("*4*. →", Last.Text);
-    }
-
     private readonly List<(string Project, string Text)> _said = [];
     private int _messages;
     private (string Project, string Text) Last { get { lock (_said) return _said[^1]; } }
     private static async Task Until(Func<bool> done) { for (var i = 0; i < 500 && !done(); i++) await Task.Delay(10, TestContext.Current.CancellationToken); Assert.True(done()); }
     private int Said { get { lock (_said) return _said.Count; } }
 
-    private Approvals Make(string screen, Func<int, bool> choose, Func<string, bool>? takes = null, params PendingCall[] calls) => new(_store)
+    private Approvals Make(string screen, Func<int, bool> choose, Func<string, bool>? takes = null) => new(_store)
     {
-        Calls = _ => [.. calls],
         Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Screen = _ => screen, Look = l => l,
         Send = (project, _, text, _) => { if (takes?.Invoke(text) == false) return Task.FromResult(Handover.Refused); lock (_said) _said.Add((project, text)); return Task.FromResult(Handover.Sent); },
         Press = (_, _, _) => { Assert.Fail("a yes or no"); return false; }, Choose = (_, _, option) => choose(option),

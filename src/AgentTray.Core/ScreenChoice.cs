@@ -44,8 +44,8 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
 
     [GeneratedRegex(@"\s{3,}[↑↓]$")] private static partial Regex Scrolls();
     /// <summary>The window may change its width while the owner reads: the same words in other lines are the same question.</summary>
-    private static string Bare(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c != Secrets.Broken));
-    private static string PrintOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
+    internal static string Bare(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c != Secrets.Broken));
+    internal static string PrintOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
 
     public static ScreenChoice? Read(string screen, string cli = "claude") => cli == "claude" ? OfClaude(screen) : OfOther(cli, screen);
 
@@ -172,6 +172,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
 
     /// <summary>What each option presses, from 1.</summary>
     private static readonly string[] Pressed = ["Enter", "Up", "Down", "Right", "Space"];
+    internal const int Opens = 4;
 
     /// <summary>
     /// A question of Claude Code that is not a list that is known, as the form of a server: the owner sees the screen and says which key to press, and then sees it
@@ -188,7 +189,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
         var text = Blank().Replace(string.Join('\n', body.Select(l => Secrets.Unmarked(l))), "\n\n").TrimEnd();
         var marked = body.Where(l => l.TrimStart().StartsWith('❯')).ToList();
         var seen = top >= 0 && !(known ? marked : body).Any(Unseen().IsMatch) && !body.Any(l => More().IsMatch(l));
-        var confirms = seen && marked.Count == 1 && !body.Any(l => Permission().IsMatch(l) || Delicate().IsMatch(l)) && !marked.Any(l => new ChoiceOption(l, "", false).Marked().Lasts);
+        var confirms = seen && marked.Count == 1 && !body.Any(l => Permission().IsMatch(l) || Delicate().IsMatch(l)) && !body.Any(l => new ChoiceOption(l, "", false).Marked().Lasts);
         List<ChoiceOption> options = [new("Enter", "", !confirms), new("↑", "", false), new("↓", "", false), new("→", "", false), new(Texts.T("Space", "Espaço"), "", !confirms)];
         return new(text, options, true, 0, Texts.T("leave it", "sair"), PrintOf("keys\n" + text)) { Kind = ChoiceKind.Keys };
     }
@@ -199,6 +200,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     /// </summary>
     public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200, string cli = "claude", Action<string>? key = null)
     {
+        if (ServerForm.Read(screen()) is { } form && form.Print == print && option > 0) return key is not null && ServerForm.Answer(screen, key, print, option, pause);
         // Whether what was cut was shown is known by who asked.
         if (Keys(screen(), cli, true) is { } raw && raw.Print == print)
         {
@@ -206,6 +208,12 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
             if (option == 0) escape(); else key!(Pressed[option - 1]);
             for (var n = 0; n < 15; n++) { Thread.Sleep(pause); if (Keys(screen(), cli)?.Print != print) return true; }
             return option > 0; // a key may change nothing, as the arrow at the end of a list
+        }
+        if (option == 0 && ServerForm.Read(screen())?.Print == print)
+        {
+            escape();
+            for (var n = 0; n < 15; n++) { Thread.Sleep(pause); if (ServerForm.Read(screen())?.Print != print) return true; }
+            return false;
         }
         ScreenChoice? Same() => Read(screen(), cli) is { } q && q.Print == print ? q : null;
         for (var i = 0; i < 30; i++)
