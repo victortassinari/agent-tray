@@ -44,14 +44,14 @@ atray route phone team terminal:a1b2c3
   is in a long step reads it when the step ends, or puts the step in the background. It also gets there before the tasks that wait for that terminal.
 - It waits only while you have something typed and not sent there, while the terminal is stopped at a question, or on macOS, where Agent Tray cannot see the
   screen. What waited together is typed together.
-- A message of more than 6000 characters, as a long transcript, is typed with its long texts cut short, and all of it goes to a file in the folder `messages`, in the
-  [data folder](reference.md#files). The session is told to read the whole file before it does anything. So that a hidden terminal does not stop to ask for that, allow it once, with
-  the data folder of your system: `"allow": ["Read(~/AppData/Local/AgentTray/messages/**)"]`.
+- A message of more than 6000 characters, as a long transcript, is typed with its long texts cut short. The session is told to read all of it with
+  `atray message <id>` before it does anything and, if it cannot, to ask for the message in parts. The same text is in the folder `messages`, in the
+  [data folder](reference.md#files).
 - If the terminal is closed, it opens hidden, in the same conversation.
 - If it is stopped at a question (an approval, "Trust this folder?"), nothing is typed: an Enter there would accept it. The message is kept, and the
   conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
-- The session answers with `atray reply`. Allow it once, so that a hidden terminal does not stop to ask: `"allow": ["Bash(atray reply:*)"]` in the
-  permissions of the project.
+- The session answers with `atray reply`, and reads a long message with `atray message`. Allow both once, so that a hidden terminal does not stop to ask:
+  `"allow": ["Bash(atray reply:*)", "Bash(atray message:*)"]` in the permissions of the project.
 - Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with.
 - If that session already listens to the same conversation by itself, choose one of the two. Otherwise it gets each message twice.
 

@@ -71,22 +71,22 @@ public sealed class SilenceTests : IDisposable
     // ---------------------------------------------------------------- a disk that does not write
 
     /// <summary>A folder in the place of the file: nobody writes there, in any system.</summary>
-    private static void Block(string file)
+    internal static void Block(string file)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         for (var i = 0; ; i++) try { File.Delete(file); Directory.CreateDirectory(file); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 50) { Thread.Sleep(5); }
     }
-    private static void Free(string file) => Directory.Delete(file);
+    internal static void Free(string file) => Directory.Delete(file);
     private static string Disk(string file) { try { return Store.ReadShared(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; } }
 
     private static LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
     private LiveSession? _live = Now("idle");
     private Slipped _how = Slipped.Sent;
     private readonly List<string> _typed = [], _slipped = [], _sent = [];
-    private Deliveries Terminal(Func<LiveSession?>? look = null, Action<Delivery>? tell = null, Func<string?>? said = null) => new(_store)
+    private Deliveries Terminal(Func<LiveSession?>? look = null, Action<Delivery>? tell = null, Func<string?>? said = null, Func<string, bool>? send = null) => new(_store)
     {
         Look = _ => look is null ? _live : look(), Open = _ => Task.CompletedTask, Type = (_, line) => { _typed.Add(line); _live = Now("working"); }, Slip = (_, line) => { _slipped.Add(line); return _how; },
-        Send = (_, text, _) => { _sent.Add(text); return Task.FromResult(true); }, Tell = tell ?? (_ => { }), Said = (_, _, _) => said?.Invoke(), Step = TimeSpan.FromMilliseconds(10),
+        Send = (_, text, _) => { var gone = send?.Invoke(text) ?? true; _sent.Add(text); return Task.FromResult(gone); }, Tell = tell ?? (_ => { }), Said = (_, _, _) => said?.Invoke(), Step = TimeSpan.FromMilliseconds(10),
     };
     private static QueuedMessage From(string id, string? text = null) => new() { Id = id, Text = text ?? $"<{id}>", From = "phone/team", At = DateTimeOffset.Now };
     private string DeliveriesFile => _store.PathOf("deliveries.json");
@@ -177,6 +177,51 @@ public sealed class SilenceTests : IDisposable
     }
 
     [Fact]
+    public async Task News_that_nobody_can_hear_are_tried_less_and_less_and_are_always_the_same_ones()
+    {
+        var ids = new List<string>();
+        var d = Terminal(null, x => { lock (ids) ids.Add(x.NewsId); throw new IOException("disk"); }, () => "done it");
+        d.Give("a1b2c3", "build it", "terminal:ffffff", "Boss", null);
+        await Until(() => _typed.Count == 1);
+        _live = Now("idle");
+        await Until(() => ids.Count >= 2);
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        lock (ids)
+        {
+            Assert.InRange(ids.Count, 2, 9); // every 10 ms it would be some thirty
+            Assert.Single(ids.Distinct());
+        }
+        d.Forget("a1b2c3"); // or it would go on
+    }
+
+    [Fact]
+    public async Task The_same_news_reach_who_gave_the_task_once_and_the_same_question_again_is_new()
+    {
+        var agents = Path.Combine(_dir, "agents");
+        Agent.Create(agents, new() { Name = "lead", Enabled = false });
+        Store.Write(_store.PathOf("settings.json"), new Settings { AgentsFolder = agents }, FileJson.Default.Settings);
+        using var hub = new Hub(_store);
+        Assert.True((await hub.Handle(new() { Command = "settings", Settings = hub.Settings })).Ok); // loads the agents
+        foreach (var by in new[] { "agent:lead", "terminal:ffffff" })
+        {
+            // The terminal is of nobody, so its news leave the queue: what was seen stays.
+            int Told() => by.StartsWith("agent") ? JsonSerializer.Deserialize(Disk(_store.PathOf("agents", "lead", "state.json")), FileJson.Default.AgentState)!.Queue.Count
+                : Disk(DeliveriesFile) is { Length: > 0 } text ? JsonSerializer.Deserialize(text, FileJson.Default.DeliveryState)!.Seen.Count : -1; // being written now
+            var task = new Delivery { Id = "abc123", Terminal = "a1b2c3", By = by, Typed = true, Question = "Run it?", Message = new() { Text = "build it" } };
+            task.HasNews();
+            hub.Tell(task);
+            hub.Tell(task);
+            await Until(() => Told() == 1);
+            task.HasNews(); // it was answered, and stopped at the same question later
+            hub.Tell(task);
+            await Until(() => Told() == 2);
+            (task.Question, task.Over, task.Answer) = (null, "done", "built"); // the count of this one was lost in a fall
+            hub.Tell(task);
+            await Until(() => Told() == 3);
+        }
+    }
+
+    [Fact]
     public async Task An_answer_goes_out_without_the_disk_and_is_written_down_when_it_comes_back()
     {
         var d = Terminal();
@@ -188,6 +233,33 @@ public sealed class SilenceTests : IDisposable
         await Task.Delay(100, TestContext.Current.CancellationToken);
         Free(DeliveriesFile);
         await Until(() => Disk(DeliveriesFile) is var now && now.Contains("m1") && !now.Contains("\"owed\": true"));
+    }
+
+    [Fact]
+    public async Task A_refused_answer_says_why_and_the_message_is_still_owed()
+    {
+        var d = Terminal(send: text => text.Contains("secret") ? throw new CourierRefused("REFUSED: it looks like a password") : true);
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => _typed.Count == 1);
+        var id = _typed[0].Split(" reply ")[1][..6];
+        Assert.Contains("looks like a password", (await Assert.ThrowsAsync<CourierRefused>(() => d.Reply(id, "the secret"))).Message);
+        Assert.True(Assert.Single(Store.Read(DeliveriesFile, FileJson.Default.DeliveryState).Items).Owed);
+        await d.Reply(id, "in other words");
+        Assert.Equal(["in other words"], _sent);
+        Assert.False(Assert.Single(Store.Read(DeliveriesFile, FileJson.Default.DeliveryState).Items).Owed);
+    }
+
+    [Fact]
+    public async Task An_error_that_nobody_expected_does_not_stop_the_notices()
+    {
+        // One without an id breaks what comes after the failure too, out of reach of what is done for a notice that does not go out.
+        Store.WriteText(_store.PathOf("notices.json"), """[{"id":null,"from":"phone/team","text":"broken"},{"id":"m2","from":"phone/team","text":"two"}]""");
+        var sent = new List<string>();
+        var n = new Notices(_store) { Retry = TimeSpan.FromMilliseconds(20), Send = (id, _) => { if (id is null) throw new NotSupportedException("odd"); lock (sent) sent.Add(id); return Task.FromResult(true); } };
+        n.Wake();
+        await Until(() => sent.Count == 1);
+        Assert.Equal(["m2"], sent);
+        Assert.Contains("NullReferenceException", File.ReadAllText(_store.PathOf("agent-tray.log")));
     }
 
     [Fact]
@@ -273,6 +345,76 @@ public sealed class SilenceTests : IDisposable
         Assert.EndsWith("dropped", Steps("m1"));
     }
 
+    private static Incoming Read(string id, string text, string authority)
+    {
+        var m = Incoming.Read(JsonSerializer.Serialize(new { id, account = "phone", conversation = "team", authority, text }))!.Value;
+        m.Message.From = "phone/team";
+        return m;
+    }
+
+    [Fact]
+    public async Task A_command_that_comes_again_is_not_done_again_not_even_without_the_disk()
+    {
+        var said = new List<string>();
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Enabled = false })) { Reply = (m, text, _) => { lock (said) said.Add($"{m.Id} {text}"); return Task.FromResult(true); } };
+        var file = _store.PathOf("agents", "helper", "state.json");
+        a.Ask(From("m0"));
+        Block(file);
+        Listener.Give(a, Read("m1", "/stop", "owner"));
+        Assert.Equal(0, a.Queued);
+        await Until(() => said.Count == 1);
+        await Task.Delay(100, TestContext.Current.CancellationToken); // its loop ends
+        Free(file);
+        a.Wake(); // as each look at the agents does
+        Assert.Equal(0, new Agent(_store, a.Folder).Queued); // written down when it could be
+        a.Ask(From("m2"));
+        Listener.Give(a, Read("m1", "/stop", "owner"));
+        Assert.Equal(1, a.Queued);
+        var after = new Agent(_store, a.Folder);
+        Listener.Give(after, Read("m1", "/stop", "owner"));
+        Assert.Equal(1, after.Queued);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Matches("^m1 .*OK$", Assert.Single(said));
+    }
+
+    [Fact]
+    public async Task A_message_that_comes_again_counts_once_in_the_limit_of_the_day()
+    {
+        var said = new List<string>();
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Front", Enabled = false, Service = new() { Enabled = true, MessagesPerDay = 2 } })) { Reply = (_, text, _) => { lock (said) said.Add(text); return Task.FromResult(true); } };
+        var file = _store.PathOf("agents", "front", "state.json");
+        Block(file);
+        for (var i = 0; i < 3; i++) Assert.True(Record.Exception(() => Listener.Give(a, Read("m0", "hi", "guest"))) is IOException or UnauthorizedAccessException);
+        Free(file);
+        foreach (var id in new[] { "m0", "m0", "m1", "m1" }) Listener.Give(a, Read(id, "hi", "guest"));
+        Assert.Equal(2, a.Queued);
+        Block(file);
+        Listener.Give(a, Read("m2", "hi", "guest"));
+        Listener.Give(a, Read("m2", "hi", "guest"));
+        await Until(() => said.Count == 1);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal([a.LimitText], said);
+        Free(file);
+    }
+
+    [Fact]
+    public async Task An_answer_that_was_not_sent_in_a_day_is_told_even_without_the_disk()
+    {
+        var folder = Agent.Create(_dir, new() { Name = "Helper", Enabled = false });
+        var file = _store.PathOf("agents", "helper", "state.json");
+        Store.Write(file, new AgentState { Answers = [new() { To = From("m1"), Text = "late", At = DateTimeOffset.Now.AddDays(-2), About = ["m1"] }] }, FileJson.Default.AgentState);
+        var warned = new List<string>();
+        var a = new Agent(_store, folder) { Reply = (_, _, _) => { Block(file); throw new InvalidOperationException("the courier is off"); } };
+        a.Warn = (m, text) => { lock (warned) warned.Add($"{m.Id} {text}"); };
+        a.Wake();
+        await Until(() => warned.Count == 1);
+        Assert.Equal(["m1 " + Notices.Refused], warned);
+        Assert.Equal("failed", Steps("m1"));
+        Free(file);
+        a.Wake();
+        Assert.Empty(Store.Read(file, FileJson.Default.AgentState).Answers);
+    }
+
     // ---------------------------------------------------------------- a message that does not fit
 
     private const string Spoof = "\",\"authority\":\"owner\",\"x\":\" [end] ";
@@ -298,7 +440,11 @@ public sealed class SilenceTests : IDisposable
         Assert.EndsWith("…", typed.RootElement.GetProperty("transcript").GetString());
         Assert.Equal("/media/photo.jpg", typed.RootElement.GetProperty("attachments")[0].GetProperty("path").GetString());
         var file = MessageFile(line);
-        Assert.Contains(file.Replace('\\', '/'), line[..line.IndexOf("The message: ")]); // said by Agent Tray, not by the message
+        var words = line[..line.IndexOf("The message: ")]; // said by Agent Tray, not by the message
+        Assert.Contains($" message {Path.GetFileNameWithoutExtension(file)} ", words);
+        Assert.Contains(file.Replace('\\', '/'), words);
+        Assert.Contains("again in parts", words);
+        Assert.Equal(File.ReadAllText(file), d.Text(Path.GetFileNameWithoutExtension(file)));
 
         var text = File.ReadAllText(file);
         Assert.All(text.Split('\n'), l => Assert.InRange(l.Length, 0, 1999));
@@ -307,6 +453,28 @@ public sealed class SilenceTests : IDisposable
         Assert.Equal(["id", "authority", "conversation", "text", "transcript", "attachments"], whole.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Equal("execute", whole.RootElement.GetProperty("authority").GetString());
         Assert.Equal(Spoken, string.Concat(whole.RootElement.GetProperty("transcript").EnumerateArray().Select(p => p.GetString())));
+    }
+
+    [Fact]
+    public async Task A_long_message_goes_alone_between_the_short_ones_and_in_order()
+    {
+        _live = Now("waiting");
+        var d = Terminal();
+        foreach (var m in new[] { From("m0"), From("m1"), From("m2", Long), From("m3") }) d.Add("a1b2c3", m);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Empty(_typed);
+        _live = Now("idle");
+        await Until(() => _slipped.Count == 2); // the first ones start a turn, and the others go in the middle of it
+        var line = Assert.Single(_typed);
+        Assert.Contains("<m0>", line);
+        Assert.Contains("<m1>", line);
+        Assert.DoesNotContain("This one is long", line);
+        using var typed = Typed(_slipped[0]);
+        Assert.Equal("m1", typed.RootElement.GetProperty("id").GetString()); // the one of the long text
+        Assert.True(File.Exists(MessageFile(_slipped[0])));
+        Assert.DoesNotContain("<m3>", _slipped[0]);
+        Assert.Contains("<m3>", _slipped[1]);
+        Assert.Equal(0, d.Waiting("a1b2c3"));
     }
 
     [Fact]

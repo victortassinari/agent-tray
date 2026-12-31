@@ -537,7 +537,7 @@ public sealed partial class Hub : IDisposable
             var by = CallerOf(r, caller);
             if (by is not null) Allow(by, r);
             var response = await Do(r, by);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "task" or "peek")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "task" or "peek" or "message")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -629,6 +629,7 @@ public sealed partial class Hub : IDisposable
                 return new() { Screen = Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) is { Length: > 0 } text ? text : throw new InvalidOperationException("Its screen cannot be read here. See it with: atray show " + r.Id) };
             }
             case "messages": return new() { Steps = _store.Trail.Last(r.Text, r.Flag ? 1000 : 20) };
+            case "message": return new() { Text = _deliveries.Text(r.Id ?? "") };
             case "reply": await _deliveries.Reply(r.Id!, r.Text ?? ""); return new();
             case "models":
             {

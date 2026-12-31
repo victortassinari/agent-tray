@@ -267,6 +267,30 @@ public sealed class LeadingTests : IDisposable
     }
 
     [Fact]
+    public async Task All_of_a_message_is_read_by_its_terminal_and_by_who_may_see_it()
+    {
+        var spoken = string.Join(" ", Enumerable.Range(0, 3000).Select(i => $"word{i}"));
+        Delivery Of(string id, string text, string? by = null) => new() { Id = id, Terminal = "aaaaa3", Typed = true, Over = "done", By = by, Message = new() { Id = "m" + id, From = "phone/team", Text = text } };
+        var file = _store.PathOf("deliveries.json");
+        Store.Write(file, new DeliveryState { Items = [Of("b1b2c3", JsonSerializer.Serialize(new { id = "m1", authority = "owner", transcript = spoken })), Of("b1b2c4", "a task", "agent:x")] }, FileJson.Default.DeliveryState);
+        var before = File.ReadAllText(file);
+        var hub = await MakeHub();
+        Task<Response> Ask(string id, string? agent = null, string? terminal = null) => hub.Handle(new() { Command = "message", Id = id, FromAgent = agent, FromTerminal = terminal });
+        foreach (var r in new[] { await Ask("b1b2c3"), await Ask("b1b2c3", terminal: "aaaaa3"), await Ask("b1b2c3", "full") })
+        {
+            Assert.Null(r.Error);
+            using var j = JsonDocument.Parse(r.Text!);
+            Assert.Equal("owner", j.RootElement.GetProperty("authority").GetString());
+            Assert.Equal(spoken, string.Concat(j.RootElement.GetProperty("transcript").EnumerateArray().Select(p => p.GetString())));
+        }
+        Assert.Contains("may do more", (await Ask("b1b2c3", "auto")).Error);
+        Assert.Contains("may do more", (await Ask("b1b2c3", terminal: "aaaaa2")).Error);
+        Assert.Contains("There is no message zzzzzz", (await Ask("zzzzzz")).Error);
+        Assert.Contains("There is no message", (await Ask("b1b2c4")).Error); // a task is not one
+        Assert.Equal(before, File.ReadAllText(file)); // it only reads
+    }
+
+    [Fact]
     public async Task An_agent_gives_no_more_than_it_has()
     {
         var hub = await MakeHub();

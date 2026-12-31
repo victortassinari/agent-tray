@@ -98,6 +98,12 @@ public sealed partial class Hub
         {
             case "open": Needs(Permissions.Clean(r.Session?.Permission), "This terminal"); break;
             case "send" or "task" or "peek" or "show" or "hide" or "close" or "forget": Terminal(r.Id ?? ""); break;
+            // What someone wrote to a terminal is seen by that terminal, and by who could see its screen.
+            case "message" when _deliveries.TerminalOfMessage(r.Id ?? "") is { } its:
+                bool own;
+                lock (_lock) own = by.Who == "terminal:" + its || LiveBy(its) is { } here && by.Who == "terminal:" + IdOf(here);
+                if (!own) Terminal(its);
+                break;
             case "save": Terminal(r.Id ?? ""); if (r.Session?.Permission is { Length: > 0 } p) Needs(p, "This terminal"); break;
             case "create-agent": Agent(r.Agent); break;
             case "save-agent": Needs(AgentOf(r.Id ?? "").Reach, "This agent"); Agent(r.Agent); break;
@@ -120,20 +126,20 @@ public sealed partial class Hub
     }
 
     /// <summary>Wakes who gave a task: it ended, or it is stopped at a question.</summary>
-    private void Tell(Delivery d)
+    internal void Tell(Delivery d)
     {
         if (d.By is not { Length: > 0 } by) return;
         string name;
         lock (_lock) name = _saved.FirstOrDefault(s => s.Id == d.Terminal)?.Name is { Length: > 0 } n ? n : d.Terminal;
         var (head, body, foot) = News(d, name);
         var id = by[(by.IndexOf(':') + 1)..];
-        if (by.StartsWith("terminal:")) { _deliveries.Note(id, $"{head} {Deliveries.Quoted(body)} {foot}"); return; }
+        if (by.StartsWith("terminal:")) { _deliveries.Note(id, $"{head} {Deliveries.Quoted(body)} {foot}", d.NewsId); return; }
         Agent? a;
         lock (_lock) a = _agents.GetValueOrDefault(id);
         var about = d.For;
         a?.Ask(new()
         {
-            Id = $"{d.Id}-{Guid.NewGuid():N}", Text = $"[Agent Tray] {head}\n{body}\n---\n{foot}", At = DateTimeOffset.Now,
+            Id = d.NewsId, Text = $"[Agent Tray] {head}\n{body}\n---\n{foot}", At = DateTimeOffset.Now,
             From = about?.From ?? "", Permission = about?.Permission, Reply = about?.Reply ?? false, Guest = about?.Guest ?? false, Answers = about?.Answers ?? about?.Id,
         });
         Changed?.Invoke();

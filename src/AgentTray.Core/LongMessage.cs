@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AgentTray.Core;
 
 /// <summary>
-/// A message of a conversation that does not fit in what is typed. All of it goes to a file, and what is typed is the same JSON with its long texts cut
+/// A message of a conversation that does not fit in what is typed. All of it goes to a file, which `atray message` also prints, and what is typed is the same JSON with its long texts cut
 /// short: who wrote it, what it may ask for and its attachments are always seen. In both it is still JSON, so what someone writes stays inside a text and
 /// cannot pass for a field.
 /// </summary>

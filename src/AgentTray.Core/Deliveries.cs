@@ -40,8 +40,13 @@ public sealed class Delivery
     public string? Question { get; set; }
     /// <summary>There is something that whoever gave it does not know yet.</summary>
     public bool News { get; set; }
+    /// <summary>How many times there was something new: the same question may come twice, and whoever gave it hears both.</summary>
+    public int Event { get; set; }
 
     internal string Batch => With ?? Id;
+    /// <summary>The same for what is told again, and another for what is new, also when the count was not written down before a fall.</summary>
+    internal string NewsId => $"{Id}-{Event}-{Store.KeyOf($"{View.State}\n{Question ?? Answer}")}";
+    internal void HasNews() => (News, Event) = (true, Event + 1);
     internal bool Running => By is not null && !Note && Typed && Over.Length == 0;
     internal TaskView View => new() { Id = Id, Terminal = Terminal, Text = Message.Text, Answer = Answer, Question = Question, State = Over.Length > 0 ? Over : Question is not null ? "asking" : !Typed ? "queued" : "working" };
 }
@@ -131,6 +136,15 @@ internal sealed class Deliveries
         return Line(d, Atray, mid, file);
     }
 
+    /// <summary>All of a message of a conversation, however long. It changes nothing.</summary>
+    internal string Text(string id)
+    {
+        lock (_lock) return LongMessage.Whole((_state.Items.FirstOrDefault(d => d.By is null && d.Id == id) ?? throw new ArgumentException($"There is no message {id}.")).Message.Text).Text;
+    }
+
+    /// <summary>The terminal that a message of a conversation went to.</summary>
+    internal string? TerminalOfMessage(string id) { lock (_lock) return _state.Items.FirstOrDefault(d => d.By is null && d.Id == id)?.Terminal; }
+
     private void Drop(IEnumerable<Delivery> gone)
     {
         foreach (var file in gone.Where(d => d.By is null).SelectMany(d => new[] { ".json", ".txt" }, (d, extension) => _store.PathOf(Folder, d.Id + extension)))
@@ -197,8 +211,16 @@ internal sealed class Deliveries
         return id;
     }
 
-    /// <summary>News for a terminal, about a task that it gave.</summary>
-    internal void Note(string terminal, string text) { lock (_lock) Put(new() { Terminal = terminal, By = "", Note = true, Message = new() { Text = text, At = DateTimeOffset.Now } }); Wake(); }
+    /// <summary>News for a terminal, about a task that it gave. The ones with the same <paramref name="once"/> are typed only once.</summary>
+    internal void Note(string terminal, string text, string? once = null)
+    {
+        lock (_lock)
+        {
+            if (once is not null && _state.Seen.Contains(once)) return;
+            Put(new() { Terminal = terminal, By = "", Note = true, Message = new() { Text = text, At = DateTimeOffset.Now } }, once);
+        }
+        Wake();
+    }
 
     private readonly Dictionary<string, DateTime> _awaited = [];
 
@@ -312,7 +334,7 @@ internal sealed class Deliveries
         if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
         if (d.By is not null) return $"[Agent Tray] {Tag(d)} from {d.Message.From}, who works for the owner of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes back to them by itself.) [end]";
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
-        var more = file is null ? "" : $"This one is long, and here is only the start of it: a text that ends in … goes on. All of it is in the file \"{file.Replace('\\', '/')}\", where a long text is a list of pieces to be joined. Read that whole file before you do anything about it. ";
+        var more = file is null ? "" : $"This one is long, and here is only the start of it: a text that ends in … goes on. Before you do anything about it, read all of it with: {atray} message {d.Id} (the same is in the file \"{file.Replace('\\', '/')}\"). There, a long text is a list of pieces to be joined. If you cannot read all of it, do not act on the start: answer that they should send it again in parts. ";
         var text = Plain(d);
         if (file is not null) text = LongMessage.Brief(text, Math.Max(Longest - Around("").Length, 1000));
         else if (text.Length > Longest) text = Agent.Short(text, Longest);
@@ -393,6 +415,9 @@ internal sealed class Deliveries
         }
     }
 
+    /// <summary>News that nobody heard, by their id: when they are told again, and how many times it was tried.</summary>
+    private readonly Dictionary<string, (DateTime At, int Tries)> _later = [];
+
     /// <summary>One look at all that waits. How long until the next one, or null when nothing is left.</summary>
     private async Task<TimeSpan?> Round()
     {
@@ -405,13 +430,20 @@ internal sealed class Deliveries
             // Until a task ends, nothing else is typed there: its answer would be mixed with another.
             // What was cut by a restart goes on first: until then, what it left halfway would pass for its answer.
             next = [.. _state.Items.Where(d => (!d.Typed || d.Running) && !_state.Cut.Any(c => c.Terminal == d.Terminal)).GroupBy(d => d.Terminal).Select(g => g.FirstOrDefault(d => d.Running) ?? g.First())];
-            news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow))];
-            if (next.Count == 0 && _state.Cut.Count == 0 && !_unsaved && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return null; }
+            news = [.. _state.Items.Where(d => d.News && (!_awaited.TryGetValue(d.Id, out var t) || t < DateTime.UtcNow) && (!_later.TryGetValue(d.NewsId, out var l) || l.At <= DateTime.UtcNow))];
+            if (next.Count == 0 && _state.Cut.Count == 0 && !_unsaved && !_state.Items.Any(d => d.News || d.Owed)) { _awaited.Clear(); _later.Clear(); _loop = System.Threading.Tasks.Task.CompletedTask; return null; }
             foreach (var d in news) d.News = false;
             if (news.Count > 0) SaveOrLater();
         }
         foreach (var d in news)
-            if (!await Safely(d.Terminal, () => { Tell(d); return System.Threading.Tasks.Task.CompletedTask; })) lock (_lock) { d.News = true; SaveOrLater(); } // nobody heard it
+        {
+            var id = d.NewsId;
+            if (await Safely(d.Terminal, () => { Tell(d); return System.Threading.Tasks.Task.CompletedTask; })) { _later.Remove(id); continue; }
+            // Nobody heard it. Each time it waits longer.
+            var tries = _later.GetValueOrDefault(id).Tries;
+            _later[id] = (DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(Step.Ticks << Math.Min(tries, 10), TimeSpan.FromMinutes(10).Ticks)), tries + 1);
+            lock (_lock) { d.News = true; SaveOrLater(); }
+        }
         await Receive();
         foreach (var d in next) await Safely(d.Terminal, () => d.Typed ? Follow(d) : Hand(d));
         return next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5;
@@ -559,7 +591,7 @@ internal sealed class Deliveries
         lock (_lock) { d.Told = d.Message.Received = true; SaveOrLater(); }
         if (d.By is null && live is null) Warn(d, Texts.T("⏸️ The terminal that answers here did not open. Your message is kept, and goes to it as soon as it opens.", "⏸️ O terminal que atende aqui não abriu. A sua mensagem está guardada e vai para ele assim que abrir."));
         else if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
-        else if (!d.Note) lock (_lock) { (d.Question, d.News) = (live is null ? "The terminal did not open." : Shown(live), true); SaveOrLater(); }
+        else if (!d.Note) lock (_lock) { d.Question = live is null ? "The terminal did not open." : Shown(live); d.HasNews(); SaveOrLater(); }
     }
 
     /// <summary>Whoever writes in a conversation is heard while the terminal works, even before a task that waits, or in the middle of one.</summary>
@@ -611,7 +643,7 @@ internal sealed class Deliveries
         }
         // It may be only that Agent Tray, or the computer, is starting again.
         else if (live is null) { if (Been(d.Terminal) > Patience) End(d, "closed", null); }
-        else if (d.Question is null && Been(d.Terminal) > (live.Status == "waiting" ? Attention : Patience)) lock (_lock) { (d.Question, d.News) = (Shown(live), true); SaveOrLater(); }
+        else if (d.Question is null && Been(d.Terminal) > (live.Status == "waiting" ? Attention : Patience)) lock (_lock) { d.Question = Shown(live); d.HasNews(); SaveOrLater(); }
         return System.Threading.Tasks.Task.CompletedTask;
     }
 
@@ -626,7 +658,7 @@ internal sealed class Deliveries
 
     private void End(Delivery d, string how, string? answer)
     {
-        lock (_lock) { (d.Over, d.Answer, d.Question, d.News) = (how, answer, null, true); SaveOrLater(); }
+        lock (_lock) { (d.Over, d.Answer, d.Question) = (how, answer, null); d.HasNews(); SaveOrLater(); }
         _since.Remove(d.Terminal);
         _calm.Remove(d.Terminal);
     }

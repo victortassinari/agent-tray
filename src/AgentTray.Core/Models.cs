@@ -375,6 +375,8 @@ public sealed class Response
     public List<Step>? Steps { get; set; }
     /// <summary>What a terminal shows.</summary>
     public string? Screen { get; set; }
+    /// <summary>All of a message.</summary>
+    public string? Text { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,
