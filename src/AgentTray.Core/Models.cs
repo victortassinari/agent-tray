@@ -319,6 +319,8 @@ public sealed class ItemView
     /// <summary>What is going on with the last task sent to it: see <see cref="TaskView"/>.</summary>
     public string? Task { get; set; }
     public int MemoryMb { get; set; }
+    /// <summary>When it got to this status, if that is known.</summary>
+    public DateTimeOffset? Since { get; set; }
 }
 
 public sealed class StateView

@@ -178,6 +178,27 @@ internal sealed class Deliveries
         lock (_lock) return _state.Cut.Any(c => c.Terminal == terminal) || _state.Items.Any(d => d.Terminal == terminal && (!d.Typed || d.Running || d.Owed || DateTime.UtcNow - d.At < Patience));
     }
 
+    /// <summary>
+    /// The owner stopped the terminal: nobody waits for an answer to the messages it had, nor to the ones in line, and it is not reminded of them. Whoever wrote
+    /// one in another conversation than <paramref name="by"/> is told. Tasks stay: who gave them hears how they ended.
+    /// </summary>
+    internal int Stopped(string terminal, string by)
+    {
+        List<Delivery> left;
+        lock (_lock)
+        {
+            left = [.. _state.Items.Where(d => d.Terminal == terminal && d.By is null && d.Waits)];
+            foreach (var d in left) d.Owed = false;
+            _state.Items.RemoveAll(d => left.Contains(d) && !d.Typed);
+            _state.Cut.RemoveAll(c => c.Terminal == terminal);
+            SaveOrLater();
+        }
+        Drop(left.Where(d => !d.Typed));
+        foreach (var d in left) Track(d, "failed", "the owner stopped the terminal before it answered");
+        foreach (var talk in left.Where(d => d.Message.From != by).GroupBy(d => d.Message.From)) Warn(talk.Last(), Notices.Stopped);
+        return left.Count(d => !d.Typed);
+    }
+
     internal int Waiting(string terminal) { lock (_lock) return _state.Items.Count(d => d.Terminal == terminal && !d.Typed); }
 
     /// <summary>On disk before this returns, or it throws and nothing of it stays here: it can be given again. False for a message that was already here.</summary>

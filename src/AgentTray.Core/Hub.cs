@@ -27,6 +27,7 @@ public sealed partial class Hub : IDisposable
     private readonly Notices _notices;
     private readonly Marks _marks;
     private readonly Approvals _approvals;
+    private readonly Orders _orders;
     private readonly Answers _answers = new();
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
     private bool _restoring = true;
@@ -89,6 +90,13 @@ public sealed partial class Hub : IDisposable
                 if (how != Handover.Refused && place is not null) _said.Add(place, project, text);
                 return how;
             },
+            SendButtons = async (project, text, urgent, buttons) =>
+            {
+                var place = _settings.Approvals?.Conversation;
+                var how = await new Courier(_settings.CourierFolder, _store).Hand(project, place, null, text, urgent, buttons);
+                if (how != Handover.Refused && place is not null) _said.Add(place, project, text);
+                return how;
+            },
             NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,
@@ -102,6 +110,13 @@ public sealed partial class Hub : IDisposable
                 if (await new Courier(_settings.CourierFolder, _store).Hand(Texts.T("approvals", "aprovacoes"), null, m.Message.Id, text, true) != Handover.Refused) _said.Add(m.Conversation, Texts.T("approvals", "aprovacoes"), text);
             },
         };
+        _orders = new(store)
+        {
+            Where = () => _settings.Approvals, Items = () => View().Items, Requests = () => _approvals.Open, Stop = StopNow,
+            Screen = id => Target(id).Live is { } l ? Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) : "",
+            TerminalAt = (account, talk) => { lock (_lock) return _settings.Routes.FirstOrDefault(r => r.Account == account && r.Conversation == talk && talk.Length > 0)?.Agent is { } to && to.StartsWith(Deliveries.Prefix) ? to[Deliveries.Prefix.Length..] : null; },
+            Reply = async (m, text) => await new Courier(_settings.CourierFolder, _store).Hand(Texts.T("orders", "comandos"), null, m.Message.Id, text, true),
+        };
         _inWriting = new(store)
         {
             Where = () => _settings.Approvals, Name = _approvals.Reserve,
@@ -111,7 +126,33 @@ public sealed partial class Hub : IDisposable
     }
 
     /// <summary>What the owner wrote decides something, or answers a question: no agent gets it.</summary>
-    private bool Decides(Incoming m) => _inWriting.Take(m) || _approvals.Take(m);
+    private bool Decides(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
+
+    /// <summary>Stops an agent, or ends the turn of a terminal, for the owner who wrote from <paramref name="from"/>.</summary>
+    private async Task<string> StopNow(ItemView i, string from)
+    {
+        if (i.Kind == "agent") return AgentOf(i.Id).Stop(by: from) ? Texts.T($"⏹️ {i.Name}: stopped.", $"⏹️ {i.Name}: parado.") : Texts.T($"💤 {i.Name} was not doing anything.", $"💤 {i.Name} não estava fazendo nada.");
+        LiveSession? Now() => Target(i.Id).Live is { } l ? l.Cli == "claude" && l.Remote is null ? l : _terminals.WithStatus(l) : null;
+        if (Now() is not { } live) return Texts.T($"💤 {i.Name} is closed.", $"💤 {i.Name} está fechado.");
+        if (live.Status == "waiting") return Texts.T($"✋ {i.Name} is stopped at a question, and not working. Answer the question first.", $"✋ {i.Name} está parado numa pergunta, e não trabalhando. Responda a pergunta primeiro.");
+        if (live.Status != "working") return Texts.T($"💤 {i.Name} was not doing anything.", $"💤 {i.Name} não estava fazendo nada.");
+        // Another Esc in one that already stopped does something else, so there is a second one only where the CLI asks for it.
+        for (var press = 0; press < (live.Cli == "opencode" ? 2 : 1); press++)
+        {
+            if (!Desktop.Current.Escape(_terminals.Find(live.TrayId ?? ""), live.Pid, live.Cli)) break;
+            for (var n = 0; n < (live.Cli == "opencode" && press == 0 ? 2 : 16); n++)
+            {
+                await Task.Delay(500);
+                if (Now() is { Status: "working" }) continue;
+                var dropped = _deliveries.Stopped(i.Id, from);
+                Changed?.Invoke();
+                _store.Log($"terminal {i.Id}: stopped by the owner{(from.Length > 0 ? " from the phone" : "")}");
+                return Texts.T($"⏹️ {i.Name}: stopped.", $"⏹️ {i.Name}: parado.") + (dropped > 0 ? Texts.T($" {dropped} messages in line were left out.", $" {dropped} mensagens da fila foram descartadas.") : "")
+                    + (_deliveries.Waiting(i.Id) is > 0 and var tasks ? Texts.T($" It still has {tasks} tasks in line, and goes on with them.", $" Ele ainda tem {tasks} tarefas na fila e segue com elas.") : "");
+            }
+        }
+        return Texts.T($"⚠️ I tried and could not stop {i.Name}. Look at its screen.", $"⚠️ Tentei e não consegui parar {i.Name}. Veja a tela dele.");
+    }
 
     private LiveSession? Again(LiveSession l) { lock (_lock) return (_live = _terminals.Scan()).FirstOrDefault(x => x.Pid == l.Pid && x.Started == l.Started); }
 
@@ -614,7 +655,7 @@ public sealed partial class Hub : IDisposable
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
                     Detail = a.Problem ?? box?.Problem ?? a.Warning ?? (a.Working ? a.Doing : a.Alike ?? a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
-                    HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
+                    Since = a.Since, HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
             var shown = new HashSet<LiveSession>();
@@ -643,7 +684,7 @@ public sealed partial class Hub : IDisposable
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
             Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Flags = s.Flags, Omitted = s.Omitted, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
-            Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
+            Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, Since = l is { StatusAt: > 0 } ? DateTimeOffset.FromUnixTimeMilliseconds(l.StatusAt) : null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
 
@@ -779,7 +820,9 @@ public sealed partial class Hub : IDisposable
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
                 AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = by is null ? r.Text : Asked(by, r.Text), By = by is null ? null : $"{by.Name} ({KindOf(by)})", At = DateTimeOffset.Now });
                 return new();
-            case "stop": AgentOf(r.Id!).Stop(); return new();
+            case "stop":
+                lock (_lock) if (_agents.TryGetValue(r.Id!, out var one)) { one.Stop(); return new(); }
+                return new() { Text = await StopNow(View().Items.FirstOrDefault(i => i.Kind == "terminal" && i.Id == Target(r.Id!).Session.Id) ?? throw new ArgumentException($"There is no terminal {r.Id}. See: atray list"), "") };
             case "new-conversation": AgentOf(r.Id!).NewConversation(); return new();
             case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Asked, Activity = a.Activity, Id = a.Folder, Text = a.AllWanted };
             case "create-agent":

@@ -49,6 +49,8 @@ public abstract class Desktop
     /// <summary>Chooses in the question with this print, from 1; 0 leaves it. False when it is not there anymore.</summary>
     public virtual bool Choose(nint window, int pid, string print, int option, string cli = "claude") => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
+    /// <summary>Presses Esc once in a CLI that is at work: that ends its turn. False when it is not at work, or its screen cannot be read.</summary>
+    public virtual bool Escape(nint window, int pid, string cli) => false;
     public abstract nint FindTerminal(string mark);
     /// <summary>The terminal window where this process runs, or 0.</summary>
     public abstract nint HostOf(int pid);
@@ -175,11 +177,13 @@ public sealed class WindowsDesktop : Desktop
 
     public override bool Retry(nint window, int pid) => Did("retry", pid);
 
+    public override bool Escape(nint window, int pid, string cli) => Did("escape", pid, cli);
+
     public override bool Trust(nint window, int pid) => Did("trust", pid);
 
-    private static bool Did(string what, int pid)
+    private static bool Did(string what, int pid, params string[] more)
     {
-        using var p = Helper(what, pid);
+        using var p = Helper(what, pid, more);
         if (p.WaitForExit(10_000)) return p.ExitCode == 0;
         p.Kill();
         return false;

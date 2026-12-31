@@ -142,6 +142,8 @@ person and the conversation, the agent or terminal that asked, or someone at the
   name and without quoting, approves nothing and goes to the agent of the conversation as any other message.
 - With the name written, it works from **any conversation** connected here, and the confirmation comes back there without saying what it was. Quoting only works in the
   conversation of the approvals.
+- On Telegram, with a courier that knows them, the message has buttons: **Approve**, **Deny**, or one for each option of a list. Touching one is the same as writing that
+  answer, and counts only for whom the courier recognizes as the owner. On WhatsApp, and with an older courier, the text is the same, without buttons.
 - **Only `owner` decides.** People with `execute` or `read` get a refusal, and the request goes on waiting. Voice messages do not count.
 - A name is good for one answer, to that request. It approves that one time: never "do not ask again".
 - A long request comes in several messages, and only the last one has the name that approves it. The others have another name, that is only good to deny: a yes to one of
@@ -232,6 +234,19 @@ When an agent answers the conversation, Agent Tray takes care of these itself, f
 | `/status` | what it is doing and how many messages wait |
 | `/stop` | stops it and clears the queue; from someone who is not the owner, only what came from that conversation |
 | `/new` | the next message starts a new conversation |
+
+`/status` and `/stop` also work in a conversation that a terminal answers. There only the owner stops it: it is Esc in the terminal, after reading its screen again, and
+never at a question, where Esc would be an answer. It stays open, and the messages that waited for it are left out. Not on macOS yet. `/new` has no use there.
+
+These are only for the `owner`, and only in the conversation of [the approvals](#approving-from-the-phone), because they show what is on the computer. No model reads them:
+
+| | |
+| --- | --- |
+| `/panel` or `/painel` | who waits for you, who works and for how long, who is free |
+| `/screen shop` or `/tela shop` | the end of the screen of that terminal, without passwords; `/screen shop 60` shows 60 lines, up to 80 |
+| `/stop shop` | stops that agent or terminal |
+
+The name may be a part of it, or the id. When it fits more than one, nothing is done and you see the ids.
 
 ## Who can ask for what
 

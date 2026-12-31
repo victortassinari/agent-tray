@@ -128,6 +128,8 @@ public sealed class Agent
     }
     /// <summary>What it may do, with what its own options for the CLI give it.</summary>
     internal string Reach => Permissions.Most(Config.Permission, Hub.PermissionOf(Config.ExtraArgs));
+    /// <summary>Since when it works.</summary>
+    internal DateTimeOffset? Since { get { lock (_lock) return _lanes.Values.Where(l => l.Process is not null).Select(l => (DateTimeOffset?)l.Since).Min(); } }
     public int Queued { get { lock (_lock) return _state.Queue.Count; } }
     /// <summary>The conversation a person sees when opening it: its own or, if it only answers one route, that one.</summary>
     public string? SessionId { get { lock (_lock) return _state.SessionId ?? (_state.Sessions.Count == 1 ? _state.Sessions.Values.First() : null); } }

@@ -31,6 +31,7 @@ const string help = """
       atray peek <id>                              what its screen shows now
       atray recent                                 past conversations, to use with --resume
       atray show | hide | close <id>               the id is in `list`
+      atray stop <id>                              ends what it is doing now, as Esc does; it stays open
       atray attach <id>                            sees it in this terminal (Linux; Ctrl+] leaves it running)
       atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off] [--hibernate on|off]
       atray forget <id>                            takes it out of the list
@@ -277,10 +278,11 @@ try
         case "message": { var r = await Ask(new() { Command = "message", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "reply": { var r = await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }); return Print(r, r.Text is null ? null : () => Console.WriteLine(r.Text)); }
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
-        case "window" or "trust" or "retry" or "type" or "slip" or "screen" or "screens" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window" or "trust" or "retry" or "escape" or "type" or "slip" or "screen" or "screens" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "retry": return OperatingSystem.IsWindows() && Native.Retry(int.Parse(Needs(1))) ? 0 : 1;
+        case "escape": return OperatingSystem.IsWindows() && Native.Escape(int.Parse(Needs(1)), Needs(2)) ? 0 : 1;
         case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1;
         case "slip": return OperatingSystem.IsWindows() ? Native.Slip(int.Parse(Needs(1)), Needs(2), Input()) switch { Slipped.Sent => 0, Slipped.NotNow => 3, _ => 4 } : 1;
         case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1;
@@ -306,7 +308,7 @@ try
         }
         case "question": { var r = await Ask(new() { Command = "question", Text = Words(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Words(2) }));
-        case "stop": return Print(await Ask(new() { Command = "stop", Id = Needs(1) }));
+        case "stop": { var r = await Ask(new() { Command = "stop", Id = Needs(1) }); return Print(r, r.Text is { } how ? () => Console.WriteLine(how) : null); }
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
         case "browser": return Print(await Ask(new() { Command = args.Contains("--close") ? "close-browser" : "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
         case "routes":

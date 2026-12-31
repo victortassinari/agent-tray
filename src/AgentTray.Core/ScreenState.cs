@@ -50,6 +50,16 @@ public static partial class ScreenState
         };
     }
 
+    /// <summary>
+    /// Whether an Esc ends a turn there, and does nothing else. Claude Code says by other means that it works, so for it this only leaves out a question, where Esc
+    /// would be an answer.
+    /// </summary>
+    public static bool AtWork(string cli, string screen) => screen.Trim().Length > 0
+        && (cli == "claude" ? ScreenQuestion.Read(screen) is null && ScreenChoice.Read(screen) is null && !screen.Split('\n').Where(l => l.Trim().Length > 0).TakeLast(8).Any(l => Leaves().IsMatch(l)) && !screen.Split('\n').Any(l => Trust().IsMatch(l)) : Read(cli, screen) == "working");
+
+    /// <summary>A question or a menu, known or not: there the Esc is for it.</summary>
+    [GeneratedRegex(@"\besc to (?!interrupt\b)\w", RegexOptions.IgnoreCase)] private static partial Regex Leaves();
+
     /// <summary>Codex does not take a message here: each letter is a command.</summary>
     [GeneratedRegex(@"This conversation is open in another app\s+r to retry")] private static partial Regex Elsewhere();
 
