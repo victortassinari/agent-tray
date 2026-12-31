@@ -76,6 +76,8 @@ public sealed class Agent
     internal Func<string, string?, RunCommand>? Fake { get; init; }
     /// <summary>How long until an answer that did not go out is tried again.</summary>
     internal TimeSpan RetryAfter { get; set; } = TimeSpan.FromSeconds(10);
+    /// <summary>For how long the courier may not know a conversation before that is for good.</summary>
+    internal TimeSpan UnknownFor { get; set; } = Courier.Starting;
 
     public Agent(Store store, string folder)
     {
@@ -249,6 +251,7 @@ public sealed class Agent
     private async Task Send(string to)
     {
         var wait = RetryAfter;
+        DateTime? unknown = null;
         while (true)
         {
             Answer? a;
@@ -268,6 +271,7 @@ public sealed class Agent
                 a.To.Held = false;
                 try { sent = part.Length == 0 || await Reply!(a.To, part, voice); }
                 catch (CourierRefused e) { (sent, why) = (false, $" ({e.Message})"); } // for good: the ones behind it do not wait for this one
+                catch (CourierUnknown e) when (DateTime.UtcNow - unknown >= UnknownFor) { (sent, why) = (false, $" ({e.Message})"); }
                 finally { _senders.Release(); }
                 if (!sent && !voice)
                 {
@@ -285,9 +289,11 @@ public sealed class Agent
                 if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : a.Held ? "accepted" : "answered", a.Failed ? "it could not do it, and said so" : a.Held ? Courier.Kept : null);
                 if (over && sent && a.Done.Count > 0) Mark(Marks.Done, a.Done);
                 wait = RetryAfter;
+                if (sent) unknown = null;
             }
             catch (Exception e)
             {
+                unknown = e is CourierUnknown ? unknown ?? DateTime.UtcNow : null;
                 if (DateTimeOffset.Now - a.At > TimeSpan.FromDays(1))
                 {
                     Note("error", $"The answer was not sent in a day: {e.Message}");

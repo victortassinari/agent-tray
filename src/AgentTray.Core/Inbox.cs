@@ -8,6 +8,9 @@ namespace AgentTray.Core;
 /// <summary>What was asked of the courier will never work as it is: the text looks like it has a password, or the target does not exist. The message says why. Trying again is no use.</summary>
 internal sealed class CourierRefused(string why) : InvalidOperationException(why);
 
+/// <summary>The courier does not know the target. It may have just started, and know it in a moment; an old one says the same of one that does not exist.</summary>
+internal sealed class CourierUnknown(string why) : InvalidOperationException(why);
+
 /// <summary>Talks to whatsapp-agent-courier, which carries the messages of WhatsApp and Telegram.</summary>
 public sealed partial class Courier(string folder, Store store)
 {
@@ -34,11 +37,20 @@ public sealed partial class Courier(string folder, Store store)
         return (p.ExitCode, (await output).Trim(), (await errors).Trim());
     }
 
-    /// <summary>What a courier from before the exit code 4 says, with the code 2, about what never changes by itself.</summary>
-    [GeneratedRegex(@"^(REFUSED|Unknown target\.|Text with \d+ characters;|Empty text\.|The message to answer is no longer kept|`reply_to` is the |Not possible: a guest )")] private static partial Regex Never();
+    /// <summary>
+    /// What a courier from before the exit code 4 says, with the code 2, about what never changes by itself. In a newer one the code 2 is always worth
+    /// trying again, also when it refuses a file that is busy, so only words that cannot be about that are here.
+    /// </summary>
+    [GeneratedRegex(@"^(REFUSED: (the text|a message without a signature) |Text with \d+ characters;|Empty text\.|The message to answer is no longer kept)")] private static partial Regex Never();
 
     /// <summary>Whether the same request would have the same end every time. A courier that is off, or a disk that fails, is not that.</summary>
     internal static bool Hopeless(int code, string error) => code == 4 || code == 2 && Never().IsMatch(error);
+
+    /// <summary>For how long a target may be unknown only because the courier has just started.</summary>
+    internal static readonly TimeSpan Starting = TimeSpan.FromMinutes(5);
+
+    private static InvalidOperationException Failure(int code, string error, string why) => Hopeless(code, error) ? new CourierRefused(why)
+        : code == 2 && error.StartsWith("Unknown target") ? new CourierUnknown(why) : new InvalidOperationException(why);
 
     /// <summary>
     /// Sends one message, to a conversation or as the answer to a message: then the courier takes it back to the account and the conversation it came
@@ -56,8 +68,7 @@ public sealed partial class Courier(string folder, Store store)
         var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
         store.Log($"courier {(voice ? "speak" : "notify")}: exit {r.Code}");
         if (voice) return false;
-        if (Hopeless(r.Code, r.Error)) throw new CourierRefused(why);
-        return r.Code == 1 ? false : throw new InvalidOperationException(why);
+        return r.Code == 1 ? false : throw Failure(r.Code, r.Error, why);
     }
 
     /// <summary>What the record says of an answer that is only there. The courier does not say later what became of that one.</summary>
@@ -68,15 +79,14 @@ public sealed partial class Courier(string folder, Store store)
     {
         if (!Installed) return;
         var r = await Run(Client(["mark", state, .. ids]), TimeSpan.FromSeconds(30));
-        if (Hopeless(r.Code, r.Error)) throw new CourierRefused(Agent.Short(r.Error, 300));
-        if (r.Code != 0) throw new InvalidOperationException(Agent.Short(r.Error, 300));
+        if (r.Code != 0) throw Failure(r.Code, r.Error, Agent.Short(r.Error, 300));
     }
 
     /// <summary>Tells a conversation about a message of it. False when the courier refused it.</summary>
     internal async Task<bool> Warn(string id, string text)
     {
         var r = await Run(Client("--agent", "Agent Tray", "--project", Texts.T("notice", "aviso"), "notify", "--reply-to", id, "--", text), TimeSpan.FromMinutes(2));
-        return r.Code is 0 or 3 ? true : r.Code == 1 || Hopeless(r.Code, r.Error) ? false : throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300));
+        return r.Code is 0 or 3 ? true : r.Code == 1 || Hopeless(r.Code, r.Error) ? false : throw Failure(r.Code, r.Error, Agent.Short(r.Error + r.Output, 300));
     }
 
     /// <summary>How many programs already took a message. Null when this courier cannot tell.</summary>
@@ -90,9 +100,9 @@ public sealed partial class Courier(string folder, Store store)
         var r = await Give(now ? "--now" : null);
         if (r.Code == 2 && r.Error.Contains("unrecognized arguments: --now")) r = await Give("--urgent"); // a courier from before that
         if (r.Code is 0 or 3) return true;
-        if (r.Error.StartsWith("REFUSED")) return false;
+        if (Hopeless(r.Code, r.Error) && r.Error.StartsWith("REFUSED")) return false;
         var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
-        throw Hopeless(r.Code, r.Error) ? new CourierRefused(why) : new InvalidOperationException(why);
+        throw Failure(r.Code, r.Error, why);
     }
 
     /// <summary>Every conversation of every account, and one line for whoever is in none.</summary>

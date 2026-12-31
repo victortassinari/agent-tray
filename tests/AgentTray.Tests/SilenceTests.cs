@@ -63,7 +63,7 @@ public sealed class SilenceTests : IDisposable
         Assert.True(await Say("0|"));
         Assert.True(await Say("3|kept for later"));
         Assert.False(await Say("1|not allowed"));
-        Assert.Contains("looks like a password", (await Assert.ThrowsAsync<CourierRefused>(() => Say("2|REFUSED: it looks like a password"))).Message);
+        Assert.Contains("looks like a password", (await Assert.ThrowsAsync<CourierRefused>(() => Say("2|REFUSED: the text looks like a password"))).Message);
         Assert.Contains("is off", (await Assert.ThrowsAsync<InvalidOperationException>(() => Say("2|the courier is off"))).Message); // worth trying again: not a refusal
         Assert.False(await Say("2|REFUSED: it looks like a password", true)); // the same goes in writing, and then the reason comes
     }

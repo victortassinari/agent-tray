@@ -24,12 +24,12 @@ public sealed class AnswerTests : IDisposable
     [Theory]
     [InlineData(4, "whatever a later courier says", true)]
     [InlineData(2, "REFUSED: the text seems to contain a secret or personal data (CPF).", true)]
-    [InlineData(2, "Unknown target. Existing ones: owner, team. Nothing was sent.", true)]
+    [InlineData(2, "REFUSED: a message without a signature only goes to the owner. Nothing was sent.", true)]
+    [InlineData(2, "REFUSED: file x.png is busy. Nothing was sent.", false)] // a later courier: worth trying again
+    [InlineData(2, "Unknown target. Existing ones: owner, team. Nothing was sent.", false)] // it may have just started
     [InlineData(2, "Text with 1700 characters; the maximum is 1500. Summarize it. Nothing was sent.", true)]
     [InlineData(2, "Empty text. Nothing was sent.", true)]
     [InlineData(2, "The message to answer is no longer kept, so its conversation is not known: say it in `to`. Nothing was sent.", true)]
-    [InlineData(2, "`reply_to` is the `id` of a received message. Nothing was sent.", true)]
-    [InlineData(2, "Not possible: a guest can only be answered: use `reply_to`. Nothing was sent.", true)]
     [InlineData(2, "The courier was stopped; I tried to start it and it did not answer in time. Nothing was sent or saved.", false)]
     [InlineData(2, "Exchange folder failure (OSError). Not sure whether the request entered the queue: Unknown target.", false)]
     [InlineData(2, "usage: courier.py [-h]\ncourier.py: error: unrecognized arguments: --now", false)]
@@ -51,16 +51,20 @@ public sealed class AnswerTests : IDisposable
             sys.exit(int(code))
             """);
         var c = new Courier(folder, _store);
-        foreach (var plan in new[] { "4|Unknown target. Existing ones: team.", "2|Unknown target. Existing ones: team." })
+        foreach (var plan in new[] { "4|Unknown target. Existing ones: team.", "2|The message to answer is no longer kept." })
         {
             File.WriteAllText(Path.Combine(folder, "client", "plan.txt"), plan);
-            Assert.Contains("Unknown target", (await Assert.ThrowsAsync<CourierRefused>(() => c.Say("Helper", "helper", null, "m1", "hi", false))).Message);
+            Assert.Contains(plan[2..], (await Assert.ThrowsAsync<CourierRefused>(() => c.Say("Helper", "helper", null, "m1", "hi", false))).Message);
             Assert.False(await c.Warn("m1", "hi"));
             await Assert.ThrowsAsync<CourierRefused>(() => c.Mark("read", ["m1"]));
             await Assert.ThrowsAsync<CourierRefused>(() => c.Notify("x", "team", null, "hi", false)); // it is not the text: another one has the same end
         }
         File.WriteAllText(Path.Combine(folder, "client", "plan.txt"), "4|REFUSED: it looks like a password");
         Assert.False(await c.Notify("x", "team", null, "hi", false));
+        File.WriteAllText(Path.Combine(folder, "client", "plan.txt"), "2|Unknown target. Existing ones: team.");
+        await Assert.ThrowsAsync<CourierUnknown>(() => c.Say("Helper", "helper", null, "m1", "hi", false));
+        await Assert.ThrowsAsync<CourierUnknown>(() => c.Warn("m1", "hi"));
+        await Assert.ThrowsAsync<CourierUnknown>(() => c.Notify("x", "team", null, "hi", false));
         File.WriteAllText(Path.Combine(folder, "client", "plan.txt"), "2|the courier is off");
         Assert.IsNotType<CourierRefused>(await Assert.ThrowsAnyAsync<InvalidOperationException>(() => c.Warn("m1", "hi")));
         Assert.IsNotType<CourierRefused>(await Assert.ThrowsAnyAsync<InvalidOperationException>(() => c.Notify("x", "team", null, "hi", false)));
@@ -309,6 +313,29 @@ public sealed class AnswerTests : IDisposable
             Assert.True(await new Courier(folder, _store).Say("Helper", "helper", null, "m1", "hi", false, () => held = true));
             Assert.Equal(code == 3, held);
         }
+    }
+
+    [Fact]
+    public async Task A_target_that_the_courier_does_not_know_yet_is_tried_for_some_minutes_and_no_more()
+    {
+        Agent Make(string name, TimeSpan patience, Func<bool> known) => new(_store, Agent.Create(_dir, new() { Name = name, Enabled = false }))
+        {
+            RetryAfter = TimeSpan.FromMilliseconds(10), UnknownFor = patience, Reply = (_, _, _) => known() ? Task.FromResult(true) : throw new CourierUnknown("Unknown target."),
+        };
+        var tries = 0;
+        Make("Early", TimeSpan.FromMinutes(5), () => ++tries == 3).Say(To("m1", "phone/team"), "hi"); // the courier had just started
+        await Until(() => Steps("m1") == "answered");
+        Make("Late", TimeSpan.FromMilliseconds(50), () => false).Say(To("m2", "phone/team"), "hi");
+        await Until(() => Steps("m2") == "failed");
+
+        var n = new Notices(_store) { Retry = TimeSpan.FromMilliseconds(10), UnknownFor = TimeSpan.FromMilliseconds(50), Send = (_, _) => throw new CourierUnknown("Unknown target.") };
+        n.Add("m3", "phone/team", "one");
+        await Until(() => Steps("m3") == "untold");
+
+        var texts = new List<string>();
+        Assert.False(await Hub.Inform(t => { texts.Add(t); throw new CourierUnknown("Unknown target."); }, "long", "brief", _store, TimeSpan.FromMinutes(5), TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken, TimeSpan.FromMilliseconds(50)));
+        Assert.True(texts.Count(t => t == "long") > 1);
+        Assert.Equal("brief", Assert.Single(texts, t => t == "brief"));
     }
 
     private static bool HasPython()
