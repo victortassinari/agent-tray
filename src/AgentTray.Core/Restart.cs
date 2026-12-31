@@ -83,12 +83,20 @@ public sealed partial class Hub
     /// Tries until it goes out or the time ends. A text that the courier refuses will never go, as when the name of a terminal looks like a password:
     /// then the owner hears the <paramref name="brief"/> one, that has nothing of the kind. False when they heard neither.
     /// </summary>
-    internal static async Task<bool> Inform(Func<string, Task<bool>> send, string text, string brief, Store store, TimeSpan limit, TimeSpan step, CancellationToken end)
+    internal static async Task<bool> Inform(Func<string, Task<bool>> send, string text, string brief, Store store, TimeSpan limit, TimeSpan step, CancellationToken end, TimeSpan? unknownFor = null)
     {
+        DateTime? unknown = null;
         foreach (var one in new[] { text, brief })
         {
             var sent = false;
-            if (!await Until(async () => { sent = await send(one); return true; }, limit, step, end)) return false;
+            if (!await Until(async () =>
+            {
+                try { sent = await send(one); }
+                catch (CourierRefused) { /* as when it is false */ }
+                catch (CourierUnknown) when (DateTime.UtcNow - unknown >= (unknownFor ?? Courier.Starting)) { /* it had time to start */ }
+                catch (Exception e) { unknown = e is CourierUnknown ? unknown ?? DateTime.UtcNow : null; throw; }
+                return true;
+            }, limit, step, end)) return false;
             if (sent) return true;
             store.Log(one == text ? "restore: the courier refused the text for the owner; a short one goes instead" : "restore: the courier refused the short text too");
         }

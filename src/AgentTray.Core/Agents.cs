@@ -45,7 +45,11 @@ public sealed class Agent
     }
 
     private sealed class Handed(string text, List<QueuedMessage> messages) { public string Text => text; public List<QueuedMessage> Messages => messages; public bool Taken; }
-    private Task _sending = Task.CompletedTask;
+    /// <summary>What sends the answers of each conversation: one that cannot go now does not hold the others.</summary>
+    private readonly Dictionary<string, Task> _sending = [];
+    /// <summary>How many programs of the courier it runs at once to send them.</summary>
+    internal const int Senders = 3;
+    private readonly SemaphoreSlim _senders = new(Senders);
 
     public string Folder { get; }
     public string Id { get; }
@@ -72,6 +76,8 @@ public sealed class Agent
     internal Func<string, string?, RunCommand>? Fake { get; init; }
     /// <summary>How long until an answer that did not go out is tried again.</summary>
     internal TimeSpan RetryAfter { get; set; } = TimeSpan.FromSeconds(10);
+    /// <summary>For how long the courier may not know a conversation before that is for good.</summary>
+    internal TimeSpan UnknownFor { get; set; } = Courier.Starting;
 
     public Agent(Store store, string folder)
     {
@@ -194,7 +200,9 @@ public sealed class Agent
                     if (!lane.Loop.IsCompleted) Hand(key, lane);
                     else if (_lanes.Values.Count(l => !l.Loop.IsCompleted) < Lanes) lane.Loop = Task.Run(() => Work(key, lane));
                 }
-            if (_sending.IsCompleted && _state.Answers.Count > 0 && Reply is not null) _sending = Task.Run(Send);
+            if (Reply is null) return;
+            foreach (var to in _state.Answers.Select(a => a.To.From).Distinct().ToList())
+                if (!_sending.TryGetValue(to, out var going) || going.IsCompleted) _sending[to] = Task.Run(() => Send(to));
         }
     }
 
@@ -226,8 +234,11 @@ public sealed class Agent
         }
     }
 
-    /// <summary>What waits for the run of a conversation, and may go in it. Under the lock.</summary>
-    private List<QueuedMessage> Next(string key, Lane lane) => [.. _state.Queue.Where(m => SessionKey(m) == key && !lane.Open.Any(h => h.Messages.Contains(m))).TakeWhile(m => m.Permission == lane.For?.Permission && (!m.Guest || Serves))];
+    /// <summary>
+    /// What waits for the run of a conversation, and may go in it. What was asked at the computer and what came from the conversation do not mix, as in
+    /// the batch of a run: one answer to both would show there what was asked here. Under the lock.
+    /// </summary>
+    private List<QueuedMessage> Next(string key, Lane lane) => [.. _state.Queue.Where(m => SessionKey(m) == key && !lane.Open.Any(h => h.Messages.Contains(m))).TakeWhile(m => m.Permission == lane.For?.Permission && m.Reply == lane.For?.Reply && (!m.Guest || Serves))];
 
     /// <summary>Leaves an answer to be sent, without waiting for it. It goes out even if it cannot be written now: what it answers was already done.</summary>
     internal void Say(QueuedMessage to, string text, bool voice = false)
@@ -236,17 +247,18 @@ public sealed class Agent
         Wake();
     }
 
-    /// <summary>One at a time and in order. What was already sent of a long answer is not sent again.</summary>
-    private async Task Send()
+    /// <summary>The answers of one conversation, one at a time and in order. What was already sent of a long one is not sent again.</summary>
+    private async Task Send(string to)
     {
         var wait = RetryAfter;
+        DateTime? unknown = null;
         while (true)
         {
-            Answer a;
+            Answer? a;
             lock (_lock)
             {
-                if (_state.Answers.Count == 0) { _sending = Task.CompletedTask; return; }
-                a = _state.Answers[0];
+                a = _state.Answers.FirstOrDefault(x => x.To.From == to);
+                if (a is null) { _sending.Remove(to); return; }
             }
             var voice = a.Voice && a.Text.Length <= 1000;
             var part = voice ? a.Text : Courier.Split(a.Text).FirstOrDefault() ?? "";
@@ -254,8 +266,13 @@ public sealed class Agent
             {
                 bool sent;
                 var why = "";
+                // Only while it sends: one that waits to try again takes the place of nobody.
+                await _senders.WaitAsync();
+                a.To.Held = false;
                 try { sent = part.Length == 0 || await Reply!(a.To, part, voice); }
                 catch (CourierRefused e) { (sent, why) = (false, $" ({e.Message})"); } // for good: the ones behind it do not wait for this one
+                catch (CourierUnknown e) when (DateTime.UtcNow - unknown >= UnknownFor) { (sent, why) = (false, $" ({e.Message})"); }
+                finally { _senders.Release(); }
                 if (!sent && !voice)
                 {
                     Note("error", $"The answer was refused by the courier{why}: {Short(a.Text, 200)}");
@@ -264,16 +281,19 @@ public sealed class Agent
                 var over = false;
                 lock (_lock)
                 {
+                    if (sent && a.To.Held) a.Held = true;
                     if (voice && !sent) a.Voice = false; // the same answer, in writing
                     else if (voice || !sent || (a.Text = a.Text.Trim()[part.Length..].TrimStart()).Length == 0) over = _state.Answers.Remove(a);
                     SaveOrLater(); // it already went out
                 }
-                if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : "answered", a.Failed ? "it could not do it, and said so" : null);
+                if (over && sent && !a.Receipt) Track(a, a.Failed ? "failed" : a.Held ? "accepted" : "answered", a.Failed ? "it could not do it, and said so" : a.Held ? Courier.Kept : null);
                 if (over && sent && a.Done.Count > 0) Mark(Marks.Done, a.Done);
                 wait = RetryAfter;
+                if (sent) unknown = null;
             }
             catch (Exception e)
             {
+                unknown = e is CourierUnknown ? unknown ?? DateTime.UtcNow : null;
                 if (DateTimeOffset.Now - a.At > TimeSpan.FromDays(1))
                 {
                     Note("error", $"The answer was not sent in a day: {e.Message}");

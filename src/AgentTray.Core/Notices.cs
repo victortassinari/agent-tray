@@ -17,6 +17,8 @@ public sealed class Notice
     public DateTime Due { get; set; }
     public DateTime Since { get; set; }
     public int Tries { get; set; }
+    /// <summary>Since when the courier says that it does not know that conversation. Not written down.</summary>
+    internal DateTime? Unknown { get; set; }
 }
 
 /// <summary>
@@ -43,6 +45,8 @@ internal sealed class Notices
     /// <summary>The same thing is not said again to the same conversation for this long.</summary>
     internal TimeSpan Again { get; init; } = TimeSpan.FromMinutes(10);
     internal TimeSpan Retry { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>For how long the courier may not know a conversation before that is for good.</summary>
+    internal TimeSpan UnknownFor { get; init; } = Courier.Starting;
 
     public Notices(Store store)
     {
@@ -95,9 +99,11 @@ internal sealed class Notices
         try { await Say(n); }
         catch (Exception e)
         {
-            over = DateTime.UtcNow - n.Since > TimeSpan.FromDays(1);
+            n.Unknown = e is CourierUnknown ? n.Unknown ?? DateTime.UtcNow : null;
+            var gone = DateTime.UtcNow - n.Unknown >= UnknownFor;
+            over = gone || DateTime.UtcNow - n.Since > TimeSpan.FromDays(1);
             n.Due = DateTime.UtcNow + TimeSpan.FromTicks(Math.Min(Retry.Ticks << Math.Min(n.Tries++, 10), TimeSpan.FromMinutes(10).Ticks));
-            if (over) _store.Trail.Put(n.Id, n.From, "untold", null, "the notice did not go out in a day");
+            if (over) _store.Trail.Put(n.Id, n.From, "untold", null, gone ? "the courier does not know this conversation" : "the notice did not go out in a day");
             if (over || n.Tries == 1) _store.Log($"notice about {n.Id}: {(over ? "given up" : "not sent yet")}: {e.Message}");
         }
         lock (_lock) { if (over) _items.Remove(n); SaveOrLater(); }
@@ -178,7 +184,7 @@ internal sealed partial class Marks(Func<string, string[], Task> put, Store stor
             try { await put(state, ids); return; }
             catch (Exception e)
             {
-                if (i == 2) { store.Log($"mark {state} on {string.Join(", ", ids)}: {e.Message}"); return; }
+                if (i == 2 || e is CourierRefused) { store.Log($"mark {state} on {string.Join(", ", ids)}: {e.Message}"); return; }
                 await Task.Delay(TimeSpan.FromSeconds(1 + i * 4));
             }
     }

@@ -260,7 +260,7 @@ try
             });
         }
         case "message": { var r = await Ask(new() { Command = "message", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
-        case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
+        case "reply": { var r = await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }); return Print(r, r.Text is null ? null : () => Console.WriteLine(r.Text)); }
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
         case "window" or "trust" or "retry" or "type" or "slip" or "screen" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;

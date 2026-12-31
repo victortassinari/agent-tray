@@ -1,14 +1,18 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AgentTray.Core;
 
-/// <summary>The courier read the text and will never send it, as when it looks like it has a password. The message says why. Trying again is no use: only another text goes.</summary>
+/// <summary>What was asked of the courier will never work as it is: the text looks like it has a password, or the target does not exist. The message says why. Trying again is no use.</summary>
 internal sealed class CourierRefused(string why) : InvalidOperationException(why);
 
+/// <summary>The courier does not know the target. It may have just started, and know it in a moment; an old one says the same of one that does not exist.</summary>
+internal sealed class CourierUnknown(string why) : InvalidOperationException(why);
+
 /// <summary>Talks to whatsapp-agent-courier, which carries the messages of WhatsApp and Telegram.</summary>
-public sealed class Courier(string folder, Store store)
+public sealed partial class Courier(string folder, Store store)
 {
     public string Folder => folder;
     public bool Installed => folder.Length > 0 && File.Exists(Path.Combine(folder, "client", "courier.py"));
@@ -34,42 +38,61 @@ public sealed class Courier(string folder, Store store)
     }
 
     /// <summary>
-    /// Sends one message, to a conversation or as the answer to a message: then the courier takes it back to the account and the conversation it came
-    /// from, which is the only way to reach someone who is not in its list. False when it was refused; <see cref="CourierRefused"/> when it says that the
-    /// text is the reason. By voice it is always false: the same goes in writing.
+    /// What a courier from before the exit code 4 says, with the code 2, about what never changes by itself. In a newer one the code 2 is always worth
+    /// trying again, also when it refuses a file that is busy, so only words that cannot be about that are here.
     /// </summary>
-    public async Task<bool> Say(string agent, string project, string? to, string? answers, string text, bool voice)
+    [GeneratedRegex(@"^(REFUSED: (the text|a message without a signature) |Text with \d+ characters;|Empty text\.|The message to answer is no longer kept)")] private static partial Regex Never();
+
+    /// <summary>Whether the same request would have the same end every time. A courier that is off, or a disk that fails, is not that.</summary>
+    internal static bool Hopeless(int code, string error) => code == 4 || code == 2 && Never().IsMatch(error);
+
+    /// <summary>For how long a target may be unknown only because the courier has just started.</summary>
+    internal static readonly TimeSpan Starting = TimeSpan.FromMinutes(5);
+
+    private static InvalidOperationException Failure(int code, string error, string why) => Hopeless(code, error) ? new CourierRefused(why)
+        : code == 2 && error.StartsWith("Unknown target") ? new CourierUnknown(why) : new InvalidOperationException(why);
+
+    /// <summary>
+    /// Sends one message, to a conversation or as the answer to a message: then the courier takes it back to the account and the conversation it came
+    /// from, which is the only way to reach someone who is not in its list. False when it was refused; <see cref="CourierRefused"/> when it says why it
+    /// will never go. By voice it is always false: the same goes in writing. <paramref name="held"/> is called when
+    /// the courier has it, and it did not go out yet or that is not confirmed.
+    /// </summary>
+    public async Task<bool> Say(string agent, string project, string? to, string? answers, string text, bool voice, Action? held = null)
     {
         // An answer does not wait for the end of the quiet hours: the courier knows that someone is waiting. The hyphens separate the options from a text that may start with one.
         var where = answers is not null ? new[] { "--reply-to", answers } : ["--to", to!];
         var r = await Run(Client(["--agent", agent, "--project", project, voice ? "speak" : "notify", .. where, "--", text]), TimeSpan.FromMinutes(6));
-        if (r.Code is 0 or 3) return true; // 3: the courier has it, and sends it when it can
+        if (r.Code == 3) held?.Invoke(); // the courier has it, and sends it when it can
+        if (r.Code is 0 or 3) return true;
         var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
         store.Log($"courier {(voice ? "speak" : "notify")}: exit {r.Code}");
         if (voice) return false;
-        if (r.Error.StartsWith("REFUSED")) throw new CourierRefused(why);
-        return r.Code == 1 ? false : throw new InvalidOperationException(why);
+        return r.Code == 1 ? false : throw Failure(r.Code, r.Error, why);
     }
+
+    /// <summary>What the record says of an answer that is only there. The courier does not say later what became of that one.</summary>
+    internal static string Kept => "the courier has the answer, and did not say that it went out";
 
     /// <summary>Shows on received messages that an agent read them, or finished: "read" or "done".</summary>
     internal async Task Mark(string state, string[] ids)
     {
         if (!Installed) return;
         var r = await Run(Client(["mark", state, .. ids]), TimeSpan.FromSeconds(30));
-        if (r.Code != 0) throw new InvalidOperationException(Agent.Short(r.Error, 300));
+        if (r.Code != 0) throw Failure(r.Code, r.Error, Agent.Short(r.Error, 300));
     }
 
     /// <summary>Tells a conversation about a message of it. False when the courier refused it.</summary>
     internal async Task<bool> Warn(string id, string text)
     {
         var r = await Run(Client("--agent", "Agent Tray", "--project", Texts.T("notice", "aviso"), "notify", "--reply-to", id, "--", text), TimeSpan.FromMinutes(2));
-        return r.Code is 0 or 3 ? true : r.Code == 1 || r.Error.StartsWith("REFUSED") ? false : throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300));
+        return r.Code is 0 or 3 ? true : r.Code == 1 || Hopeless(r.Code, r.Error) ? false : throw Failure(r.Code, r.Error, Agent.Short(r.Error + r.Output, 300));
     }
 
     /// <summary>How many programs already took a message. Null when this courier cannot tell.</summary>
     internal async Task<int?> Readers(string id) => await Run(Client("readers", id), TimeSpan.FromSeconds(30)) is { Code: 0 } r && int.TryParse(r.Output, out var n) ? n : null;
 
-    /// <summary>Asks for an approval, or answers about one. False when the text itself was refused. It throws when it did not go out.</summary>
+    /// <summary>Asks for an approval, or answers about one. False when the text itself was refused. It throws when it did not go out: <see cref="CourierRefused"/> when it never will.</summary>
     internal async Task<bool> Notify(string project, string? to, string? answers, string text, bool now)
     {
         var where = answers is not null ? new[] { "--reply-to", answers } : ["--to", to!];
@@ -77,8 +100,9 @@ public sealed class Courier(string folder, Store store)
         var r = await Give(now ? "--now" : null);
         if (r.Code == 2 && r.Error.Contains("unrecognized arguments: --now")) r = await Give("--urgent"); // a courier from before that
         if (r.Code is 0 or 3) return true;
-        if (r.Error.StartsWith("REFUSED")) return false;
-        throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.");
+        if (Hopeless(r.Code, r.Error) && r.Error.StartsWith("REFUSED")) return false;
+        var why = Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.";
+        throw Failure(r.Code, r.Error, why);
     }
 
     /// <summary>Every conversation of every account, and one line for whoever is in none.</summary>

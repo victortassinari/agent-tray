@@ -11,7 +11,7 @@ public sealed class Step
     /// <summary>Route, as account/conversation. Empty for the own conversation of an agent.</summary>
     public string From { get; set; } = "";
     /// <summary>
-    /// received; routed, to who answers there, when it calls another name; queued, for an agent or a terminal; delivered to it; read by it; answered, or closed when it chose not to answer; repeated, retried and
+    /// received; routed, to who answers there, when it calls another name; queued, for an agent or a terminal; delivered to it; read by it; answered, accepted when the courier has the answer and did not say that it went out, or closed when it chose not to answer; repeated, retried and
     /// reminded on the way; waiting, for an agent that cannot work; dropped, before anyone had it, or failed, after; told, when the conversation heard about that, or untold.
     /// </summary>
     public string What { get; set; } = "";

@@ -63,7 +63,7 @@ public sealed partial class Hub : IDisposable
             },
             Type = (l, text) => Desktop.Current.Type(_terminals.Find(l.TrayId ?? ""), l.Pid, text),
             Slip = (l, text) => l.Remote is null ? Desktop.Current.Slip(_terminals.Find(l.TrayId ?? ""), l.Pid, l.Cli, text) : Slipped.NotNow,
-            Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice),
+            Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice, () => d.Held = true),
             Said = (l, typed, when) => _answers.To(l, typed, when),
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Tell = Tell,
@@ -446,8 +446,8 @@ public sealed partial class Hub : IDisposable
                 a.Pending = _deliveries.Pending;
                 a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text, anyway: true); };
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
-                a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
-                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice) : Task.FromResult(false);
+                a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice, () => m.Held = true)
+                    : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice, () => m.Held = true) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)
                 {
                     Approval = _approvals.Take,
@@ -630,7 +630,7 @@ public sealed partial class Hub : IDisposable
             }
             case "messages": return new() { Steps = _store.Trail.Last(r.Text, r.Flag ? 1000 : 20) };
             case "message": return new() { Text = _deliveries.Text(r.Id ?? "") };
-            case "reply": await _deliveries.Reply(r.Id!, r.Text ?? ""); return new();
+            case "reply": return new() { Text = await _deliveries.Reply(r.Id!, r.Text ?? "") };
             case "models":
             {
                 var cli = Cli.Get(r.Id!);

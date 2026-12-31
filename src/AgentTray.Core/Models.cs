@@ -243,6 +243,8 @@ public sealed class Answer
     public List<string> About { get; set; } = [];
     /// <summary>It says that something went wrong.</summary>
     public bool Failed { get; set; }
+    /// <summary>The courier took it, or a part of it, and did not say that it went out.</summary>
+    public bool Held { get; set; }
 }
 
 public sealed class QueuedMessage
@@ -262,6 +264,8 @@ public sealed class QueuedMessage
     /// <summary>Route it came by, as account/conversation. Empty: the agent's own conversation.</summary>
     public string From { get; set; } = "";
     public string? Permission { get; set; }
+    /// <summary>The last thing sent about it was taken by the courier, and did not go out yet. Not written down.</summary>
+    internal bool Held { get; set; }
     public bool Reply { get; set; }
     public bool Voice { get; set; }
     public DateTimeOffset At { get; set; }

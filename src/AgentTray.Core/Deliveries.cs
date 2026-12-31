@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -42,6 +44,16 @@ public sealed class Delivery
     public bool News { get; set; }
     /// <summary>How many times there was something new: the same question may come twice, and whoever gave it hears both.</summary>
     public int Event { get; set; }
+
+    /// <summary>A long answer that went out only in part: which one, and how many of its parts are already there. The same one again goes on from there.</summary>
+    public string? Partly { get; set; }
+    public int Parts { get; set; }
+    /// <summary>One of those parts, or what was sent last, is at the courier and did not go out yet.</summary>
+    public bool Held { get; set; }
+
+    /// <summary>How many answers to it are on their way out now. It is still owed, also on disk, and meanwhile nobody reminds, types again or gives up.</summary>
+    internal int Leaving;
+    internal bool Waits => Owed && Leaving == 0;
 
     internal string Batch => With ?? Id;
     /// <summary>The same for what is told again, and another for what is new, also when the count was not written down before a fall.</summary>
@@ -262,7 +274,7 @@ internal sealed class Deliveries
             SaveOrLater();
         }
         Drop(gone);
-        foreach (var d in gone.Where(d => d.Owed)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
+        foreach (var d in gone.Where(d => d.Waits)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
     public void Wake() { lock (_lock) if (_loop.IsCompleted && (_unsaved || _state.Cut.Count > 0 || _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed))) _loop = System.Threading.Tasks.Task.Run(Work); }
@@ -364,37 +376,98 @@ internal sealed class Deliveries
             return [.. _state.Items.Where(x => x.Terminal == d.Terminal && !x.Typed).SkipWhile(x => x != d).TakeWhile(x => x.By is null && x.Message.From == d.Message.From && ((size += Plain(x).Length + 10) <= Longest || x == d))];
     }
 
-    /// <summary>Answers a message, in the account and the conversation it came from.</summary>
-    public async Task Reply(string id, string text)
+    /// <summary>
+    /// Answers a message, in the account and the conversation it came from. When only some parts of a long one went out, the same one again sends the
+    /// others; another text starts over. Null when it went out, or what whoever answers has to know.
+    /// </summary>
+    public async Task<string?> Reply(string id, string text)
+    {
+        // A CLI may give up on a command that takes long, and run it again while the first one is still sending: that is the same answer, and not a second one.
+        var mine = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string?>? same = null;
+        lock (_lock)
+        {
+            if (_replies.TryGetValue(id, out var now) && now.Text == text) same = now.End;
+            else _replies[id] = (text, mine.Task);
+        }
+        if (same is not null) return await same;
+        try
+        {
+            var said = await Answer(id, text);
+            mine.SetResult(said);
+            return said;
+        }
+        catch (Exception e)
+        {
+            mine.SetException(e);
+            _ = mine.Task.Exception; // seen, also when nobody else waits for it
+            throw;
+        }
+        finally { lock (_lock) if (_replies.TryGetValue(id, out var last) && last.End == mine.Task) _replies.Remove(id); }
+    }
+
+    /// <summary>The answers on their way out, by the id that was typed.</summary>
+    private readonly Dictionary<string, (string Text, Task<string?> End)> _replies = [];
+
+    private async Task<string?> Answer(string id, string text)
     {
         Delivery d;
         lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
-        // Before it goes out, so that "I got it" does not come after the answer.
         List<Delivery> all, owed;
+        bool held;
+        List<string> parts = text.Trim() == "[silent]" ? [] : Courier.Split(text);
+        // Of the parts, and not of the text: a version that cuts in another way does not go on from there.
+        var which = parts.Count > 1 ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts)))) : null;
+        int gone;
         lock (_lock)
         {
+            if (d.Partly != which) (d.Partly, d.Parts, d.Held) = (which, 0, false);
+            (gone, held) = (d.Parts, d.Held);
             // The id that was typed is of all that went together; another one, only of its own message.
             all = d.Id == d.Batch ? [.. _state.Items.Where(x => x.By is null && x.Batch == d.Id)] : [d];
-            owed = [.. all.Where(x => x.Owed)];
-            foreach (var x in all) (x.Owed, x.Typed) = (false, true);
+            // Before it goes out, so that "I got it" does not come after the answer. Owed until it is out: a fall on the way does not forget it.
+            foreach (var x in all) { x.Leaving++; x.Typed = true; }
             SaveOrLater(); // the answer is worth more than the record: it goes even when this cannot be written
         }
         try
         {
-            if (text.Trim() != "[silent]" && !(d.Message.Voice && text.Length <= 1000 && await Send(d, text, true)))
-                foreach (var part in Courier.Split(text))
-                    if (!await Send(d, part, false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
+            if (parts.Count > 0 && !(d.Message.Voice && text.Length <= 1000 && await Out(text, true)))
+                for (var i = gone; i < parts.Count; i++)
+                {
+                    if (!await Out(parts[i], false)) throw new InvalidOperationException("The courier refused the message. It was not sent.");
+                    // The last one is written with the end, below. Another answer to the same message may have begun meanwhile: then this count is not of this one.
+                    if (i < parts.Count - 1) lock (_lock) if (d.Partly == which) { (d.Parts, d.Held) = (i + 1, held); SaveOrLater(); }
+                }
         }
         catch
         {
-            lock (_lock) { foreach (var x in owed) x.Owed = true; SaveOrLater(); }
+            lock (_lock) foreach (var x in all) x.Leaving--;
             Wake();
             throw;
         }
-        foreach (var x in owed) Track(x, text.Trim() == "[silent]" ? "closed" : "answered", text.Trim() == "[silent]" ? "it chose not to answer" : null);
+        lock (_lock)
+        {
+            owed = [.. all.Where(x => x.Owed)];
+            foreach (var x in all) { x.Leaving--; x.Owed = false; }
+            if (d.Partly == which) (d.Partly, d.Parts, d.Held) = (null, 0, false);
+            SaveOrLater();
+        }
+        foreach (var x in owed) Track(x, parts.Count == 0 ? "closed" : held ? "accepted" : "answered", parts.Count == 0 ? "it chose not to answer" : held ? Courier.Kept : null);
         Mark(Marks.Done, all.Select(x => x.Message.Id));
+        return held ? "ok, but it may not be there yet: the courier has it, and sends it when it can. Do not send it again." : null;
+
+        async Task<bool> Out(string part, bool voice)
+        {
+            var one = Apart(d);
+            if (!await Send(one, part, voice)) return false;
+            held |= one.Held;
+            return true;
+        }
     }
+
+    /// <summary>For one sending: a notice and an answer may leave together, and each one is held or not by itself.</summary>
+    private static Delivery Apart(Delivery d) => new() { Id = d.Id, Terminal = d.Terminal, Message = d.Message };
 
     private void Track(Delivery d, string what, string? why = null) { if (d.By is null) _store.Trail.Put(d.Message, what, Prefix + d.Terminal, why); }
 
@@ -445,7 +518,7 @@ internal sealed class Deliveries
             lock (_lock) { d.News = true; SaveOrLater(); }
         }
         await Receive();
-        foreach (var d in next) await Safely(d.Terminal, () => d.Typed ? Follow(d) : Hand(d));
+        foreach (var d in next) await Safely(d.Terminal, () => d.Running ? Follow(d) : d.Typed ? System.Threading.Tasks.Task.CompletedTask : Hand(d)); // answered a moment ago: nothing to type
         return next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5;
     }
 
@@ -459,7 +532,7 @@ internal sealed class Deliveries
     private async Task Receive()
     {
         List<Delivery> owed;
-        lock (_lock) owed = [.. _state.Items.Where(d => d.Owed && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
+        lock (_lock) owed = [.. _state.Items.Where(d => d.Waits && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
         foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.Key, () => Receive(terminal.Key, [.. terminal]));
     }
 
@@ -468,7 +541,7 @@ internal sealed class Deliveries
         var live = Look(terminal);
         await Settle(terminal, live, [.. owed.Where(d => d.Typed).GroupBy(d => d.Batch).Select(g => g.ToList())]);
         if (ReceivedAfter() is var after && after <= TimeSpan.Zero) return;
-        foreach (var talk in owed.Where(d => d.Owed).GroupBy(d => d.Message.From))
+        foreach (var talk in owed.Where(d => d.Waits).GroupBy(d => d.Message.From))
         {
             if (talk.All(d => d.Message.Received)) continue;
             var told = talk.Any(d => d.Message.Received);
@@ -476,7 +549,7 @@ internal sealed class Deliveries
             var busy = live is { Status: "working" or "waiting" } && talk.Any(d => !d.Typed && DateTimeOffset.Now - d.Message.At > Step * 10);
             if (!told && !busy && !talk.Any(d => DateTimeOffset.Now - d.Message.At > after)) continue;
             lock (_lock) { foreach (var d in talk) d.Message.Received = true; SaveOrLater(); }
-            if (!told) await Send(talk.Last(), busy ? Received.Busy : Received.Slow, false);
+            if (!told) Say(talk.Last(), busy ? Received.Busy : Received.Slow, () => talk.Any(d => d.Waits));
         }
     }
 
@@ -516,13 +589,23 @@ internal sealed class Deliveries
         if (!late[0].Read && Took(live, Trace(late[0].Batch)) is not null)
         {
             if (late[0].Tries >= 2) { GiveUp(late, Notices.NotDelivered, "typed twice, and the terminal did not take it"); return; }
+            lock (_lock)
+            {
+                if (!late.All(d => d.Waits)) return; // its answer began to leave meanwhile
+                foreach (var d in late) (d.Typed, d.With) = (false, null);
+                SaveOrLater();
+            }
             foreach (var d in late) Track(d, "retried", "the terminal did not take what was typed");
-            lock (_lock) { foreach (var d in late) (d.Typed, d.With) = (false, null); SaveOrLater(); }
             return;
         }
         if (late[0].Reminded) { GiveUp(late, Notices.NoAnswer, "read, and no answer even after a reminder"); return; }
+        lock (_lock)
+        {
+            if (!late.All(d => d.Waits)) return;
+            foreach (var d in late) d.Reminded = true;
+            SaveOrLater();
+        }
         foreach (var d in late) Track(d, "reminded", "the terminal is free, and there is no answer");
-        lock (_lock) { foreach (var d in late) d.Reminded = true; SaveOrLater(); }
         _rest.Remove(terminal);
         _free.Remove(terminal);
         Type(live, Reminder(late, Atray));
@@ -531,8 +614,13 @@ internal sealed class Deliveries
 
     private void GiveUp(List<Delivery> all, string notice, string why)
     {
+        lock (_lock)
+        {
+            if (!all.All(d => d.Waits)) return;
+            foreach (var d in all) d.Owed = false;
+            SaveOrLater();
+        }
         foreach (var d in all) Track(d, "failed", why);
-        lock (_lock) { foreach (var d in all) d.Owed = false; SaveOrLater(); }
         Warn(all[^1], notice);
     }
 
@@ -542,6 +630,26 @@ internal sealed class Deliveries
         $"[Agent Tray] You ended your turn, and the conversation \"{all[0].Message.From[(all[0].Message.From.IndexOf('/') + 1)..]}\" still has no answer to what you got as {string.Join(", ", all.Select(d => $"({d.Id})"))}. "
         + $"Send it now with: {atray} reply {all[0].Batch} \"your answer\" (or - to read it from standard input). Still working on it? Tell them that, and what is missing. "
         + $"Only if you already answered in another way, or nobody expects an answer, close it with: {atray} reply {all[0].Batch} \"[silent]\" [end]";
+
+    /// <summary>How many of these leave at once.</summary>
+    internal const int Senders = 3;
+    private readonly SemaphoreSlim _senders = new(Senders);
+
+    /// <summary>
+    /// Tells the conversation something about a message, apart from the round: the courier may take a minute, and the other terminals do not wait for that.
+    /// Whoever calls has already written down that it was told, so the next round does not say it again. Not when it is no longer <paramref name="worth"/> it.
+    /// </summary>
+    private void Say(Delivery d, string text, Func<bool> worth) => _ = System.Threading.Tasks.Task.Run(() => Safely(d.Terminal, async () =>
+    {
+        await _senders.WaitAsync();
+        try
+        {
+            // It may have been answered while this waited for its turn.
+            lock (_lock) if (!worth()) return;
+            await Send(Apart(d), text, false);
+        }
+        finally { _senders.Release(); }
+    }));
 
     /// <summary>What goes wrong in one terminal does not stop the others. False when something did.</summary>
     private async Task<bool> Safely(string terminal, Func<Task> what)
@@ -590,7 +698,7 @@ internal sealed class Deliveries
         if (Been(d.Terminal) <= (d.By is not null && live is { Status: "waiting" } ? Attention : Patience) || d.Told) return;
         lock (_lock) { d.Told = d.Message.Received = true; SaveOrLater(); }
         if (d.By is null && live is null) Warn(d, Texts.T("⏸️ The terminal that answers here did not open. Your message is kept, and goes to it as soon as it opens.", "⏸️ O terminal que atende aqui não abriu. A sua mensagem está guardada e vai para ele assim que abrir."));
-        else if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
+        else if (d.By is null) Say(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), () => !d.Typed);
         else if (!d.Note) lock (_lock) { d.Question = live is null ? "The terminal did not open." : Shown(live); d.HasNews(); SaveOrLater(); }
     }
 
@@ -615,7 +723,7 @@ internal sealed class Deliveries
         {
             if (how == Slipped.Sent) foreach (var x in all) Track(x, "delivered", "in the middle of a turn");
             // An answer may have come already.
-            else lock (_lock) { foreach (var x in all.Where(x => x.Owed)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); SaveOrLater(); }
+            else lock (_lock) { foreach (var x in all.Where(x => x.Waits)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); SaveOrLater(); }
         }
         if (how == Slipped.Left) _store.Log($"terminal {terminal}: typed in the middle of a turn, and not seen in its box. It goes again when it is free");
     }
