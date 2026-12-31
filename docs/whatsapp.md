@@ -52,7 +52,8 @@ atray route phone team terminal:a1b2c3
   conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
 - The session answers with `atray reply`, and reads a long message with `atray message`. Allow both once, so that a hidden terminal does not stop to ask:
   `"allow": ["Bash(atray reply:*)", "Bash(atray message:*)"]` in the permissions of the project.
-- Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with.
+- Only `owner` and `execute` get there, and the terminal keeps the permission you opened it with. In a group, everybody with `execute` uses all of it, as if they typed
+  there: `atray route` and the window say so when you choose a terminal. To limit them, change their permission in the courier or use an agent.
 - If that session already listens to the same conversation by itself, choose one of the two. Otherwise it gets each message twice.
 
 Other CLIs do not say when they are free, so they answer through an agent.

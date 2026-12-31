@@ -332,10 +332,18 @@ public sealed class RoutesDialog : FormDialog
                 var choices = agents.Concat(c.Kind == "others" ? [] : terminals).Prepend(new("", Texts.T("Nobody", "Ninguém"))).ToList();
                 var agent = new ComboBox { ItemsSource = choices, Classes = { "field" }, HorizontalAlignment = HorizontalAlignment.Stretch, SelectedItem = choices.FirstOrDefault(a => a.Value == c.Agent) ?? choices[0] };
                 // A terminal keeps the permission it was opened with.
-                void Look() { limit.IsVisible = c.Kind != "others" && !ValueOf(agent).StartsWith("terminal:"); if (!limit.IsVisible) limit.SelectedIndex = 0; }
+                TextBlock? careful = null;
+                void Look()
+                {
+                    var terminal = ValueOf(agent).StartsWith("terminal:");
+                    limit.IsVisible = c.Kind != "others" && !terminal;
+                    if (!limit.IsVisible) limit.SelectedIndex = 0;
+                    if (careful is not null) careful.IsVisible = terminal;
+                }
                 agent.SelectionChanged += (_, _) => Look();
-                Look();
                 Field(name, agent, c.Kind == "others" ? Texts.T("Strangers included. Only an agent for customer service, which touches nothing on this computer.", "Inclui desconhecidos. Só um agente de atendimento, que não toca em nada deste computador.") : null, limit);
+                if (c.Kind != "others") careful = Note(Texts.T("Everybody with `execute` in this conversation commands this terminal with all of its permission, as if they typed there.", "Todos com `execute` nesta conversa comandam este terminal com toda a permissão dele, como se digitassem nele."));
+                Look();
                 _lines.Add((c, agent, limit));
             }
         }

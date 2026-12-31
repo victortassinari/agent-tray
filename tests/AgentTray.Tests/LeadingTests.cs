@@ -344,6 +344,17 @@ public sealed class LeadingTests : IDisposable
     public void Only_the_folders_that_the_person_opened_are_trusted_without_asking(string? by, bool on, bool trusted) =>
         Assert.Equal(trusted, Hub.Trusts(new() { TrustFolders = on }, new() { Id = "a1b2c3", Cli = "claude", Folder = _dir, OpenedBy = by }));
 
+    [Fact]
+    public async Task Whoever_connects_a_conversation_to_a_terminal_hears_what_it_gives()
+    {
+        Texts.Use("en");
+        using var hub = await MakeHub();
+        var r = await hub.Handle(new() { Command = "route", Route = new() { Account = "phone", Conversation = "team", Agent = "terminal:aaaaa3" } });
+        Assert.Contains("everybody with `execute` in this conversation now commands this terminal with all of its permission (full)", r.Text ?? r.Error);
+        Assert.Null((await hub.Handle(new() { Command = "route", Route = new() { Account = "phone", Conversation = "team", Agent = "auto" } })).Text);
+        Assert.Null((await hub.Handle(new() { Command = "route", Route = new() { Account = "phone", Conversation = "team", Agent = "" } })).Text);
+    }
+
     [Theory]
     [InlineData("claude", "safe", "manual")]
     [InlineData("codex", "safe", "read-only")]

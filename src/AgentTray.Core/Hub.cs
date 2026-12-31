@@ -776,7 +776,7 @@ public sealed partial class Hub : IDisposable
                     Store.Write(SettingsFile, _settings, FileJson.Default.Settings);
                 }
                 LoadAgents();
-                return new();
+                return new() { Text = n.Agent.StartsWith(Deliveries.Prefix) ? Shares(n.Agent) : null };
             }
             case "save-agent": Store.Write(Path.Combine(AgentOf(r.Id!).Folder, "agent.json"), Checked(r.Agent), FileJson.Default.AgentConfig); LoadAgents(); return new();
             case "browser": await Browser(r.Id!, r.Flag); return new();

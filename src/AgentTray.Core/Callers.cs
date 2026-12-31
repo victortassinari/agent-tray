@@ -128,6 +128,15 @@ public sealed partial class Hub
         }
     }
 
+    /// <summary>Who connects a conversation to a terminal hears at once what that gives to the others in it.</summary>
+    private string Shares(string route)
+    {
+        var (s, l) = Target(route[Deliveries.Prefix.Length..]);
+        var reach = Reach(s, l);
+        return Texts.T($"Careful: everybody with `execute` in this conversation now commands this terminal with all of its permission ({reach}), as if they typed there. To limit them, change their permission in the courier or use an agent.",
+            $"Atenção: todos com `execute` nesta conversa passam a comandar este terminal com toda a permissão dele ({reach}), como se digitassem nele. Para limitar, mude a permissão deles no courier ou use um agente.");
+    }
+
     private string NameBy(string who)
     {
         var id = who[(who.IndexOf(':') + 1)..];

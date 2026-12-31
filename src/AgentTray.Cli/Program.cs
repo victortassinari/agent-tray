@@ -308,7 +308,8 @@ try
             var words = args.Skip(2).Where((a, i) => !a.StartsWith("--") && args[i + 1] != "--permission").ToList();
             var remove = args.Contains("--remove");
             if (words.Count != (others ? 0 : 1) + (remove ? 0 : 1)) throw new ArgumentException("Something is missing. See: atray help");
-            return Print(await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } }));
+            var r = await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } });
+            return Print(r, () => Console.WriteLine(r.Text is { } careful ? $"ok\n{careful}" : "ok"));
         }
         case "quit": return Print(await Ask(new() { Command = "quit" }));
         case "groups":

@@ -9,7 +9,7 @@ What to know before using it:
 - A customer service agent runs without tools, and the run is stopped if one shows up. It still runs on your computer, with your subscription, and
   whoever writes to it may get it to repeat its own rules.
 - Codex and opencode always read the personal instructions of the computer, if there are any. Agent Tray refuses to put them to talk to others then.
-- A message routed to a terminal counts as typed by you, with the permission of that terminal.
+- A message routed to a terminal counts as typed by you, with the permission of that terminal. In a group, that goes for everybody with `execute`.
 - An agent cannot open or command, through Agent Tray, a terminal that may do more than itself. It is a check on the command line, not an isolation: a CLI
   that may run any command runs as you.
 - What a terminal answers goes to the agent that gave it the task, and may carry instructions from a page or file that it read.
