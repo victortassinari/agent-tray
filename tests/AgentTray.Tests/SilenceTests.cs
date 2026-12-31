@@ -73,6 +73,7 @@ public sealed class SilenceTests : IDisposable
     /// <summary>A folder in the place of the file: nobody writes there, in any system.</summary>
     private static void Block(string file)
     {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         for (var i = 0; ; i++) try { File.Delete(file); Directory.CreateDirectory(file); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 50) { Thread.Sleep(5); }
     }
     private static void Free(string file) => Directory.Delete(file);
