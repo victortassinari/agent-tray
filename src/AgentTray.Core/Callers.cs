@@ -124,7 +124,7 @@ public sealed partial class Hub
                 if (route.Agent.StartsWith(Deliveries.Prefix)) Terminal(route.Agent[Deliveries.Prefix.Length..]); else Needs(AgentOf(route.Agent).Reach, "This agent");
                 break;
             case "settings" when by.Permission != Permissions.Full && r.Settings is { } n:
-                if ((n.Approvals?.Account, n.Approvals?.Conversation, n.TrustFolders, n.CourierFolder, n.AgentsFolder) != (_settings.Approvals?.Account, _settings.Approvals?.Conversation, _settings.TrustFolders, _settings.CourierFolder, _settings.AgentsFolder)
+                if ((n.Approvals?.Account, n.Approvals?.Conversation, n.TrustFolders, n.CourierFolder, n.AgentsFolder, n.SummaryAt) != (_settings.Approvals?.Account, _settings.Approvals?.Conversation, _settings.TrustFolders, _settings.CourierFolder, _settings.AgentsFolder, _settings.SummaryAt)
                     || !n.Routes.Select(x => (x.Account, x.Conversation, x.Agent, x.Permission)).SequenceEqual(_settings.Routes.Select(x => (x.Account, x.Conversation, x.Agent, x.Permission))))
                     throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, changes this setting.");
                 break;
@@ -133,6 +133,7 @@ public sealed partial class Hub
                 lock (_lock) agent = _agents.ContainsKey(r.Id ?? "");
                 if (!agent) Terminal(r.Id ?? "");
                 break;
+            case "schedule" or "unschedule" when by.Permission != Permissions.Full: throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, changes what is scheduled.");
             case "quit" or "startup": Needs(Permissions.Full, "Agent Tray itself"); break;
         }
     }
@@ -167,7 +168,7 @@ public sealed partial class Hub
         a?.Ask(new()
         {
             Id = d.NewsId, Text = $"[Agent Tray] {head} {Deliveries.Quoted(body)} {foot}", By = $"{Plain(name)} (terminal)", At = DateTimeOffset.Now,
-            From = about?.From ?? "", Permission = about?.Permission, Reply = about?.Reply ?? false, Guest = about?.Guest ?? false, Answers = about?.Answers ?? about?.Id,
+            From = about?.From ?? "", Permission = about?.Permission, Reply = about?.Reply ?? false, Guest = about?.Guest ?? false, Answers = about?.Answers ?? about?.Id, To = about?.To,
         });
         Changed?.Invoke();
     }

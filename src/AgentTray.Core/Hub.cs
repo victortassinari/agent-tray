@@ -28,6 +28,8 @@ public sealed partial class Hub : IDisposable
     private readonly Marks _marks;
     private readonly Approvals _approvals;
     private readonly Orders _orders;
+    private readonly Agenda _agenda;
+    private int _ticking;
     private readonly Answers _answers = new();
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
     private bool _restoring = true;
@@ -110,8 +112,17 @@ public sealed partial class Hub : IDisposable
                 if (await new Courier(_settings.CourierFolder, _store).Hand(Texts.T("approvals", "aprovacoes"), null, m.Message.Id, text, true) != Handover.Refused) _said.Add(m.Conversation, Texts.T("approvals", "aprovacoes"), text);
             },
         };
+        _agenda = new(store)
+        {
+            Ask = AskScheduled, Place = () => _settings.Approvals?.Conversation, SummaryAt = () => _settings.SummaryAt, Open = () => _approvals.Open.Count,
+            Ready = id => { lock (_lock) return _agents.GetValueOrDefault(id) is { Problem: null }; },
+            Send = async text => { foreach (var part in Courier.Split(text, 1100)) if (!await Inform(part)) throw new InvalidOperationException("The summary was not sent: there is no conversation of the approvals, or the courier refused it."); },
+            Spent = () => { lock (_lock) return [.. _agents.Values.Select(a => (a.Config.Name, a.Tokens))]; },
+            NameOf = id => { lock (_lock) return _agents.TryGetValue(id, out var a) ? a.Config.Name : id.StartsWith(Deliveries.Prefix) ? _saved.FirstOrDefault(s => s.Id == id[Deliveries.Prefix.Length..])?.Name ?? id : id; },
+        };
         _orders = new(store)
         {
+            Schedule = OrderSchedule, Summary = OrderSummary,
             Where = () => _settings.Approvals, Items = () => View().Items, Requests = () => _approvals.Open, Stop = StopNow,
             Screen = id => Target(id).Live is { } l ? Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) : "",
             TerminalAt = (account, talk) => { lock (_lock) return _settings.Routes.FirstOrDefault(r => r.Account == account && r.Conversation == talk && talk.Length > 0)?.Agent is { } to && to.StartsWith(Deliveries.Prefix) ? to[Deliveries.Prefix.Length..] : null; },
@@ -131,6 +142,61 @@ public sealed partial class Hub : IDisposable
 
     /// <summary>What the owner wrote decides something, or answers a question: no agent gets it.</summary>
     private bool Decides(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
+
+    /// <summary>Says something to the owner, in the conversation of the approvals. It throws when it is worth trying again.</summary>
+    private async Task<bool> Inform(string text)
+    {
+        if (_settings.Approvals?.Conversation is not { Length: > 0 } place) return false;
+        var project = Texts.T("notice", "aviso");
+        if (await new Courier(_settings.CourierFolder, _store).Hand(project, place, null, text, false) == Handover.Refused) return false;
+        _said.Add(place, project, text);
+        return true;
+    }
+
+    private string? AskScheduled(string id, QueuedMessage m)
+    {
+        Agent? a;
+        lock (_lock) a = _agents.GetValueOrDefault(id);
+        if (a is null) return Texts.T("this agent is no longer here", "este agente não existe mais");
+        if (a.Problem is not null) return Texts.T("the agent has a problem in its settings", "o agente está com problema na configuração");
+        if (a.Config.Service is { Enabled: true }) return Texts.T("the agent now serves other people, and only answers", "o agente agora atende outras pessoas, e só responde");
+        if (!a.Config.Enabled) return Texts.T("the agent is turned off", "o agente está desligado");
+        a.Ask(m);
+        return null;
+    }
+
+    private Agent Scheduler(string id)
+    {
+        var a = AgentOf(id);
+        return a.Config.Service is { Enabled: true } ? throw new ArgumentException("An agent that serves other people only answers: it has no schedule.") : a;
+    }
+
+    internal string OrderSchedule(string rest)
+    {
+        if (rest.Length == 0) return _agenda.Listed() + "\n" + Texts.T("To add: /schedule name 08:00 weekdays what to do. To take away: /schedule remove id.", "Para criar: /agenda nome 08:00 uteis o que fazer. Para apagar: /agenda apagar id.");
+        var words = rest.Split((char[]?)null, 4, StringSplitOptions.RemoveEmptyEntries);
+        if (words is [var verb, var id] && verb.ToLowerInvariant() is "remove" or "apagar" && words.Length == 2) { var gone = _agenda.Remove(words[1]); return Texts.T($"Taken away: {gone.Text}", $"Apagado: {gone.Text}"); }
+        if (words.Length < 3 || Agenda.Time(words[1]) is null) throw new ArgumentException(Texts.T("Write it like this: /schedule name 08:00 weekdays what to do", "Escreva assim: /agenda nome 08:00 uteis o que fazer"));
+        var found = Orders.Find([.. View().Items.Where(i => i.Kind == "agent")], words[0]);
+        if (found is not [var who]) throw new ArgumentException(found.Count == 0 ? Texts.T($"There is no agent with that name. See /panel.", $"Não há agente com esse nome. Veja /painel.") : Texts.T("More than one agent has that name. Write the id: ", "Mais de um agente tem esse nome. Escreva o id: ") + string.Join(", ", found.Select(i => i.Id)));
+        // Without days, it is every day, and that word is already of what to do.
+        var (days, what) = words.Length == 4 && Agenda.DaysOf(words[2]) is not null ? (words[2], words[3]) : ("daily", string.Join(' ', words[2..]));
+        var t = _agenda.Add(Scheduler(who.Id).Id, words[1], days, what, null, DateTime.Now);
+        return Texts.T($"🗓️ Scheduled ({t.Id}): {who.Name}, {Agenda.When(t)}. {t.Text}", $"🗓️ Agendado ({t.Id}): {who.Name}, {Agenda.When(t)}. {t.Text}");
+    }
+
+    internal string OrderSummary(string rest)
+    {
+        if (rest.Length > 0)
+        {
+            var at = rest.ToLowerInvariant() is "off" or "desligar" ? "" : Agenda.Time(rest) ?? throw new ArgumentException(Texts.T("Write it like this: /summary 19:00, or /summary off", "Escreva assim: /resumo 19:00, ou /resumo desligar"));
+            lock (_lock) { _settings.SummaryAt = at; Store.Write(SettingsFile, _settings, FileJson.Default.Settings); }
+            return at.Length == 0 ? Texts.T("There is no daily summary any more.", "O resumo diário está desligado.") : Texts.T($"📊 The summary comes every day at {at}, except when nothing happened.", $"📊 O resumo chega todo dia às {at}, menos quando nada aconteceu.");
+        }
+        List<(string, long)> spent;
+        lock (_lock) spent = [.. _agents.Values.Select(a => (a.Config.Name, a.Tokens))];
+        return _agenda.Summary(_store.Trail.Since(DateTimeOffset.Now.AddDays(-1)), [], _approvals.Open.Count, spent) ?? Texts.T("Nothing happened in the last 24 hours.", "Nada aconteceu nas últimas 24 horas.");
+    }
 
     /// <summary>Stops an agent, or ends the turn of a terminal, for the owner who wrote from <paramref name="from"/>.</summary>
     private async Task<string> StopNow(ItemView i, string from)
@@ -207,6 +273,13 @@ public sealed partial class Hub : IDisposable
                 Refresh();
                 List<Agent> agents;
                 lock (_lock) agents = [.. _agents.Values];
+                if (Interlocked.Exchange(ref _ticking, 1) == 0)
+                    _ = Task.Run(async () =>
+                    {
+                        try { await _agenda.Tick(DateTime.Now); }
+                        catch (Exception e) { _store.LogOnce("schedule", e); }
+                        finally { Volatile.Write(ref _ticking, 0); }
+                    });
                 foreach (var a in agents) { a.Neglected(TimeSpan.FromMinutes(2)); a.Overdue(DateTimeOffset.Now); }
                 var now = AgentsStamp();
                 if (now != agentsSeen || Doubtful) { agentsSeen = now; LoadAgents(); }
@@ -633,9 +706,10 @@ public sealed partial class Hub : IDisposable
                 a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
                 a.Mark = _marks.Put;
                 a.Pending = _deliveries.Pending;
-                a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text, anyway: true); };
+                a.Tell = text => _ = Task.Run(async () => { try { await Inform(text); } catch (Exception e) { _store.LogOnce("telling the owner", e); } });
+                a.Warn = (m, text) => { if (m.To is not null) a.Tell($"{a.Config.Name}: {text}"); else if (!m.Guest) _notices.Add(m.Id, m.From, text, anyway: true); };
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
-                a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice, () => m.Held = true)
+                a.Reply = (m, text, voice) => m.To is { } there ? courier.Say(a.Config.Name, a.Id, there, null, text, false, () => m.Held = true) : m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice, () => m.Held = true)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice, () => m.Held = true) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)
                 {
@@ -673,7 +747,7 @@ public sealed partial class Hub : IDisposable
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
                     Detail = a.Problem ?? box?.Problem ?? a.Warning ?? (a.Working ? a.Doing : a.Alike ?? a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
-                    Since = a.Since, HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
+                    Since = a.Since, Used = a.Used, HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
             var shown = new HashSet<LiveSession>();
@@ -838,6 +912,14 @@ public sealed partial class Hub : IDisposable
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
                 AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = by is null ? r.Text : Asked(by, r.Text), By = by is null ? null : $"{by.Name} ({KindOf(by)})", At = DateTimeOffset.Now });
                 return new();
+            case "scheduled": return new() { Scheduled = _agenda.Items, Text = _agenda.Listed() };
+            case "schedule":
+            {
+                var t = r.Schedule ?? throw new ArgumentException("schedule");
+                if (t.Conversation is { Length: > 0 } talk && !(await new Courier(_settings.CourierFolder, _store).Conversations()).Any(c => c.Alias == talk)) throw new ArgumentException($"There is no conversation {talk}. See: atray routes");
+                return new() { Id = _agenda.Add(Scheduler(t.Agent).Id, t.At, r.Text ?? "daily", t.Text, t.Conversation, DateTime.Now).Id };
+            }
+            case "unschedule": _agenda.Remove(r.Id!); return new();
             case "stop":
                 lock (_lock) if (_agents.TryGetValue(r.Id!, out var one)) { one.Stop(); return new(); }
                 return new() { Text = await StopNow(View().Items.FirstOrDefault(i => i.Kind == "terminal" && i.Id == Target(r.Id!).Session.Id) ?? throw new ArgumentException($"There is no terminal {r.Id}. See: atray list"), "") };
@@ -939,6 +1021,8 @@ public sealed partial class Hub : IDisposable
                     if ((_settings.Approvals?.Account, _settings.Approvals?.Conversation) != (place.Account, place.Conversation) && !(await new Courier(n2.CourierFolder, _store).Conversations()).Any(c => c.Account == place.Account && c.Alias == place.Conversation))
                         throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
                 }
+                n2.SummaryAt = n2.SummaryAt.Length == 0 ? "" : Agenda.Time(n2.SummaryAt) ?? throw new ArgumentException("The time of the summary is as 19:00.");
+                if (n2.SummaryAt.Length > 0 && n2.SummaryAt != _settings.SummaryAt && n2.Approvals is not { Conversation.Length: > 0 }) throw new ArgumentException("First choose the conversation of the approvals: the summary goes there.");
                 if (n2.ReceivedAfter is < 0 or > 3600) throw new ArgumentException("The time to say that a message arrived goes from 0 (never) to 3600 seconds.");
                 if (n2.HibernateAfter is < 0 or > 10_080) throw new ArgumentException("The time to hibernate goes from 0 (never) to 10080 minutes.");
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
@@ -969,6 +1053,7 @@ public sealed partial class Hub : IDisposable
         _ = Cli.Get(c.Cli);
         foreach (var x in new[] { c.Model, c.Effort }) if (Cli.IsOption(x)) throw new ArgumentException($"A model or an effort cannot begin with a hyphen: {x!.Trim()}");
         c.Permission = Permissions.Clean(c.Permission);
+        c.DailyTokens = c.DailyTokens <= 0 ? 0 : Math.Max(1000, c.DailyTokens);
         c.Account = string.IsNullOrWhiteSpace(c.Account) || c.Cli != "claude" ? null : c.Account.Trim();
         if (c.Account is not null && !Accounts.Valid(c.Account)) throw new ArgumentException($"This account cannot be used here: {c.Account}");
         if (c.Service is { Enabled: true } s)

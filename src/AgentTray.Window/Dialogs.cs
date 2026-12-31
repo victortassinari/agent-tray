@@ -242,7 +242,7 @@ public sealed class AgentDialog : FormDialog
 {
     private readonly string? _id;
     private readonly AgentConfig _a;
-    private readonly TextBox _name, _description, _port, _conversation, _project, _mcp, _messages, _tokens, _limit;
+    private readonly TextBox _name, _description, _port, _conversation, _project, _mcp, _messages, _tokens, _limit, _daily;
     private readonly TextBox? _newGroup;
     private readonly ComboBox _cli, _model, _effort, _permission, _group, _account;
     private readonly CheckBox _enabled, _browser, _service;
@@ -272,7 +272,8 @@ public sealed class AgentDialog : FormDialog
         _messages = Text(Texts.T("Messages a day, for each person", "Mensagens por dia, para cada pessoa"), (_a.Service ?? new()).MessagesPerDay.ToString());
         _tokens = Text(Texts.T("Tokens a day, for everyone together", "Tokens por dia, para todos juntos"), (_a.Service ?? new()).TokensPerDay.ToString());
         _limit = Text(Texts.T("What to say when the limit is reached", "O que dizer quando chegar ao limite"), _a.Service?.LimitText, Texts.T("Empty: the standard text", "Vazio: o texto padrão"));
-        void Look() { foreach (var t in new[] { _messages, _tokens, _limit }) ((Control)t.Parent!).IsVisible = _service.IsChecked == true; }
+        _daily = Text(Texts.T("Tokens a day before it asks you", "Tokens por dia antes de perguntar a você"), _a.DailyTokens > 0 ? _a.DailyTokens.ToString() : "", Texts.T("Empty: no limit", "Vazio: sem limite"));
+        void Look() { foreach (var t in new[] { _messages, _tokens, _limit }) ((Control)t.Parent!).IsVisible = _service.IsChecked == true; ((Control)_daily.Parent!).IsVisible = _service.IsChecked != true; }
         _service.IsCheckedChanged += (_, _) => Look();
         Look();
         Heading(Texts.T("Browser", "Navegador"));
@@ -296,6 +297,7 @@ public sealed class AgentDialog : FormDialog
         var newGroup = _newGroup is null ? null : OrNull(_newGroup.Text!);
         if (newGroup is not null && inbox) throw new ArgumentException(Texts.T("Either a new group or a conversation that exists, not both.", "Ou um grupo novo ou uma conversa que já existe, não os dois."));
         static int Count(TextBox t) => int.TryParse(t.Text!.Trim(), out var n) && n > 0 ? n : throw new ArgumentException(Texts.T("The limits are numbers above zero.", "Os limites são números acima de zero."));
+        _a.DailyTokens = string.IsNullOrWhiteSpace(_daily.Text) || _daily.Text.Trim() == "0" ? 0 : Count(_daily);
         if (_service.IsChecked == true) _a.Service = new() { Enabled = true, MessagesPerDay = Count(_messages), TokensPerDay = Count(_tokens), LimitText = _limit.Text!.Trim() };
         else if (_a.Service is not null) _a.Service.Enabled = false;
         _a.Inbox = inbox ? new() { Conversation = _conversation.Text!.Trim(), Project = _project.Text!.Trim() } : null;

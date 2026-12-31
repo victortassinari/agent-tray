@@ -36,6 +36,8 @@ public sealed class Settings
     /// Tells who wrote that the message arrived: at once when it has to wait, or after this many seconds without an answer. 0: never.
     /// </summary>
     public int ReceivedAfter { get; set; } = 60;
+    /// <summary>When the summary of the day goes to the conversation of the approvals, as 19:00. Empty: never.</summary>
+    public string SummaryAt { get; set; } = "";
 }
 
 /// <summary>What Agent Tray says by itself, without a model, to who waits for an answer.</summary>
@@ -183,6 +185,8 @@ public sealed class AgentConfig
     public string? Account { get; set; }
     public List<string> ExtraArgs { get; set; } = [];
     public int TimeoutMinutes { get; set; } = 60;
+    /// <summary>After about this many tokens in a day, it asks the owner before it works more. 0: no limit. One that serves others has its own.</summary>
+    public int DailyTokens { get; set; }
     public InboxConfig? Inbox { get; set; }
     public BrowserConfig? Browser { get; set; }
     /// <summary>Set for an agent that talks to customers or strangers: it only answers.</summary>
@@ -219,6 +223,9 @@ public sealed class AgentState
     public Dictionary<string, string> Sessions { get; set; } = [];
     public DateOnly Day { get; set; }
     public long Tokens { get; set; }
+    /// <summary>What the owner gave today beyond the limit, and up to where they already heard that it is near.</summary>
+    public long Extra { get; set; }
+    public long Near { get; set; }
     public Dictionary<string, int> Messages { get; set; } = [];
     public List<QueuedMessage> Queue { get; set; } = [];
     /// <summary>Written, and not sent yet: an answer that cost a run is not lost because the courier was off.</summary>
@@ -264,6 +271,8 @@ public sealed class QueuedMessage
     public string Id { get; set; } = "";
     /// <summary>The message of the conversation that the answer quotes, when it is not this one.</summary>
     public string? Answers { get; set; }
+    /// <summary>The conversation where the answer goes, when no message there asked for it: it came from the schedule.</summary>
+    public string? To { get; set; }
     public string Text { get; set; } = "";
     /// <summary>Route it came by, as account/conversation. Empty: the agent's own conversation.</summary>
     public string From { get; set; } = "";
@@ -321,6 +330,8 @@ public sealed class ItemView
     public int MemoryMb { get; set; }
     /// <summary>When it got to this status, if that is known.</summary>
     public DateTimeOffset? Since { get; set; }
+    /// <summary>How much of its limit of the day it used, in percent. Null without a limit.</summary>
+    public int? Used { get; set; }
 }
 
 public sealed class StateView
@@ -367,6 +378,7 @@ public sealed class Request
     public AgentConfig? Agent { get; set; }
     public Settings? Settings { get; set; }
     public RouteConfig? Route { get; set; }
+    public ScheduledTask? Schedule { get; set; }
     /// <summary>The code that came with what an agent asks for beyond what it has: only that is granted.</summary>
     public string? Grant { get; set; }
     /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
@@ -387,6 +399,7 @@ public sealed class Response
     public List<string>? Models { get; set; }
     public TaskView? Task { get; set; }
     public List<Step>? Steps { get; set; }
+    public List<ScheduledTask>? Scheduled { get; set; }
     /// <summary>What a terminal shows.</summary>
     public string? Screen { get; set; }
     /// <summary>All of a message.</summary>
@@ -403,6 +416,7 @@ public sealed class Response
 [JsonSerializable(typeof(Grant))]
 [JsonSerializable(typeof(AgentState))]
 [JsonSerializable(typeof(DeliveryState))]
+[JsonSerializable(typeof(AgendaState))]
 [JsonSerializable(typeof(List<Notice>))]
 [JsonSerializable(typeof(List<SaidNotice>))]
 [JsonSerializable(typeof(List<WrittenQuestion>))]

@@ -18,6 +18,9 @@ internal sealed partial class Orders(Store store)
     internal required Func<ItemView, string, Task<string>> Stop { get; init; }
     /// <summary>The terminal that answers a conversation, given as account and alias.</summary>
     internal Func<string, string, string?> TerminalAt { get; init; } = (_, _) => null;
+    /// <summary>What the owner wrote after /schedule or /summary, and the answer.</summary>
+    internal Func<string, string> Schedule { get; init; } = _ => "";
+    internal Func<string, string> Summary { get; init; } = _ => "";
     /// <summary>Answers a message, in the conversation it came from.</summary>
     internal required Func<Incoming, string, Task> Reply { get; init; }
 
@@ -28,7 +31,7 @@ internal sealed partial class Orders(Store store)
     [GeneratedRegex(@"^/(?<name>[a-z]+)(?:@\w+)?(?:\s+(?<rest>.*))?$", RegexOptions.IgnoreCase | RegexOptions.Singleline)] private static partial Regex Command();
     [GeneratedRegex(@"^(?<name>.+?)\s+(?<lines>\d{1,3})$")] private static partial Regex WithLines();
 
-    private static string? Known(string name) => name.ToLowerInvariant() switch { "painel" or "panel" => "panel", "tela" or "screen" => "screen", "parar" or "stop" => "stop", "status" => "status", _ => null };
+    private static string? Known(string name) => name.ToLowerInvariant() switch { "painel" or "panel" => "panel", "tela" or "screen" => "screen", "parar" or "stop" => "stop", "status" => "status", "agenda" or "schedule" => "schedule", "resumo" or "summary" => "summary", _ => null };
 
     /// <summary>True when it was an order for Agent Tray, and no agent gets it. One it does not know goes on as any message.</summary>
     internal bool Take(Incoming m)
@@ -43,6 +46,8 @@ internal sealed partial class Orders(Store store)
         if (!mine && m.Authority != "owner") return false;
         // In another conversation, and for another program, it is of whoever answers there.
         if (!mine && (!m.IsFor(Approvals.Signature) || Where() is { Conversation.Length: > 0 } where && (m.Account, m.Conversation) != (where.Account, where.Conversation))) return false;
+        // These two may be the name of a skill of an agent: without that conversation they stay as they were.
+        if ((order is "schedule" or "summary") && Where() is not { Conversation.Length: > 0 }) return false;
         lock (_lock)
         {
             // The listener of the account and the one of an agent may both hear it.
@@ -69,6 +74,9 @@ internal sealed partial class Orders(Store store)
         }
         if (Where() is not { Conversation.Length: > 0 }) return [Texts.T("First choose the conversation of the approvals, in Settings: this is only for there, because it shows what is on the computer.",
             "Antes escolha a conversa das aprovações, em Configurações: isto só vale lá, porque mostra o que está no computador.")];
+        if (order is "schedule" or "summary")
+            try { return [.. Courier.Split(Clean(order == "schedule" ? Schedule(rest) : Summary(rest)), Part)]; }
+            catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return [Clean(e.Message)]; }
         var items = Items();
         if (order == "panel") return Courier.Split(Panel(items, Requests(), DateTimeOffset.Now), Part);
         var lines = Lines;
@@ -130,7 +138,7 @@ internal sealed partial class Orders(Store store)
             var shown = all.Where(i => i.Status is not ("closed" or "off")).OrderBy(Order).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList();
             if (all.Count == 0) continue;
             text.Add($"\n*{title}*");
-            text.AddRange(shown.Select(i => $"{Sign(i)} {Agent.Short(i.Name, 60)}: {Say(i)}{(i.Queued > 0 && i.Status != "idle" ? Texts.T($", {i.Queued} in line", $", {i.Queued} na fila") : "")}"));
+            text.AddRange(shown.Select(i => $"{Sign(i)} {Agent.Short(i.Name, 60)}: {Say(i)}{(i.Used is { } used ? Texts.T($", {used}% of the limit of today", $", {used}% do limite de hoje") : "")}{(i.Queued > 0 && i.Status != "idle" ? Texts.T($", {i.Queued} in line", $", {i.Queued} na fila") : "")}"));
             if (all.Count - shown.Count is > 0 and var rest) text.Add(Texts.T($"💤 and {rest} closed or turned off", $"💤 e mais {rest} fechados ou desligados"));
         }
         if (text.Count == 1) text.Add(Texts.T("Nothing is open.", "Nada está aberto."));

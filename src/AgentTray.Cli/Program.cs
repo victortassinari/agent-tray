@@ -10,7 +10,7 @@ const string help = """
       atray start | quit                           starts it; ends it (hidden terminals are shown again)
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
-      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, theme, language, startup
+      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, summary, theme, language, startup
                                                written-questions on | off: Claude Code writes its questions, without a box that waits on the screen
                                                received on | off | <seconds>: "I got it", said to who waits in a conversation
                                                    hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
@@ -43,7 +43,7 @@ const string help = """
       atray new-agent <name> [--new-group "Name of the WhatsApp group"] [the options of edit-agent]
                                                    with --new-group, creates the group too, and what is written there wakes the agent
       atray edit-agent <agent> [--name N] [--about text] [--group G] [--cli C] [--model M] [--effort E] [--permission P]
-                       [--account A] [--timeout minutes] [--enabled on|off] [--browser on|off] [--browser-port N] [--browser-keep-open on|off]
+                       [--account A] [--timeout minutes] [--daily-tokens 500000|off] [--enabled on|off] [--browser on|off] [--browser-port N] [--browser-keep-open on|off]
                        [--conversation <courier conversation> --project <courier project>]
                        [--service on|off] [--messages-per-day 40] [--tokens-per-day 500000] [--limit-text text]
                                                    --service: for customers. It only talks: no files, commands or your settings
@@ -51,6 +51,10 @@ const string help = """
       atray agent <agent>                          its settings and folder
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop | new <agent>                     stops what it is doing; starts another conversation
+      atray schedule                               what each agent does by itself, and when
+      atray schedule <agent> <08:00> <daily|weekdays|mon,wed,fri> <what to do> [--conversation <alias>]
+                                                   the answer goes to the conversation of the approvals, or to that one
+      atray schedule --remove <id>
       atray activity <agent>                       what it did lately
       atray browser <agent or group:Name> [--hide|--close]  its own browser; closed, it keeps the logins
 
@@ -132,7 +136,7 @@ void List(StateView s)
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
 }
 
-string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group", "--grant"];
+string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--daily-tokens", "--limit-text", "--new-group", "--grant"];
 
 void Change(AgentConfig c)
 {
@@ -156,6 +160,7 @@ void Change(AgentConfig c)
     int Count(string v) => int.TryParse(v, out var n) && n > 0 ? n : throw new ArgumentException("The limits are numbers above zero.");
     if (Option("--messages-per-day") is { } messages) (c.Service ??= new()).MessagesPerDay = Count(messages);
     if (Option("--tokens-per-day") is { } tokens) (c.Service ??= new()).TokensPerDay = Count(tokens);
+    if (Option("--daily-tokens") is { } daily) c.DailyTokens = daily is "off" or "" ? 0 : Count(daily);
     if (Option("--limit-text") is { } limit) (c.Service ??= new()).LimitText = limit;
 }
 
@@ -309,6 +314,16 @@ try
         case "question": { var r = await Ask(new() { Command = "question", Text = Words(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Words(2) }));
         case "stop": { var r = await Ask(new() { Command = "stop", Id = Needs(1) }); return Print(r, r.Text is { } how ? () => Console.WriteLine(how) : null); }
+        case "schedule":
+        {
+            if (Option("--remove") is { } gone) return Print(await Ask(new() { Command = "unschedule", Id = gone }));
+            var to = Option("--conversation");
+            // The words of the task, without the option and its value.
+            var words = args.Skip(1).Where((a, i) => a != "--json" && a != "--conversation" && args[i] != "--conversation").ToList();
+            if (words.Count == 0) { var all = await Ask(new() { Command = "scheduled" }); return Print(all, () => Console.WriteLine(all.Text)); }
+            if (words.Count < 4) throw new ArgumentException("Use: atray schedule <agent> <08:00> <daily, weekdays or mon,wed,fri> <what to do> [--conversation <alias>]");
+            return Print(await Ask(new() { Command = "schedule", Text = words[2], Schedule = new() { Agent = words[0], At = words[1], Text = string.Join(' ', words.Skip(3)), Conversation = to } }));
+        }
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
         case "browser": return Print(await Ask(new() { Command = args.Contains("--close") ? "close-browser" : "browser", Id = Needs(1), Flag = args.Contains("--hide") }));
         case "routes":
@@ -373,6 +388,7 @@ try
                 case "written-questions": s.WrittenQuestions = OnOff(value); break;
                 case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;
                 case "received": s.ReceivedAfter = value == "off" ? 0 : value == "on" ? new Settings().ReceivedAfter : int.TryParse(value, out var seconds) ? seconds : throw new ArgumentException("Use on, off or a number of seconds."); break;
+                case "summary": s.SummaryAt = value == "off" ? "" : value; break;
                 case "model":
                     if (args.Length < 4) throw new ArgumentException("Use: atray settings model <cli> <model>");
                     if (Clear(args[3]) is { } chosen) s.Models[Cli.Get(value).Id] = chosen; else s.Models.Remove(value);

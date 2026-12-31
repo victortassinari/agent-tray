@@ -70,6 +70,31 @@ public sealed class AnswerTests : IDisposable
         Assert.IsNotType<CourierRefused>(await Assert.ThrowsAnyAsync<InvalidOperationException>(() => c.Notify("x", "team", null, "hi", false)));
     }
 
+    [Theory, InlineData("2|unrecognized arguments: --button Yes=yes"), InlineData("4|Button 1 is not valid: write `Label=reply`. Nothing was sent.")]
+    public async Task A_courier_that_does_not_take_the_buttons_gets_the_same_text_without_them(string plan)
+    {
+        Assert.SkipUnless(HasPython(), "Python is not here.");
+        var folder = Path.Combine(_dir, "courier");
+        Directory.CreateDirectory(Path.Combine(folder, "client"));
+        File.WriteAllText(Path.Combine(folder, "client", "plan.txt"), plan);
+        File.WriteAllText(Path.Combine(folder, "client", "courier.py"), """
+            import os, sys
+            here = os.path.dirname(os.path.abspath(__file__))
+            with open(os.path.join(here, "calls.txt"), "a", encoding="utf-8") as f:
+                f.write(" ".join(sys.argv[1:]) + "\n")
+            if "--button" in sys.argv:
+                with open(os.path.join(here, "plan.txt"), encoding="utf-8") as f:
+                    code, said = f.read().split("|", 1)
+                sys.stderr.write(said)
+                sys.exit(int(code))
+            """);
+        Assert.Equal(Handover.Sent, await new Courier(folder, _store).Hand("request kfm7", "home", null, "May it?", false, [("Yes", "approve kfm7"), ("No", "deny kfm7")]));
+        var calls = File.ReadAllLines(Path.Combine(folder, "client", "calls.txt"));
+        Assert.Equal(2, calls.Length);
+        Assert.Contains("--button Yes=approve kfm7 --button No=deny kfm7 -- May it?", calls[0]);
+        Assert.EndsWith("notify --to home -- May it?", calls[1]);
+    }
+
     [Fact]
     public async Task A_conversation_that_no_longer_exists_is_tried_once_and_stays_in_the_record()
     {

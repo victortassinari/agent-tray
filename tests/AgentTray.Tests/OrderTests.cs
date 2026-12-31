@@ -41,6 +41,23 @@ public sealed class OrderTests : IDisposable
         return string.Join("\n---\n", _said);
     }
 
+    [Fact]
+    public async Task What_is_scheduled_is_only_of_the_owner_and_of_that_conversation()
+    {
+        Orders With(Func<string, string> what) => new(_store) { Items = () => _items, Stop = (_, _) => Task.FromResult(""), Where = () => _where, Reply = (_, text) => { lock (_said) _said.Add(text); return Task.CompletedTask; }, Schedule = what, Summary = what };
+        foreach (var words in new[] { "/agenda", "/schedule shop 08:00 x", "/resumo", "/summary 19:00" })
+        {
+            Assert.False(With(r => r).Take(From(words, "execute")));
+            Assert.False(With(r => r).Take(From(words, talk: "team")));
+        }
+        Assert.True(With(r => $"<{r}>").Take(From("/agenda shop 08:00 uteis do it")));
+        Assert.True(With(_ => throw new IOException("the disk is full")).Take(From("/resumo 19:00")));
+        for (var i = 0; i < 300 && _said.Count < 2; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.Equal(["<shop 08:00 uteis do it>", "the disk is full"], _said.Order());
+        _where = null; // it may be a skill of an agent
+        Assert.False(With(r => r).Take(From("/agenda")));
+    }
+
     [Theory, InlineData("/panel"), InlineData("/Painel"), InlineData(" /painel ")]
     public async Task The_panel_says_who_needs_the_owner_and_who_works(string words)
     {
