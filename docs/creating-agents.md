@@ -58,6 +58,21 @@ conversations of an agent work at the same time, and each one knows when another
 If the computer goes off in the middle, the request runs again at the next start, with a
 warning to check what was already done. The same goes for what still ran in the background.
 
+### When a conversation gets full
+
+A conversation that no longer fits in the model fails at every message. Agent Tray leaves it behind by itself, starts another and does the request again **once**, with
+a warning to check what was already done and not to repeat what has an effect outside, such as sending, buying or deleting. Whoever asked hears that in plain words, except
+a customer, who only gets the answer. If it gets full again, the agent says that it could not finish, and the next message starts clean.
+
+No error of a CLI goes to a conversation as it came: there it is said in plain words, and the original is in the agent's activity.
+
+What fills a conversation, and what to do:
+
+- **A small window.** `--autocompact 100000` in `extraArgs` is the least that Claude Code takes, and part of it is reserve: in practice it summarizes at about 67,000 tokens.
+  Instructions, skills, tools and the summary itself may take more than that, and then a couple of images are enough. Use `200000` or more in an agent that sees images.
+- **Images and long files.** Tell the agent, in its `AGENTS.md`, to open few images at a time and long files in parts.
+- **What comes with every request**: rules, skills, plugins and MCP servers that this agent does not use. `mcpConfig` loads only the servers it needs.
+
 The rules of your CLI for the whole computer, like `~/.claude/CLAUDE.md`, also apply.
 
 The terminal button on an agent opens a **copy** of its conversation where the CLI allows it, so you and the next request do not write in the same one.

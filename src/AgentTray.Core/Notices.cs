@@ -159,6 +159,8 @@ internal sealed class Notices
     internal static string NoAnswer => Texts.T("⚠️ The agent read this message and ended without an answer, even after a reminder. If you still need it, ask again.",
         "⚠️ O agente leu esta mensagem e terminou sem responder, mesmo depois de um lembrete. Se ainda precisa, peça de novo.");
     internal static string Stopped => Texts.T("⏹️ The agent was stopped before it finished this. If you still need it, ask again.", "⏹️ O agente foi interrompido antes de terminar isto. Se ainda precisa, peça de novo.");
+    internal static string Renewed => Texts.T("🔄 Our conversation got too full, so I started a new one and I am doing this request again. I no longer remember what we said before: if I need any of it, I will ask.",
+        "🔄 Nossa conversa ficou cheia demais, então comecei uma nova e estou refazendo este pedido. Não lembro mais do que falamos antes: se eu precisar de algo, pergunto.");
     internal static string Refused => Texts.T("⚠️ The agent finished, but its answer could not be sent here. The owner can see it on the computer.", "⚠️ O agente terminou, mas a resposta não pôde ser enviada aqui. O dono pode ver no computador.");
 }
 

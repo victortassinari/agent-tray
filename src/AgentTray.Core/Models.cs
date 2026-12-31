@@ -264,6 +264,8 @@ public sealed class QueuedMessage
     public bool Guest { get; set; }
     /// <summary>A run with it has begun. Still in the queue at startup, it means the run was cut in the middle.</summary>
     public bool Begun { get; set; }
+    /// <summary>The conversation got full while it worked on this, and it is being done again in a new one. Only once.</summary>
+    public bool Renewed { get; set; }
     /// <summary>Who wrote it knows that it arrived, by this message or by another of the same queue.</summary>
     public bool Received { get; set; }
     /// <summary>Who wrote it knows that the agent cannot work now.</summary>
