@@ -68,9 +68,9 @@ No error of a CLI goes to a conversation as it came: there it is said in plain w
 
 What fills a conversation, and what to do:
 
-- **A small window.** Of what `--autocompact` says in `extraArgs`, about 33,000 tokens are reserve: with `100000`, Claude Code summarizes at about 67,000. Instructions, skills,
-  tools and the summary itself may take all of that, and then it summarizes at every step. So Agent Tray runs an agent with `200000` at least, and says in its activity when it
-  raised the value. Without the option, the window is the one of the model.
+- **A small window.** Leave `--autocompact` out of `extraArgs`: Claude Code then chooses the window, near 400,000 tokens on most models with a million. Of any value, about
+  33,000 are reserve, and instructions, skills, tools and the summary itself take a good part of the rest: with a small one, it summarizes at every step. So Agent Tray does not
+  pass on a value under `200000`, and says so in the agent's activity.
 - **Images and long files.** Tell the agent, in its `AGENTS.md`, to open few images at a time and long files in parts.
 - **What comes with every request**: rules, skills, plugins and MCP servers that this agent does not use. `mcpConfig` loads only the servers it needs.
 

@@ -15,24 +15,25 @@ public sealed class RoomTests : IDisposable
     private static string Summarized(long before, string trigger = "auto") => """{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"<0>","pre_tokens":<1>}}""".Replace("<0>", $"{trigger}").Replace("<1>", $"{before}");
 
     [Theory]
-    [InlineData("--autocompact 100000 --verbose", "--autocompact 200000 --verbose", 100000L)]
-    [InlineData("--autocompact=150k", "--autocompact=200000", 150000L)]
+    [InlineData("--autocompact 100000 --verbose", "--verbose", 100000L)]
+    [InlineData("--verbose --autocompact=150k", "--verbose", 150000L)]
+    [InlineData("--autocompact 120000 --verbose --autocompact=100000", "--verbose", 100000L)]
     [InlineData("--autocompact 200000", "--autocompact 200000", null)]
     [InlineData("--autocompact 0.5m", "--autocompact 0.5m", null)]
     [InlineData("--autocompact=auto", "--autocompact=auto", null)]
     [InlineData("--add-dir 100000 --autocompact", "--add-dir 100000 --autocompact", null)]
-    public void A_window_that_is_too_small_is_raised(string given, string used, long? small)
+    public void A_window_that_is_too_small_is_left_for_Claude_Code_to_choose(string given, string used, long? small)
     {
         Assert.Equal(used.Split(' '), Room.Enough(given.Split(' '), out var was));
         Assert.Equal(small, was);
     }
 
     [Fact]
-    public void The_command_has_the_safe_window_and_the_activity_says_it_once()
+    public void The_command_goes_without_the_small_window_and_the_activity_says_it_once()
     {
         if (Programs.Find("claude") is null) Assert.Skip("Claude Code is not installed.");
         var a = new Agent(new Store(Path.Combine(_dir, "data")), Agent.Create(_dir, new() { Name = "Helper", ExtraArgs = ["--autocompact", "100000"] }));
-        Assert.Contains("200000", a.Command("x", null, null).Args);
+        Assert.DoesNotContain("--autocompact", a.Command("x", null, null).Args);
         Assert.DoesNotContain("100000", a.Command("x", null, null).Args);
         Assert.Single(a.Activity, e => e.Text == Room.Raised(100000));
         Assert.Equal("100000", a.Config.ExtraArgs[1]); // the file is of the owner
@@ -55,6 +56,8 @@ public sealed class RoomTests : IDisposable
         Assert.Null(Of(45_000, 1_000_000, true, "--autocompact=200000"));
         Assert.Equal((110_000, 167_000), Of(110_000, 200_000));
         Assert.Null(Of(110_000, 1_000_000));
+        Assert.Equal((230_000, 367_000), Of(230_000, 1_000_000)); // the usual is less than the model has
+        Assert.Null(Of(230_000, 1_000_000, true, "--autocompact", "900k"));
         Assert.Null(Of(110_000, 200_000, false));
     }
 
