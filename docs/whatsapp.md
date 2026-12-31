@@ -154,6 +154,10 @@ What asks:
 
 What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. Everybody in that conversation reads the requests.
 
+A request about a file that sets what an agent may do, or the rules it follows, comes with a line that begins with ⚠️: `agent.json`, the `settings*.json` and hooks of
+`.claude`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, and the same of the other CLIs. What is being written there is not shown, so look at it on the computer when in doubt.
+A command can reach one of those files without its name in it: no alert does not mean that there is no risk.
+
 A request with a hidden part, even if it is really a password, or one that does not fit, cannot be approved by message. The content of a file does not count as one:
 
 - **From a terminal**, the phone can only deny it. To approve, see it on the computer.

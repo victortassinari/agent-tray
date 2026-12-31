@@ -84,6 +84,21 @@ internal sealed partial class Approvals(Store store)
     private const string TooLong = "The request is too long to be shown to the owner. It was not approved.";
     private const string Partly = "Only a part of the request reached the owner. It was not approved. Ask again in a shorter form, or later.";
 
+    /// <summary>What sets the permissions or the rules of an agent, here or in its CLI: whoever writes there may do more from then on.</summary>
+    [GeneratedRegex(@"(?<![\w.-])(?:agent\.json|granted\.json|\.(?:claude|codex|gemini|grok|qwen)[\\/]+(?:settings[\w.-]*\.json|config\.toml|hooks(?:\.json|[\\/]+[^\s""'`]*)?)|\.(?:git[\\/]+hooks|husky)(?:[\\/]+[^\s""'`]*)?|hooks\.json|[\w.-]*mcp[\w.-]*\.json|opencode\.jsonc?|(?:CLAUDE|AGENTS|GEMINI|QWEN)(?:\.\w+)*\.md)(?![\w-])", RegexOptions.IgnoreCase)] private static partial Regex Rules();
+    [GeneratedRegex(@"^(?:Write|Edit|MultiEdit|NotebookEdit)\n|Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) ")] private static partial Regex Edits();
+    [GeneratedRegex(@"^(?:Read|Grep|Glob|LS|NotebookRead)\n")] private static partial Regex Reads();
+
+    /// <summary>The content of a file is not shown, so a change in one that gives power is said out loud. Null when it is about none of them.</summary>
+    internal static string? Careful(string what)
+    {
+        what = what.ReplaceLineEndings("\n").Replace(Secrets.Broken.ToString(), "");
+        if (Reads().IsMatch(what) || Rules().Match(what) is not { Success: true } m) return null;
+        var file = Agent.Short(Secrets.Hide(Clean(m.Value)), 60);
+        return Edits().IsMatch(what) ? Texts.T($"⚠️ *Careful*: this changes {file}, which sets what an agent may do or the rules it follows.", $"⚠️ *Atenção*: isto muda {file}, que define o que um agente pode fazer ou as regras que ele segue.")
+            : Texts.T($"⚠️ *Careful*: this mentions {file}, which sets what an agent may do or the rules it follows.", $"⚠️ *Atenção*: isto cita {file}, que define o que um agente pode fazer ou as regras que ele segue.");
+    }
+
     /// <summary>Shows it to the owner. Null when they may say yes to it from there; otherwise why not, for an agent.</summary>
     private async Task<string?> Tell(Approval a, string what, bool now)
     {
@@ -94,7 +109,7 @@ internal sealed partial class Approvals(Store store)
         if (tooLong) (body, a.CanAllow) = (Agent.Short(body, Part), false);
         var held = false; // a part of it did not go out, or waits for its time
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
-        var head = Texts.T($"✋ *{a.Who}* needs your approval:", $"✋ *{a.Who}* precisa da sua aprovação:") + (a.From.Length > 0 ? Texts.T($"\nAsked by: {a.From}", $"\nQuem pediu: {a.From}") : "");
+        var head = Texts.T($"✋ *{a.Who}* needs your approval:", $"✋ *{a.Who}* precisa da sua aprovação:") + (a.From.Length > 0 ? Texts.T($"\nAsked by: {a.From}", $"\nQuem pediu: {a.From}") : "") + (Careful(what) is { } careful ? "\n" + careful : "");
         string Missing() => a.OnScreen ? Texts.T($"Not all of it went out, so from here it can only be denied: *deny {a.Id}*. To approve, use the computer.", $"Nem tudo saiu, então daqui só dá para negar: *negar {a.Id}*. Para aprovar, use o computador.")
             : Texts.T("It was refused without waiting for you: not all of it could be shown here. The agent was told. There is nothing to answer.", "Foi recusado sem esperar por você: nem tudo pôde aparecer aqui. O agente foi avisado. Não precisa responder.");
         string Foot() => a.CanAllow ? Texts.T($"Answer *approve {a.Id}* or *deny {a.Id}*, or quote this message with yes or no.", $"Responda *aprovar {a.Id}* ou *negar {a.Id}*, ou cite esta mensagem com sim ou não.")

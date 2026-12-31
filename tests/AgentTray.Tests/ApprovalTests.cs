@@ -490,6 +490,38 @@ public sealed class ApprovalTests : IDisposable
         Assert.Equal("its own conversation", Agent.Origin([new() { Text = "cut", Reply = true }]));
     }
 
+    [Theory]
+    [InlineData("Write\nfile_path: C:\\agents\\helper\\agent.json\ncontent: (90 characters, not shown here)", "changes agent.json")]
+    [InlineData("Edit\nfile_path: /code/.claude/settings.local.json", "changes .claude/settings.local.json")]
+    [InlineData("Write\nfile_path: C:\\code\\.claude\\hooks\\start.ps1", @"changes .claude\hooks\start.ps1")]
+    [InlineData("Write\nfile_path: /code/.mcp.json", "changes .mcp.json")]
+    [InlineData("Edit\nfile_path: /code/docs/agents.md", "changes agents.md")]
+    [InlineData("Edit file\n.claude\uE000/settings.json\nDo you want to make this edit to settings.json?", "changes .claude/settings.json")] // the screen broke the line
+    [InlineData("Do you want to create CLAUDE.md?", "changes CLAUDE.md")]
+    [InlineData("Bash\ncommand: echo x >> ../CLAUDE.local.md", "mentions CLAUDE.local.md")]
+    [InlineData("Read\nfile_path: /code/CLAUDE.md", null)]
+    [InlineData("Write\nfile_path: /code/src/agents.ts", null)]
+    [InlineData("Write\nfile_path: /code/settings.json", null)]
+    [InlineData("Bash\ncommand: git push", null)]
+    public void A_change_in_what_gives_power_is_said_out_loud(string what, string? said)
+    {
+        if (said is null) Assert.Null(Approvals.Careful(what)); else Assert.Contains($"this {said}, which sets", Approvals.Careful(what));
+    }
+
+    [Fact]
+    public async Task The_alert_comes_before_what_is_asked()
+    {
+        var a = Make(_ => Command("cp x .claude/settings.json"));
+        await a.Watch([Terminal()]);
+        Assert.StartsWith("✋ *Shop* needs your approval:\n⚠️ *Careful*: this mentions .claude/settings.json", Last.Text);
+        using var end = new CancellationTokenSource();
+        var asked = a.Ask("Helper", "Write\nfile_path: /agents/helper/agent.json", end.Token, "ana (execute)");
+        await Request(2);
+        Assert.StartsWith("✋ *Helper* needs your approval:\nAsked by: ana (execute)\n⚠️ *Careful*: this changes agent.json", Last.Text);
+        end.Cancel();
+        await asked;
+    }
+
     [Fact]
     public async Task The_request_says_who_is_behind_it()
     {
