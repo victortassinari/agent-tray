@@ -9,13 +9,15 @@ namespace AgentTray.Core;
 /// </summary>
 internal sealed class Room(bool fresh, IReadOnlyList<string> args, int prompt)
 {
-    /// <summary>The least window that an agent runs with. Claude Code takes 100,000, which leaves 67,000: less than many agents need just to begin.</summary>
+    /// <summary>A window under this is not used. Claude Code takes 100,000, which leaves 67,000: less than many agents need just to begin.</summary>
     internal const long Least = 200_000;
+    /// <summary>The window that Claude Code chooses by itself, near this on the models with a million, and never more than the one of the model.</summary>
+    internal const long Usual = 400_000;
     /// <summary>What Claude Code keeps free: with 100,000 it summarizes at about 67,000, and with a million, at about 967,000.</summary>
     internal const long Reserve = 33_000;
     private const string Flag = "--autocompact";
 
-    private readonly long _asked = Values(args).Select(v => v.Tokens).LastOrDefault(long.MaxValue);
+    private readonly long _asked = Values(args).Select(v => v.Tokens).LastOrDefault(Usual);
     private string? _model;
     private long _base, _limit;
 
@@ -37,13 +39,19 @@ internal sealed class Room(bool fresh, IReadOnlyList<string> args, int prompt)
         return decimal.TryParse(times == 1 ? text : text[..^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n) && n < 1_000_000_000 ? (long)(n * times) : null;
     }
 
-    /// <summary>The same options, with a window that is not smaller than <see cref="Least"/>. <paramref name="small"/>: the one that was too small, or null.</summary>
+    /// <summary>
+    /// The same options, without a window smaller than <see cref="Least"/>: Claude Code then chooses it, which is the usual. <paramref name="small"/>: the one that
+    /// was too small, or null.
+    /// </summary>
     internal static List<string> Enough(IReadOnlyList<string> args, out long? small)
     {
         List<string> r = [.. args];
         small = null;
-        foreach (var (at, joined, tokens) in Values(args).Where(v => v.Tokens < Least))
-            (r[at], small) = ((joined ? Flag + "=" : "") + Least.ToString(CultureInfo.InvariantCulture), tokens);
+        foreach (var (at, joined, tokens) in Values(args).Where(v => v.Tokens < Least).Reverse())
+        {
+            r.RemoveRange(joined ? at : at - 1, joined ? 1 : 2);
+            small ??= tokens;
+        }
         return r;
     }
 
@@ -78,9 +86,9 @@ internal sealed class Room(bool fresh, IReadOnlyList<string> args, int prompt)
 
     private static (long, long)? Most(long taken, long of) => of > 0 && taken >= of * 6 / 10 ? (taken, of) : null;
 
-    internal static string Raised(long small) => Texts.T($"--autocompact {small} is too small: the conversation would be summarized at every step. Using {Least}. Correct it in extraArgs.",
-        $"--autocompact {small} é pequeno demais: a conversa seria resumida a cada passo. Usando {Least}. Corrija em extraArgs.");
+    internal static string Raised(long small) => Texts.T($"--autocompact {small} is too small: the conversation would be summarized at every step. The usual window of Claude Code is used instead. Take the option out of extraArgs.",
+        $"--autocompact {small} é pequeno demais: a conversa seria resumida a cada passo. Vale a janela padrão do Claude Code. Tire a opção de extraArgs.");
     internal static string Tight(string name, long taken, long of) => Texts.T(
-        $"🧠 {name} has little room to work: what comes with every request takes about {taken / 1000} of the {of / 1000} thousand tokens that fit before its conversation is summarized. It may be slow or not finish. Take away tools, skills or rules that it does not use, or raise --autocompact, if it has one.",
-        $"🧠 {name} tem pouco espaço para trabalhar: o que vai em todo pedido ocupa cerca de {taken / 1000} dos {of / 1000} mil tokens que cabem antes de a conversa ser resumida. Pode ficar lento ou não terminar. Tire ferramentas, skills ou regras que ele não usa, ou aumente o --autocompact, se ele tiver um.");
+        $"🧠 {name} has little room to work: what comes with every request takes about {taken / 1000} of the {of / 1000} thousand tokens that fit before its conversation is summarized. It may be slow or not finish. Take away tools, skills or rules that it does not use, and take --autocompact out of extraArgs, if it is there.",
+        $"🧠 {name} tem pouco espaço para trabalhar: o que vai em todo pedido ocupa cerca de {taken / 1000} dos {of / 1000} mil tokens que cabem antes de a conversa ser resumida. Pode ficar lento ou não terminar. Tire ferramentas, skills ou regras que ele não usa, e tire o --autocompact de extraArgs, se estiver lá.");
 }
