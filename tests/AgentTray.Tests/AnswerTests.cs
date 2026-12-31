@@ -239,7 +239,7 @@ public sealed class AnswerTests : IDisposable
         Task<bool> Send(Delivery _, string text) => off && text[0] == 'b' ? throw new InvalidOperationException("the courier is off") : Task.FromResult(true);
         var d = Terminal(Send);
         d.Add("a1b2c3", From("m1"));
-        await Until(() => _typed.Count == 1);
+        await Until(() => Steps("m1").EndsWith("read")); // and nothing else is written until the answer
         var (id, a, b, c) = (IdIn(_typed[0]), new string('a', 1200), new string('b', 1200), new string('c', 1200));
         await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(id, $"{a}\n\n{b}\n\n{c}"));
         Assert.Equal([a], _sent);
@@ -261,7 +261,7 @@ public sealed class AnswerTests : IDisposable
         var off = true;
         var d = Terminal((_, text) => off && text[0] == 'b' ? throw new InvalidOperationException("the courier is off") : Task.FromResult(true));
         d.Add("a1b2c3", From("m1"));
-        await Until(() => _typed.Count == 1);
+        await Until(() => Steps("m1").EndsWith("read")); // and nothing else is written until the answer
         var (id, a, b, c) = (IdIn(_typed[0]), new string('a', 1200), new string('b', 1200), new string('c', 1200));
         await Assert.ThrowsAsync<InvalidOperationException>(() => d.Reply(id, $"{a}\n\n{b}"));
         off = false;
@@ -336,6 +336,54 @@ public sealed class AnswerTests : IDisposable
         Assert.False(await Hub.Inform(t => { texts.Add(t); throw new CourierUnknown("Unknown target."); }, "long", "brief", _store, TimeSpan.FromMinutes(5), TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken, TimeSpan.FromMilliseconds(50)));
         Assert.True(texts.Count(t => t == "long") > 1);
         Assert.Equal("brief", Assert.Single(texts, t => t == "brief"));
+    }
+
+    [Fact]
+    public async Task A_notice_that_takes_long_does_not_hold_the_other_terminals_and_is_not_said_twice()
+    {
+        var (gate, asked, typed) = (new TaskCompletionSource<bool>(), new List<string>(), new List<string>());
+        LiveSession? busy = Now("working"), free = null;
+        var d = new Deliveries(_store)
+        {
+            Look = t => t == "aaaaaa" ? busy : free, Open = _ => Task.CompletedTask, Type = (_, line) => { lock (typed) typed.Add(line); free = Now("working"); }, Took = (_, _) => true,
+            Send = (_, text, _) => { lock (asked) asked.Add(text); return gate.Task; }, ReceivedAfter = () => TimeSpan.FromMinutes(1), Step = TimeSpan.FromMilliseconds(10),
+        };
+        d.Add("aaaaaa", From("m1", "phone/ana"));
+        await Until(() => asked.Count == 1); // and the courier does not answer
+        d.Add("bbbbbb", From("m2"));
+        free = Now("idle");
+        await Until(() => typed.Count == 1);
+        Assert.Contains("<m2>", typed[0]);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal([Received.Busy], asked);
+        gate.SetResult(true);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal([Received.Busy], asked);
+    }
+
+    [Fact]
+    public async Task A_notice_that_waited_for_its_turn_is_not_said_after_the_answer()
+    {
+        var (gate, asked) = (new TaskCompletionSource<bool>(), new List<string>());
+        var free = new Dictionary<string, LiveSession>();
+        var typed = new List<string>();
+        var d = new Deliveries(_store)
+        {
+            Look = t => { lock (free) return free.GetValueOrDefault(t, Now("working")); }, Open = _ => Task.CompletedTask, Took = (_, _) => true, Step = TimeSpan.FromMilliseconds(10),
+            Type = (_, line) => { lock (free) { typed.Add(line); free.Clear(); } }, ReceivedAfter = () => TimeSpan.FromMilliseconds(300),
+            Send = (x, text, _) => { lock (asked) asked.Add($"{x.Message.Id} {text}"); return text == "the answer" ? Task.FromResult(true) : gate.Task; },
+        };
+        for (var i = 0; i < Deliveries.Senders; i++) d.Add($"aaaaa{i}", From($"n{i}", $"phone/p{i}"));
+        await Until(() => asked.Count == Deliveries.Senders); // no place for another one
+        lock (free) free["bbbbbb"] = Now("idle");
+        var m1 = From("m1");
+        d.Add("bbbbbb", m1);
+        await Until(() => typed.Count == 1);
+        await Until(() => m1.Received); // its notice waits
+        await d.Reply(IdIn(typed[0]), "the answer");
+        gate.SetResult(true);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(["m1 the answer"], asked.Where(x => x.StartsWith("m1")));
     }
 
     private static bool HasPython()

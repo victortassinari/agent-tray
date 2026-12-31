@@ -520,7 +520,7 @@ internal sealed class Deliveries
             var busy = live is { Status: "working" or "waiting" } && talk.Any(d => !d.Typed && DateTimeOffset.Now - d.Message.At > Step * 10);
             if (!told && !busy && !talk.Any(d => DateTimeOffset.Now - d.Message.At > after)) continue;
             lock (_lock) { foreach (var d in talk) d.Message.Received = true; SaveOrLater(); }
-            if (!told) await Send(talk.Last(), busy ? Received.Busy : Received.Slow, false);
+            if (!told) Say(talk.Last(), busy ? Received.Busy : Received.Slow, () => talk.Any(d => d.Waits));
         }
     }
 
@@ -602,6 +602,26 @@ internal sealed class Deliveries
         + $"Send it now with: {atray} reply {all[0].Batch} \"your answer\" (or - to read it from standard input). Still working on it? Tell them that, and what is missing. "
         + $"Only if you already answered in another way, or nobody expects an answer, close it with: {atray} reply {all[0].Batch} \"[silent]\" [end]";
 
+    /// <summary>How many of these leave at once.</summary>
+    internal const int Senders = 3;
+    private readonly SemaphoreSlim _senders = new(Senders);
+
+    /// <summary>
+    /// Tells the conversation something about a message, apart from the round: the courier may take a minute, and the other terminals do not wait for that.
+    /// Whoever calls has already written down that it was told, so the next round does not say it again. Not when it is no longer <paramref name="worth"/> it.
+    /// </summary>
+    private void Say(Delivery d, string text, Func<bool> worth) => _ = System.Threading.Tasks.Task.Run(() => Safely(d.Terminal, async () =>
+    {
+        await _senders.WaitAsync();
+        try
+        {
+            // It may have been answered while this waited for its turn.
+            lock (_lock) if (!worth()) return;
+            await Send(Apart(d), text, false);
+        }
+        finally { _senders.Release(); }
+    }));
+
     /// <summary>What goes wrong in one terminal does not stop the others. False when something did.</summary>
     private async Task<bool> Safely(string terminal, Func<Task> what)
     {
@@ -649,7 +669,7 @@ internal sealed class Deliveries
         if (Been(d.Terminal) <= (d.By is not null && live is { Status: "waiting" } ? Attention : Patience) || d.Told) return;
         lock (_lock) { d.Told = d.Message.Received = true; SaveOrLater(); }
         if (d.By is null && live is null) Warn(d, Texts.T("⏸️ The terminal that answers here did not open. Your message is kept, and goes to it as soon as it opens.", "⏸️ O terminal que atende aqui não abriu. A sua mensagem está guardada e vai para ele assim que abrir."));
-        else if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
+        else if (d.By is null) Say(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), () => !d.Typed);
         else if (!d.Note) lock (_lock) { d.Question = live is null ? "The terminal did not open." : Shown(live); d.HasNews(); SaveOrLater(); }
     }
 
