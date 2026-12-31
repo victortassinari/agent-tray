@@ -130,6 +130,10 @@ public sealed class SavedSession
     public bool Asleep { get; set; }
     /// <summary>The agent or terminal that opened it, as "agent:id" or "terminal:id". Null: a person.</summary>
     public string? OpenedBy { get; set; }
+    /// <summary>The other options the person opened it with, to give them again. Taken from the running program, never from a request.</summary>
+    public List<string>? Flags { get; set; }
+    /// <summary>Names of the options that are not kept, because they carry a secret or are not known.</summary>
+    public List<string>? Omitted { get; set; }
 }
 
 /// <summary>What was open, and in which boot of the computer it was seen.</summary>
@@ -292,6 +296,9 @@ public sealed class ItemView
     public bool CanHide { get; set; }
     public bool OpenAtStartup { get; set; }
     public bool Hibernates { get; set; }
+    /// <summary>The options it comes back with, and the names of the ones it does not.</summary>
+    public List<string>? Flags { get; set; }
+    public List<string>? Omitted { get; set; }
     public bool HasBrowser { get; set; }
     public bool HasInbox { get; set; }
     public int Queued { get; set; }

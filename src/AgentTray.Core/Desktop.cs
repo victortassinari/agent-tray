@@ -66,6 +66,8 @@ public abstract class Desktop
     public virtual bool HasScreen => true;
     /// <summary>A terminal starts without a window, which comes with <see cref="Show"/>.</summary>
     public virtual bool OpensHidden => false;
+    /// <summary>Whether this argument reaches the program as it is, on the way that <see cref="OpenTerminal"/> takes.</summary>
+    public virtual bool Fits(string exe, string argument) => true;
     /// <summary>How to see a terminal inside the one where the person already is, or null where that does not exist.</summary>
     public virtual (string Exe, List<string> Args)? AttachCommand(string id) => null;
 
@@ -120,7 +122,16 @@ public sealed class WindowsDesktop : Desktop
         var terminal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "wt.exe");
         if (!File.Exists(terminal)) throw new InvalidOperationException("Windows Terminal is not installed.");
         var start = new ProcessStartInfo(terminal) { UseShellExecute = false };
-        foreach (var a in new[] { "-w", "-1", "new-tab", "--title", title, "--suppressApplicationTitle", "-d", folder, "cmd.exe", "/d", "/c", CommandLine(id, exe, args, environment) })
+        var line = args.All(Plain) && args.Sum(a => a.Length + 3) < 6000 ? CommandLine(id, exe, args, environment) : null;
+        if (line is null)
+        {
+            // What cmd or Windows Terminal would change on the way goes in a file.
+            if (!exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("An argument has a character that is not allowed.");
+            var file = store.PathOf("terminals", id + ".ps1");
+            Store.WriteText(file, "\uFEFF" + Script(exe, args)); // without that mark, this PowerShell takes accents for something else
+            line = CommandLine(id, Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], environment);
+        }
+        foreach (var a in new[] { "-w", "-1", "new-tab", "--title", title, "--suppressApplicationTitle", "-d", folder, "cmd.exe", "/d", "/c", line })
             start.ArgumentList.Add(a);
         start.Environment.Remove("AGENT_TRAY_AGENT"); // it is a terminal, whoever started Agent Tray
         Process.Start(start)?.Dispose();
@@ -134,9 +145,22 @@ public sealed class WindowsDesktop : Desktop
         parts.AddRange((environment ?? []).Select(v => $"set {v.Key}={v.Value}&&"));
         parts.Add($"\"{exe}\"");
         foreach (var a in args.Prepend(exe))
-            if (a.AsSpan().IndexOfAny("&|<>^%!\"\r\n;") >= 0) throw new InvalidOperationException("An argument has a character that is not allowed.");
-        parts.AddRange(args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+            if (!Plain(a)) throw new InvalidOperationException("An argument has a character that is not allowed.");
+        parts.AddRange(args.Select(a => a.Length == 0 || a.Contains(' ') ? Quoted(a) : a));
         return string.Join(' ', parts);
+    }
+
+    private static bool Plain(string a) => a.AsSpan().IndexOfAny("&|<>^%!\"\r\n;") < 0;
+    /// <summary>A script (.cmd) reads its line again, so only a program takes everything.</summary>
+    public override bool Fits(string exe, string argument) => Plain(argument) || exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>As programs of Windows read it: a quote, and the bars before one, take another bar.</summary>
+    internal static string Quoted(string a) => "\"" + System.Text.RegularExpressions.Regex.Replace(System.Text.RegularExpressions.Regex.Replace(a, @"(\\*)""", @"$1$1\"""), @"(\\+)$", "$1$1") + "\"";
+
+    internal static string Script(string exe, List<string> args)
+    {
+        static string Text(string s) => "'" + System.Text.RegularExpressions.Regex.Replace(s, "['\u2018\u2019\u201A\u201B]", "$0$0") + "'"; // all of these end a text there
+        return $"$s = New-Object Diagnostics.ProcessStartInfo {Text(exe)}, {Text(string.Join(' ', args.Select(Quoted)))}\r\n$s.UseShellExecute = $false\r\n$p = [Diagnostics.Process]::Start($s)\r\n$p.WaitForExit()\r\nexit $p.ExitCode\r\n";
     }
 
     /// <summary>A program can only be attached to one console, so another one of ours does it.</summary>

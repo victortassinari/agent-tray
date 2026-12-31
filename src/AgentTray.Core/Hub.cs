@@ -140,7 +140,11 @@ public sealed partial class Hub : IDisposable
             changed = Look(live) != Look(_live);
             _live = live;
             foreach (var s in _saved)
-                if (LiveOf(s)?.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
+            {
+                if (LiveOf(s) is not { } l) continue;
+                if (l.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
+                if (Learn(s, l)) SaveSaved();
+            }
         }
         if (!_closing) _ = Task.Run(() => Approve(live));
         if (!_restoring && !_closing) { Remember(); _ = Task.Run(() => Survey(live)); }
@@ -186,7 +190,7 @@ public sealed partial class Hub : IDisposable
     }
 
     private string? _written;
-    internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}").Order());
+    internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}|{string.Join('\0', s.Flags ?? [])}").Order());
 
     private static string KeyOf(SavedSession s) => $"{s.Id}|{s.Cli}|{s.SessionId}|{s.Folder}".ToLowerInvariant();
     private static bool Same(SavedSession a, SavedSession b) => a.Id == b.Id || a.Cli == b.Cli && a.Host == b.Host && (a.SessionId is not null && a.SessionId == b.SessionId
@@ -203,21 +207,38 @@ public sealed partial class Hub : IDisposable
     {
         if (_saved.FirstOrDefault(s => LiveOf(s) == l) is { } saved) return saved;
         if (l.Remote is { } r) return r;
-        return new()
+        var found = new SavedSession
         {
             Id = l.TrayId ?? $"p{l.Pid}", Name = NameOf(l), Cli = l.Cli, Folder = l.Folder, SessionId = l.SessionId, Group = GroupOf(l.Folder), Account = l.Account,
-            Permission = PermissionOf(l.Args), Model = l.Args.SkipWhile(a => a is not ("--model" or "-m")).Skip(1).FirstOrDefault(),
+            Permission = PermissionOf(l.Args), Model = l.Said.Model,
         };
+        Learn(found, l);
+        return found;
+    }
+
+    /// <summary>
+    /// The options of the running program are the ones it comes back with. Not for one that an agent opened: there they were all written here, and
+    /// <see cref="Cli.Exactly"/> writes them again.
+    /// </summary>
+    internal static bool Learn(SavedSession s, LiveSession l)
+    {
+        if (s.OpenedBy is not null || s.Host is not null || l.Remote is not null) return false;
+        // One that came back without them does not say so any more; what was missing is still missing.
+        var omitted = l.Said.Omitted.Union(s.Omitted ?? []).ToList();
+        if ((s.Flags ?? []).SequenceEqual(l.Said.Keep) && omitted.Count == (s.Omitted?.Count ?? 0)) return false;
+        (s.Flags, s.Omitted) = (l.Said.Keep, omitted.Count > 0 ? omitted : null);
+        return true;
     }
 
     /// <summary>A reopened terminal keeps the freedom the person gave it, no more.</summary>
     internal static string PermissionOf(List<string> args)
     {
-        if (args.Any(a => a is "--dangerously-skip-permissions" or "--dangerously-bypass-approvals-and-sandbox" or "--always-approve" or "--yolo" or "-y" or "danger-full-access" or "--sandbox=danger-full-access")) return Permissions.Full;
+        args = [.. args.SelectMany(a => a.StartsWith('-') ? a.Split('=', 2) : [a])];
+        if (args.Any(a => a is "--dangerously-skip-permissions" or "--dangerously-bypass-approvals-and-sandbox" or "--always-approve" or "--yolo" or "-y" or "--auto" or "danger-full-access")) return Permissions.Full;
         for (var i = 0; i < args.Count - 1; i++)
             if (args[i] is "--permission-mode" or "--approval-mode" or "--mode")
                 return args[i + 1] is "bypassPermissions" or "yolo" ? Permissions.Full : args[i + 1] == "auto" ? Permissions.Auto : Permissions.Safe;
-        return Permissions.Safe;
+        return args.Any(a => a is "--approve-for-me" or "--full-auto") ? Permissions.Auto : Permissions.Safe;
     }
 
     private static string NameOf(LiveSession l) => l.Name ?? (Path.GetFileName(l.Folder) is { Length: > 0 } n ? n : l.Folder);
@@ -323,7 +344,10 @@ public sealed partial class Hub : IDisposable
             else
             {
                 if (s.Cli == "claude" && !fresh && !Recent.Exists(s.Folder, s.SessionId)) (fresh, fork, s.SessionId) = (true, false, null);
-                var args = Cli.Get(s.Cli).Open(s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork);
+                var (exe, left) = (Cli.Get(s.Cli).Find() ?? "", new List<string>());
+                var args = Flags.Open(Cli.Get(s.Cli), s.OpenedBy is null ? s.Flags : null, s.SessionId, !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission), fork, a => Desktop.Current.Fits(exe, a), left);
+                if (left.Count > 0) lock (_lock) { s.Omitted = [.. (s.Omitted ?? []).Union(left)]; if (_saved.Contains(s)) SaveSaved(); }
+                if (s.Omitted is { Count: > 0 } missing) _store.Log($"terminal {s.Id} opens without {string.Join(", ", missing)}: a secret, an option that is not known, or one that cannot be written here");
                 if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
                 Dictionary<string, string> environment = [];
                 if (s.OpenedBy is not null) { (var exactly, environment) = Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)); args.AddRange(exactly); }
@@ -472,7 +496,7 @@ public sealed partial class Hub : IDisposable
         return new()
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
-            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
+            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Flags = s.Flags, Omitted = s.Omitted, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
             Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
@@ -520,7 +544,7 @@ public sealed partial class Hub : IDisposable
                 var s = r.Session ?? throw new ArgumentException("session");
                 _ = Cli.Get(s.Cli);
                 s.Id = Store.NewId();
-                (s.OpenedBy, s.Asleep) = (by?.Who, false);
+                (s.OpenedBy, s.Asleep, s.Flags, s.Omitted) = (by?.Who, false, null, null);
                 if (by is not null)
                 {
                     if (s.Group.Length == 0) s.Group = by.Group;

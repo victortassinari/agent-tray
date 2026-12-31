@@ -25,6 +25,9 @@ public sealed class LiveSession
     public bool Ready { get; set; }
     /// <summary>Its turn is over, and something it started goes on: a command, a monitor.</summary>
     public bool Background { get; set; }
+    private CommandFlags? _said;
+    /// <summary>What its command line says.</summary>
+    internal CommandFlags Said => _said ??= Flags.Of(Cli, Args);
 }
 
 /// <summary>Finds, opens, shows and hides the terminals where the CLIs run.</summary>
@@ -88,7 +91,7 @@ public sealed class Terminals(Store store)
         // What an agent of ours runs is shown as the agent, not as a terminal.
         if (Desktop.Ancestors(p.Pid, all).Contains(Environment.ProcessId)) return null;
         var parents = cli.Id != "claude" ? [] : Desktop.Ancestors(p.Pid, all).Take(6).Where(all.ContainsKey).Select(Desktop.Current.Details).OfType<ProcDetails>().Select(x => x.Args);
-        return new() { Pid = p.Pid, Cli = cli.Id, Folder = d.Folder, Args = args, SessionId = cli.Id == "claude" ? Conversations.IdIn(args) : null, TrayId = d.TrayId, Started = d.Started, ConfigFolder = d.ConfigFolder, Account = Accounts.Of(d.ConfigFolder, parents) };
+        return new() { Pid = p.Pid, Cli = cli.Id, Folder = Flags.Of(cli.Id, args).Folder is { } own ? Path.GetFullPath(own, d.Folder) : d.Folder, Args = args, SessionId = cli.Id == "claude" ? Conversations.IdIn(args) : null, TrayId = d.TrayId, Started = d.Started, ConfigFolder = d.ConfigFolder, Account = Accounts.Of(d.ConfigFolder, parents) };
     }
 
     /// <summary>Claude Code writes the name, id and status of each session in a small file.</summary>

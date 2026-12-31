@@ -92,6 +92,7 @@ public sealed partial class Hub
         if (back.Count > 0) lines.Add(Texts.T("✅ Back: ", "✅ Voltaram: ") + Names(back));
         if (back.Where(s => told.Contains(s.Id) && !cut.Contains(s.Id)).ToList() is { Count: > 0 } went) lines.Add(Texts.T("▶️ Told to go on: ", "▶️ Mandei continuar: ") + Names(went));
         if (back.Where(s => cut.Contains(s.Id)).ToList() is { Count: > 0 } busy) lines.Add(Texts.T("⏳ Not free yet; told to go on as soon as they are: ", "⏳ Ainda não ficaram livres; mando continuar assim que ficarem: ") + Names(busy));
+        foreach (var s in back.Where(s => s.Omitted is { Count: > 0 })) lines.Add(Texts.T($"⚙️ {Name(s)} came back without {string.Join(", ", s.Omitted!)}: open it by hand if you need that.", $"⚙️ {Name(s)} voltou sem {string.Join(", ", s.Omitted!)}: abra à mão se precisar disso."));
         foreach (var s in missing) lines.Add(Texts.T($"❌ Not back: {Name(s)}. ", $"❌ Não voltou: {Name(s)}. ") + failed.GetValueOrDefault(s.Id, Texts.T("It opened and closed by itself.", "Abriu e fechou sozinho.")));
         // An e-mail does not go to a conversation.
         foreach (var a in expired.Where(a => all.Any(s => s.Account == a)))
