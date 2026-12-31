@@ -11,11 +11,20 @@ public sealed partial class Hub
         for (var start = DateTime.UtcNow; ;)
         {
             try { if (await ready()) return true; }
-            catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or System.Net.Sockets.SocketException) { /* not yet */ }
+            catch (Exception e) when (e is not OperationCanceledException) { /* not yet, whatever the reason: the time is the limit */ }
             if (DateTime.UtcNow - start > limit) return false;
             await Task.Delay(step, end);
         }
     }
+
+    /// <summary>One step of the return. What goes wrong in it is written down and does not keep the next ones from being done: only the end of the program does.</summary>
+    internal static async Task Stage(string what, Func<Task> step, Store store, CancellationToken end)
+    {
+        try { await step(); }
+        catch (Exception e) when (e is not OperationCanceledException || !end.IsCancellationRequested) { store.Log($"restore, {what}: {e}"); }
+    }
+
+    private Task Stage(string what, Func<Task> step) => Stage(what, step, _store, _end.Token);
 
     /// <summary>A network with a way out. Nothing is sent to find that out.</summary>
     private static bool Online() => NetworkInterface.GetAllNetworkInterfaces().Any(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
@@ -25,12 +34,17 @@ public sealed partial class Hub
     private async Task Prepare()
     {
         await Task.Delay(TimeSpan.FromSeconds(10), _end.Token); // let the sign-in settle: PATH, other programs that restore terminals
-        if (!await Until(() => Task.FromResult(Online()), TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(3), _end.Token)) _store.Log("restore: no network after 5 minutes; going on without it");
-        var courier = new Courier(_settings.CourierFolder, _store);
-        if (courier.Installed && !await Until(async () => { await courier.Conversations(); return true; }, TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(5), _end.Token)) _store.Log("restore: the courier did not answer in 3 minutes; going on without it");
+        await Stage("the network", async () =>
+        {
+            if (!await Until(() => Task.FromResult(Online()), TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(3), _end.Token)) _store.Log("restore: no network after 5 minutes; going on without it");
+        });
+        await Stage("the courier", async () =>
+        {
+            var courier = new Courier(_settings.CourierFolder, _store);
+            if (courier.Installed && !await Until(async () => { await courier.Conversations(); return true; }, TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(5), _end.Token)) _store.Log("restore: the courier did not answer in 3 minutes; going on without it");
+        });
         foreach (var key in _open.Browsers)
-            try { if (BrowsersOf().TryGetValue(key, out var b)) await _browsers.Show(key, b, false); }
-            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { _store.Log($"restore the browser of {key}: {e.Message}"); }
+            await Stage($"the browser of {key}", async () => { if (BrowsersOf().TryGetValue(key, out var b)) await _browsers.Show(key, b, false); });
     }
 
     /// <summary>The browsers that agents and groups may have, by their key.</summary>
@@ -66,7 +80,7 @@ public sealed partial class Hub
         try
         {
             List<string> expired = [];
-            try { if (all.Any(s => s.Account is not null)) expired = await Accounts.Expired(); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { _store.Log($"accounts: {e.Message}"); }
+            await Stage("the accounts", async () => { if (all.Any(s => s.Account is not null)) expired = await Accounts.Expired(); });
             await Until(() => Task.FromResult(_deliveries.StillCut(told).Count == 0), TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(3), _end.Token);
             var back = all.Where(IsBack).ToList();
             var text = Summary(all, back, failed, told, _deliveries.StillCut(told), expired);

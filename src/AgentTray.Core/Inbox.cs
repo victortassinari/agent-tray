@@ -117,7 +117,14 @@ public sealed partial class Courier(string folder, Store store)
         return Parse(accounts.Output, talks.Output);
     }
 
+    /// <summary>What is not the expected answer is an error like any other of the courier, and not one that nobody waits for.</summary>
     internal static List<ConversationView> Parse(string accounts, string conversations)
+    {
+        try { return Listed(accounts, conversations); }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { throw new InvalidOperationException($"The courier answered something that is not a list of conversations: {e.Message}"); }
+    }
+
+    private static List<ConversationView> Listed(string accounts, string conversations)
     {
         static string Get(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
         using var a = JsonDocument.Parse(accounts);

@@ -311,8 +311,12 @@ public sealed partial class Hub : IDisposable
                 if (s is { Cli: "claude", Host: null, SessionId: null }) _deliveries.Leave(s.Id); // its conversation is gone: there is nothing to go on with
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
             }
-            lock (_lock) _live = _terminals.Scan();
-            if (rebooted) { await Again(opened); _ = Task.Run(() => Report(list, failed, told)); }
+            await Stage("a look at what is open", () => { lock (_lock) _live = _terminals.Scan(); return Task.CompletedTask; });
+            if (rebooted)
+            {
+                await Stage("another chance", () => Again(opened));
+                _ = Task.Run(() => Report(list, failed, told));
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { _store.Log($"restore: {e}"); }
