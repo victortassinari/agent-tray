@@ -350,5 +350,7 @@ public sealed class ChoiceTests : IDisposable
         var r = await hub.Handle(new() { Command = "question", Text = "A or B?" });
         Assert.False(r.Ok);
         Assert.Contains("terminal of Agent Tray", r.Error);
+        Assert.Contains("in its own answer", (await hub.Handle(new() { Command = "question", Text = "A or B?", FromAgent = "helper" })).Error);
+        Assert.Contains("No conversation was chosen", (await hub.Handle(new() { Command = "question", Text = "A or B?", FromTerminal = "aaaaa3" })).Error);
     }
 }
