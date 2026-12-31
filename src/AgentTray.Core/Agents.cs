@@ -510,7 +510,7 @@ public sealed class Agent
     {
         // Stopped meanwhile. Under the lock.
         bool Gone() => !batch.Any(_state.Queue.Contains) && (lane.Stopped = true);
-        lock (_lock) if (!Over()) return null;
+        lock (_lock) { if (Gone()) return ""; if (!Over()) return null; } // stopped right before another one had the yes: it does not run either
         await _ceiling.WaitAsync(); // two conversations ask once
         try
         {
