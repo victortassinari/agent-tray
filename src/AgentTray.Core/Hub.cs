@@ -303,23 +303,24 @@ public sealed partial class Hub : IDisposable
             }
             if (rebooted) await Prepare();
             var (opened, failed) = (new List<SavedSession>(), new Dictionary<string, string>());
-            var (used, away) = (new HashSet<string>(), new HashSet<SavedSession>());
+            var (used, apart) = (new HashSet<string>(), new HashSet<SavedSession>());
             await Bring(list, s =>
             {
                 try { lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) return false; } }
                 catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); } // what cannot be seen does not keep the others from coming back
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
                 var resume = s.SessionId is not null || s.Blank || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
-                if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); return false; }
+                // It does not stay in the list: opened by hand, it would take the conversation that the other one has open.
+                if (!resume) { apart.Add(s); lock (failed) failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); return false; }
                 if (s.Host is null) return true;
-                away.Add(s);
+                apart.Add(s); // that one sees to itself
                 lock (failed) failed[s.Id] = Texts.T("The other computer did not answer yet. It is tried for a few minutes; after that, open it by hand.", "O outro computador ainda não respondeu. Tento por alguns minutos; depois disso, abra à mão.");
                 if (rebooted) lock (_lock) _open.Missing = [.. _open.Missing.Union([s.Id])]; // it is on its way: the list of what is open keeps it meanwhile
                 return true;
             }, async s =>
             {
                 try { await OpenTerminal(s, !_settings.RestoreHidden); opened.Add(s); }
-                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); failed[s.Id] = e.Message; }
+                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); lock (failed) failed[s.Id] = e.Message; }
                 if (s is { Cli: "claude", Host: null, SessionId: null }) _deliveries.Leave(s.Id); // its conversation is gone: there is nothing to go on with
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
             }, s => OpenRemote(s, !_settings.RestoreHidden, rebooted, failed));
@@ -327,7 +328,7 @@ public sealed partial class Hub : IDisposable
             if (rebooted)
             {
                 await Stage("another chance", () => Again(opened));
-                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !away.Contains(s) && !IsBack(s))]); return Task.CompletedTask; });
+                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !apart.Contains(s) && !IsBack(s))]); return Task.CompletedTask; });
                 _ = Task.Run(() => Report(list, failed, told));
             }
         }
