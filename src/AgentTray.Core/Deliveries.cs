@@ -43,6 +43,10 @@ public sealed class Delivery
     /// <summary>How many times there was something new: the same question may come twice, and whoever gave it hears both.</summary>
     public int Event { get; set; }
 
+    /// <summary>How many answers to it are on their way out now. It is still owed, also on disk, and meanwhile nobody reminds, types again or gives up.</summary>
+    internal int Leaving;
+    internal bool Waits => Owed && Leaving == 0;
+
     internal string Batch => With ?? Id;
     /// <summary>The same for what is told again, and another for what is new, also when the count was not written down before a fall.</summary>
     internal string NewsId => $"{Id}-{Event}-{Store.KeyOf($"{View.State}\n{Question ?? Answer}")}";
@@ -262,7 +266,7 @@ internal sealed class Deliveries
             SaveOrLater();
         }
         Drop(gone);
-        foreach (var d in gone.Where(d => d.Owed)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
+        foreach (var d in gone.Where(d => d.Waits)) { Track(d, "failed", "the terminal left the list"); Warn(d, Notices.Gone); }
     }
 
     public void Wake() { lock (_lock) if (_loop.IsCompleted && (_unsaved || _state.Cut.Count > 0 || _state.Items.Any(d => !d.Typed || d.Running || d.News || d.Owed))) _loop = System.Threading.Tasks.Task.Run(Work); }
@@ -370,14 +374,13 @@ internal sealed class Deliveries
         Delivery d;
         lock (_lock) d = _state.Items.FirstOrDefault(x => x.By is null && x.Id == id) ?? throw new ArgumentException($"There is no message {id}.");
         if (text.Trim().Length == 0) throw new ArgumentException("The answer is empty.");
-        // Before it goes out, so that "I got it" does not come after the answer.
         List<Delivery> all, owed;
         lock (_lock)
         {
             // The id that was typed is of all that went together; another one, only of its own message.
             all = d.Id == d.Batch ? [.. _state.Items.Where(x => x.By is null && x.Batch == d.Id)] : [d];
-            owed = [.. all.Where(x => x.Owed)];
-            foreach (var x in all) (x.Owed, x.Typed) = (false, true);
+            // Before it goes out, so that "I got it" does not come after the answer. Owed until it is out: a fall on the way does not forget it.
+            foreach (var x in all) { x.Leaving++; x.Typed = true; }
             SaveOrLater(); // the answer is worth more than the record: it goes even when this cannot be written
         }
         try
@@ -388,9 +391,15 @@ internal sealed class Deliveries
         }
         catch
         {
-            lock (_lock) { foreach (var x in owed) x.Owed = true; SaveOrLater(); }
+            lock (_lock) foreach (var x in all) x.Leaving--;
             Wake();
             throw;
+        }
+        lock (_lock)
+        {
+            owed = [.. all.Where(x => x.Owed)];
+            foreach (var x in all) { x.Leaving--; x.Owed = false; }
+            SaveOrLater();
         }
         foreach (var x in owed) Track(x, text.Trim() == "[silent]" ? "closed" : "answered", text.Trim() == "[silent]" ? "it chose not to answer" : null);
         Mark(Marks.Done, all.Select(x => x.Message.Id));
@@ -445,7 +454,7 @@ internal sealed class Deliveries
             lock (_lock) { d.News = true; SaveOrLater(); }
         }
         await Receive();
-        foreach (var d in next) await Safely(d.Terminal, () => d.Typed ? Follow(d) : Hand(d));
+        foreach (var d in next) await Safely(d.Terminal, () => d.Running ? Follow(d) : d.Typed ? System.Threading.Tasks.Task.CompletedTask : Hand(d)); // answered a moment ago: nothing to type
         return next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5;
     }
 
@@ -459,7 +468,7 @@ internal sealed class Deliveries
     private async Task Receive()
     {
         List<Delivery> owed;
-        lock (_lock) owed = [.. _state.Items.Where(d => d.Owed && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
+        lock (_lock) owed = [.. _state.Items.Where(d => d.Waits && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
         foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.Key, () => Receive(terminal.Key, [.. terminal]));
     }
 
@@ -468,7 +477,7 @@ internal sealed class Deliveries
         var live = Look(terminal);
         await Settle(terminal, live, [.. owed.Where(d => d.Typed).GroupBy(d => d.Batch).Select(g => g.ToList())]);
         if (ReceivedAfter() is var after && after <= TimeSpan.Zero) return;
-        foreach (var talk in owed.Where(d => d.Owed).GroupBy(d => d.Message.From))
+        foreach (var talk in owed.Where(d => d.Waits).GroupBy(d => d.Message.From))
         {
             if (talk.All(d => d.Message.Received)) continue;
             var told = talk.Any(d => d.Message.Received);
@@ -516,13 +525,23 @@ internal sealed class Deliveries
         if (!late[0].Read && Took(live, Trace(late[0].Batch)) is not null)
         {
             if (late[0].Tries >= 2) { GiveUp(late, Notices.NotDelivered, "typed twice, and the terminal did not take it"); return; }
+            lock (_lock)
+            {
+                if (!late.All(d => d.Waits)) return; // its answer began to leave meanwhile
+                foreach (var d in late) (d.Typed, d.With) = (false, null);
+                SaveOrLater();
+            }
             foreach (var d in late) Track(d, "retried", "the terminal did not take what was typed");
-            lock (_lock) { foreach (var d in late) (d.Typed, d.With) = (false, null); SaveOrLater(); }
             return;
         }
         if (late[0].Reminded) { GiveUp(late, Notices.NoAnswer, "read, and no answer even after a reminder"); return; }
+        lock (_lock)
+        {
+            if (!late.All(d => d.Waits)) return;
+            foreach (var d in late) d.Reminded = true;
+            SaveOrLater();
+        }
         foreach (var d in late) Track(d, "reminded", "the terminal is free, and there is no answer");
-        lock (_lock) { foreach (var d in late) d.Reminded = true; SaveOrLater(); }
         _rest.Remove(terminal);
         _free.Remove(terminal);
         Type(live, Reminder(late, Atray));
@@ -531,8 +550,13 @@ internal sealed class Deliveries
 
     private void GiveUp(List<Delivery> all, string notice, string why)
     {
+        lock (_lock)
+        {
+            if (!all.All(d => d.Waits)) return;
+            foreach (var d in all) d.Owed = false;
+            SaveOrLater();
+        }
         foreach (var d in all) Track(d, "failed", why);
-        lock (_lock) { foreach (var d in all) d.Owed = false; SaveOrLater(); }
         Warn(all[^1], notice);
     }
 
@@ -615,7 +639,7 @@ internal sealed class Deliveries
         {
             if (how == Slipped.Sent) foreach (var x in all) Track(x, "delivered", "in the middle of a turn");
             // An answer may have come already.
-            else lock (_lock) { foreach (var x in all.Where(x => x.Owed)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); SaveOrLater(); }
+            else lock (_lock) { foreach (var x in all.Where(x => x.Waits)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); SaveOrLater(); }
         }
         if (how == Slipped.Left) _store.Log($"terminal {terminal}: typed in the middle of a turn, and not seen in its box. It goes again when it is free");
     }

@@ -177,6 +177,57 @@ public sealed class AnswerTests : IDisposable
         Assert.Equal(["answer 1"], said); // the other one stays at the computer
     }
 
+    // ---------------------------------------------------------------- the answers of a terminal
+
+    private static LiveSession Now(string status) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = true };
+    private LiveSession? _live = Now("idle");
+    private readonly List<string> _typed = [], _sent = [], _warned = [];
+    private Deliveries Terminal(Func<Delivery, string, Task<bool>>? send = null, Func<TimeSpan>? after = null) => new(_store)
+    {
+        Look = _ => _live, Open = _ => Task.CompletedTask, Type = (_, line) => { lock (_typed) _typed.Add(line); _live = Now("working"); }, Took = (_, _) => true, Warn = (d, text) => { lock (_warned) _warned.Add($"{d.Message.Id} {text}"); },
+        Send = async (d, text, _) => { if (send is not null && !await send(d, text)) return false; lock (_sent) _sent.Add(text); return true; },
+        ReceivedAfter = after ?? (() => TimeSpan.Zero), Step = TimeSpan.FromMilliseconds(10), Silence = TimeSpan.FromMilliseconds(80), Patience = TimeSpan.FromMilliseconds(150),
+    };
+    private static QueuedMessage From(string id, string who = "phone/team") => new() { Id = id, Text = $"<{id}>", From = who, At = DateTimeOffset.Now };
+    private static string IdIn(string line) => line.Split(" reply ")[1][..6];
+    private List<Delivery> OnDisk => Store.Read(_store.PathOf("deliveries.json"), FileJson.Default.DeliveryState).Items;
+
+    [Fact]
+    public async Task While_an_answer_leaves_it_is_still_owed_on_disk_and_the_terminal_is_left_in_peace()
+    {
+        var gate = new TaskCompletionSource<bool>();
+        var d = Terminal((_, _) => gate.Task);
+        d.Add("a1b2c3", From("m1"));
+        await Until(() => Steps("m1").EndsWith("read"));
+        var reply = d.Reply(IdIn(_typed[0]), "the answer");
+        _live = Now("idle"); // it ended its turn, and the courier takes long
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Single(_typed); // no reminder
+        Assert.Empty(_warned);
+        Assert.True(Assert.Single(OnDisk).Owed); // a fall now does not forget it
+
+        // The same disk after that fall: it is reminded.
+        var (typed, fell) = (new List<string>(), new Store(Path.Combine(_dir, "fell")));
+        File.Copy(_store.PathOf("deliveries.json"), fell.PathOf("deliveries.json"));
+        var free = (LiveSession?)Now("idle");
+        var after = new Deliveries(fell)
+        {
+            Look = _ => free, Open = _ => Task.CompletedTask, Type = (_, line) => { typed.Add(line); free = Now("working"); }, Took = (_, _) => true, Send = (_, _, _) => Task.FromResult(true),
+            Step = TimeSpan.FromMilliseconds(10), Silence = TimeSpan.FromMilliseconds(80),
+        };
+        after.Wake();
+        await Until(() => typed.Count == 1);
+        Assert.Contains("still has no answer", typed[0]);
+        await after.Reply(IdIn(typed[0]), "the answer");
+
+        gate.SetResult(true);
+        await reply;
+        Assert.False(Assert.Single(OnDisk).Owed);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Single(_typed);
+        Assert.Equal("queued delivered read answered", Steps("m1"));
+    }
+
     private static bool HasPython()
     {
         if (Programs.Find(OperatingSystem.IsWindows() ? "python" : "python3") is not { } python) return false;

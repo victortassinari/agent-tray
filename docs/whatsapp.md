@@ -76,7 +76,7 @@ No message is left out in silence. When one reaches nobody, or gets no answer, t
 
 - The terminal did not take what was typed: it is typed again, once. After that, the conversation is told.
 - The terminal read it and ended its turn without `atray reply`: it is reminded once, and may close it with `[silent]`. After that, the conversation is told. A terminal
-  that closed before the answer is opened again for that.
+  that closed before the answer is opened again for that. An answer counts only once it went out: if Agent Tray stops on the way, the terminal is reminded too.
 - The agent is turned off, has a mistake in its settings, no longer exists or was stopped; its answer was refused or came out empty.
 - Nobody answers that conversation, and after two minutes no other program took the message.
 - It was forwarded, or its author is uncertain: that never wakes an agent, but whoever sent it hears about it.
