@@ -145,7 +145,8 @@ public sealed class MidTurnTests : IDisposable
         await Until(() => _told.Count == 1);
         Assert.Equal(Received.Busy, _told[0]);
         _how = Slipped.Left; // typed and not seen: not twice in the middle
-        await Some();
+        // Each try waits longer than the one before, so the next one is seen in the log and not by the clock.
+        await Until(() => { try { return Store.ReadShared(_store.PathOf("agent-tray.log")).Contains("not seen in its box"); } catch (IOException) { return false; } });
         var n = _slipped.Count;
         await Some();
         Assert.Equal(n, _slipped.Count);
