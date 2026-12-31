@@ -41,7 +41,8 @@ By the screen it takes up to half a minute after the conversation starts, and tw
 Codex, opencode, Antigravity or Qwen Code where nothing was said yet opens again empty.
 
 It waits first for the network (5 minutes at most) and for the courier (3), and opens the browsers of agents and groups that were open. A terminal that opens
-and ends by itself is tried three more times.
+and ends by itself is tried three more times. One that still did not come back stays in the list, closed: open it by hand, or it is tried again at the next restart. To
+give up on it: `atray forget <id>`.
 
 A terminal that had work going on is also told to go on, once, as soon as it is free: to see first what is already done, to start again what ran in the
 background, and to ask again for what it was waiting for. That is one in the middle of a turn or stopped at a question, and one that was free but had a

@@ -42,4 +42,39 @@ public sealed class ReturnTests : IDisposable
         over.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Hub.Stage("the network", () => Task.Delay(1000, over.Token), _store, over.Token)); // the program ends
     }
+
+    // ---------------------------------------------------------------- the ones that did not come back
+
+    [Fact]
+    public async Task A_terminal_that_did_not_come_back_stays_in_the_list_until_it_is_forgotten()
+    {
+        SavedSession Of(string id) => new() { Id = id, Name = id, Folder = Path.Combine(_dir, id), SessionId = "no-such-conversation-" + id };
+        var file = _store.PathOf("open.json");
+        Store.Write(_store.PathOf("settings.json"), new Settings { AgentsFolder = _dir }, FileJson.Default.Settings);
+        Store.Write(file, new OpenSnapshot { Boot = 1, Sessions = [Of("aaaaa1"), Of("aaaaa2")], Working = ["aaaaa1"] }, FileJson.Default.OpenSnapshot);
+        using var hub = new Hub(_store); // not started: for it, nothing is open
+        hub.NotBack([Of("aaaaa1")]);
+        var now = DateTime.UtcNow;
+        hub.Remember(now);
+        hub.Remember(now.AddMinutes(2));
+        hub.Remember(now.AddMinutes(4));
+        var open = Store.Read(file, FileJson.Default.OpenSnapshot);
+        Assert.Equal("aaaaa1", Assert.Single(open.Sessions).Id); // the other one was closed by the person
+        Assert.Equal(["aaaaa1"], open.Missing);
+        Assert.Equal(["aaaaa1"], open.Working);
+        Assert.Equal("aaaaa1", Assert.Single(Store.Read(_store.PathOf("sessions.json"), FileJson.Default.ListSavedSession)).Id);
+
+        using (var again = new Hub(_store)) // only Agent Tray restarted
+        {
+            again.Remember(now.AddMinutes(5));
+            again.Remember(now.AddMinutes(7));
+            Assert.Single(Store.Read(file, FileJson.Default.OpenSnapshot).Sessions);
+            Assert.True((await again.Handle(new() { Command = "forget", Id = "aaaaa1" })).Ok);
+            again.Remember(now.AddMinutes(8));
+            Assert.Empty(Store.Read(file, FileJson.Default.OpenSnapshot).Sessions);
+        }
+    }
+
+    [Fact]
+    public void A_list_from_before_has_nobody_missing() => Assert.Empty(JsonSerializer.Deserialize("""{"boot":5,"sessions":[{"id":"a1b2c3"}]}""", FileJson.Default.OpenSnapshot)!.Missing);
 }

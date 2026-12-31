@@ -74,6 +74,23 @@ public sealed partial class Hub
         }
     }
 
+    /// <summary>
+    /// These did not come back: they stay in the window, closed, to be opened by hand, and are tried again at the next restart. One without a known
+    /// conversation would open empty, where there is nothing to go on with.
+    /// </summary>
+    internal void NotBack(List<SavedSession> gone)
+    {
+        if (gone.Count == 0) return;
+        foreach (var s in gone.Where(s => s.SessionId is null)) _deliveries.Leave(s.Id);
+        lock (_lock)
+        {
+            _open.Missing = [.. _open.Missing.Union(gone.Select(s => s.Id))];
+            _saved.AddRange(gone.Where(s => !_saved.Any(x => x.Id == s.Id)));
+            SaveSaved();
+        }
+        Changed?.Invoke();
+    }
+
     /// <summary>Tells the owner, in the conversation of the approvals, what came back and what did not.</summary>
     private async Task Report(List<SavedSession> all, Dictionary<string, string> failed, List<string> told)
     {

@@ -175,7 +175,7 @@ public sealed partial class Hub : IDisposable
     /// Keeps the list of open terminals on disk. One that disappears stays on the list for a minute: when Windows shuts down it ends the
     /// programs one by one, and the list must not shrink on the way.
     /// </summary>
-    private void Remember()
+    internal void Remember(DateTime? at = null)
     {
         List<LiveSession> live;
         lock (_lock) live = [.. _live];
@@ -183,10 +183,12 @@ public sealed partial class Hub : IDisposable
         var browsers = BrowsersOf().Keys.Where(_browsers.IsOpen).Order().ToList();
         lock (_lock)
         {
-            var now = DateTime.UtcNow;
+            var now = at ?? DateTime.UtcNow;
             var open = live.Select(AsSaved).ToList();
             var working = live.Where(busy.Contains).Select(l => AsSaved(l).Id).ToList();
-            foreach (var old in _open.Sessions)
+            // One that did not come back was not closed by anyone. It leaves the list when it is open again, or forgotten.
+            var missing = _settings.RestoreSessions ? _open.Sessions.Where(s => _open.Missing.Contains(s.Id) && !live.Any(l => IsOpen(s, l))).ToList() : [];
+            foreach (var old in _open.Sessions.Except(missing))
             {
                 if (open.Any(o => Same(o, old))) { _goneSince.Remove(KeyOf(old)); continue; }
                 if (!_goneSince.TryGetValue(KeyOf(old), out var since)) _goneSince[KeyOf(old)] = since = now;
@@ -194,11 +196,14 @@ public sealed partial class Hub : IDisposable
                 open.Add(old);
                 if (_open.Working.Contains(old.Id)) working.Add(old.Id);
             }
+            open.AddRange(missing);
+            working.AddRange(missing.Select(s => s.Id).Where(_open.Working.Contains));
+            var absent = missing.Select(s => s.Id).ToList();
             var boot = Desktop.Current.BootTime();
             // Compared with what was written, not with the last list: both hold the same objects, which learn the id of their conversation later.
-            var print = Print(open) + "\n" + string.Join(' ', working.Order()) + "\n" + string.Join(' ', browsers);
-            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { (_open.Sessions, _open.Working) = (open, working); return; }
-            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working, Browsers = browsers }, print);
+            var print = Print(open) + "\n" + string.Join(' ', working.Order()) + "\n" + string.Join(' ', browsers) + "\n" + string.Join(' ', absent.Order());
+            if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { (_open.Sessions, _open.Working, _open.Missing) = (open, working, absent); return; }
+            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working, Missing = absent, Browsers = browsers }, print);
             Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
         }
     }
@@ -315,6 +320,7 @@ public sealed partial class Hub : IDisposable
             if (rebooted)
             {
                 await Stage("another chance", () => Again(opened));
+                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !IsBack(s))]); return Task.CompletedTask; });
                 _ = Task.Run(() => Report(list, failed, told));
             }
         }
@@ -606,6 +612,7 @@ public sealed partial class Hub : IDisposable
                 {
                     if (_settings.Routes.Any(x => x.Agent == Deliveries.Prefix + r.Id)) throw new ArgumentException("It answers a conversation. Take that away first.");
                     _saved.RemoveAll(s => s.Id == r.Id);
+                    if (_open.Missing.Remove(r.Id!)) _open.Sessions.RemoveAll(s => s.Id == r.Id);
                     SaveSaved();
                 }
                 _deliveries.Forget(r.Id!);
