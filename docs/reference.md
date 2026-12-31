@@ -27,7 +27,7 @@ Agent Tray writes down which terminals are open and which conversation each one 
 restarts, it opens them again, hidden unless you change that in Settings, with the same conversation, account, model and permission. A session that is
 already open is not opened twice.
 
-Two terminals of the same CLI opened in the same folder at the same moment may trade places. Both conversations come back.
+With several terminals of Codex, opencode or Antigravity in one folder, what is on each screen tells which conversation is its own. Two that show the same words may trade places; both come back.
 
 It waits first for the network (5 minutes at most) and for the courier (3), and opens the browsers of agents and groups that were open. A terminal that opens
 and ends by itself is tried three more times.
