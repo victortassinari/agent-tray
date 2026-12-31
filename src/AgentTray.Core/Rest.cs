@@ -113,7 +113,7 @@ public sealed partial class Hub
                     lock (_seen) _seen[l.Pid] = (l.Started, background || status is "working" or "waiting");
                 }
                 lock (_seen) foreach (var gone in _seen.Keys.Where(p => !live.Any(l => l.Pid == p)).ToList()) _seen.Remove(gone);
-                _nextSeen = DateTime.UtcNow.AddSeconds(30);
+                _nextSeen = DateTime.UtcNow.AddSeconds(9);
             }
             if (DateTime.UtcNow >= _nextRest) { await _hibernation.Round(); _nextRest = DateTime.UtcNow.AddMinutes(1); }
         }
