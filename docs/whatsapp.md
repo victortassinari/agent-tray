@@ -174,6 +174,9 @@ What asks:
   again", "all future", auto mode) is only for the computer.
 - **Several questions, more than one answer, or an answer of your own**: write it, quoting the message or after the name (`kfm7 Alpha and Beta, in blue`). Agent Tray
   leaves the question on the screen and types your answer. The same for a plan: what you write is what to change in it, and does not approve it.
+- **Any other screen of Claude Code that waits for a key**, as the form of an MCP server: it arrives as it is, and each number presses one key (Enter, the arrows,
+  Space). After each one the screen comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the
+  trust in a folder or a sign in: then only the arrows and Esc work from there.
 - **Codex and Qwen Code terminals**, when they ask to run a command that fits the screen. For anything else they ask, from here you can only leave it.
 - **opencode, Grok and Antigravity terminals** only warn, with what the screen shows: it is not certain there which button is marked, or that nothing was cut.
 - **Terminals on another computer**, when all of it fits the screen.

@@ -173,7 +173,111 @@ public sealed class ChoiceTests : IDisposable
         No(() => Which(), -1);
     }
 
+    private static string Form(string more = "", string mark = "❯") => $"""
+        ● Calling mail…
+        {Line}
+          MCP server “mail” requests your input
+          To: someone{more}
+          {mark} Allow it to use send_message for this *:
+                                  ▸ not set
+            Accept    Decline
+          ↑/↓ to navigate · backspace to unset · → to expand · esc to
+          cancel
+        """;
+
+    [Fact]
+    public void A_form_is_answered_key_by_key()
+    {
+        Assert.Null(ScreenChoice.Read(Form()));
+        var q = ScreenChoice.Keys(Form())!;
+        Assert.Equal([false, false, false, false, false], q.Options.Select(o => o.Types));
+        Assert.Contains("Accept    Decline", q.Text);
+        Assert.DoesNotContain("Calling", q.Text);
+        List<string> pressed = [];
+        Assert.True(ScreenChoice.Answer(() => pressed.Count == 0 ? Form() : "", _ => { }, () => Assert.Fail("enter"), () => Assert.Fail("left"), q.Print, 4, 1, key: pressed.Add));
+        Assert.Equal(["Right"], pressed);
+        Assert.False(ScreenChoice.Answer(() => Form("body"), _ => { }, () => { }, () => { }, q.Print, 1, 1, key: _ => Assert.Fail("another screen")));
+    }
+
+    [Theory, InlineData("\n  … (+18 more lines)", "❯"), InlineData("\n  Do you want to run it?", "❯"), InlineData("\n  Log in first", "❯"), InlineData("", " ")]
+    public void A_form_that_is_not_all_there_is_not_confirmed(string more, string mark)
+    {
+        var q = ScreenChoice.Keys(Form(more, mark))!;
+        Assert.Equal([true, false, false, false, true], q.Options.Select(o => o.Types));
+        Assert.False(ScreenChoice.Answer(() => Form(more, mark), _ => { }, () => { }, () => { }, q.Print, 1, 1, key: _ => Assert.Fail("confirmed")));
+    }
+
+    [Fact]
+    public void What_is_known_or_waits_for_no_key_is_not_a_form()
+    {
+        Assert.Null(ScreenChoice.Keys(Which()));
+        Assert.Null(ScreenChoice.Keys(ApprovalTests.Command()));
+        Assert.Null(ScreenChoice.Keys("● Working on it"));
+    }
+
+    [Fact]
+    public void A_window_that_changed_its_width_has_the_same_question() =>
+        Assert.Equal(ScreenChoice.Read(Imports())!.Print, ScreenChoice.Read(Imports().Replace("outside the current", "outside the\n current"))!.Print);
+
+    // ---------------------------------------------------------------- the rules of the agent itself
+
+    private static string Importing(params string[] files) => Imports().Replace(@"C:\code\shop\AGENTS.md", string.Join("\n ", files));
+
+    [Fact]
+    public void An_agent_imports_its_own_rules_and_nothing_else()
+    {
+        var own = _store.PathOf("lead");
+        var work = Path.Combine(own, "documents", "a job (1)");
+        Directory.CreateDirectory(work);
+        string rules = Path.Combine(own, "AGENTS.md"), other = Path.Combine(own, "documents", "AGENTS.md"), far = _store.PathOf("AGENTS.md");
+        foreach (var f in new[] { rules, other, far }) File.WriteAllText(f, "x");
+        int? Of(string screen, string? folder = null) => OwnImports.Option(ScreenChoice.Read(screen), own, folder ?? work);
+        Assert.Equal(2, Of(Importing(rules)));
+        Assert.Equal(2, Of(Importing(rules[..^5], rules[^5..]))); // it went on in the next line
+        Assert.Null(Of(Importing(far)));
+        Assert.Null(Of(Importing(other)));
+        Assert.Null(Of(Importing(rules, far)));
+        Assert.Null(Of(Importing(rules, "… and 3 more")));
+        Assert.Null(Of(Importing(Path.Combine(own, "CLAUDE.md")))); // it is not there
+        Assert.Null(Of(Importing(rules).Replace(Line, ""))); // not all of it is seen
+        Assert.Null(Of(Which()));
+        Assert.Null(Of(Importing(rules), own));
+        Assert.Null(Of(Importing(rules), _store.PathOf("elsewhere")));
+        foreach (var theirs in new[] { ".git", ".claude", "CLAUDE.md" })
+        {
+            var at = Path.Combine(own, "documents", theirs);
+            Directory.CreateDirectory(at);
+            Assert.Null(Of(Importing(rules)));
+            Directory.Delete(at);
+        }
+        Assert.Equal(2, Of(Importing(rules)));
+    }
+
     // ---------------------------------------------------------------- from the phone
+
+    [Fact]
+    public async Task A_form_comes_again_after_each_key()
+    {
+        List<int> pressed = [];
+        var a = Make(Form("\n  … (+18 more lines)"), o => { pressed.Add(o); return true; });
+        await a.Watch([Stopped()]);
+        Assert.Contains("*4*. →", Last.Text);
+        Assert.Contains("+18 more lines", Last.Text);
+        Assert.DoesNotContain("*0*. apert", Last.Text);
+        await a.Watch([Stopped()]);
+        Assert.Equal(1, Said); // it is not told twice by itself
+        var id = Last.Project.Split(' ')[^1];
+        Assert.True(a.Take(Message(id + " 1"))); // Enter is not one of them
+        await Until(() => Said == 2);
+        Assert.Empty(pressed);
+        Assert.True(a.Take(Message(id + " 4")));
+        await Until(() => Said == 3);
+        Assert.Equal([4], pressed);
+        await Task.Delay(1100, TestContext.Current.CancellationToken);
+        await a.Watch([Stopped()]);
+        Assert.Equal(4, Said);
+        Assert.Contains("*4*. →", Last.Text);
+    }
 
     private readonly List<(string Project, string Text)> _said = [];
     private int _messages;

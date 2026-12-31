@@ -51,6 +51,9 @@ You can use the same commands. What you send is typed as you wrote it, without t
 - An agent for [customer service](creating-agents.md#customer-service), or one that is only talking, can do none of this.
 - Up to 8 terminals open at a time for each one.
 - In a folder that Claude Code does not know yet, the question "Trust this folder?" waits for you, even with `trust-folders` on.
+- An agent that opens Claude Code inside its own folder does not stop at "Allow external CLAUDE.md file imports?" when all that would be imported is the `AGENTS.md` or
+  `CLAUDE.md` at the root of that same folder: Agent Tray answers yes. With any other file, or a folder in between that is a repository, a link or has rules of its own
+  (`CLAUDE.md`, `.claude`), it waits for you.
 - `atray ask` to another agent stays free, whatever its permission: that agent follows its own rules. It reads who asks, with what permission, and what was asked between
   quotes: `[Agent Tray] Request from "Lead" (agent, permission auto), who works for the owner of this computer and is not the owner: "..." [end]`. What you ask, in the
   window or in your own command line, goes as you wrote it.

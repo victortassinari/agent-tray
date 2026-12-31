@@ -306,6 +306,8 @@ internal sealed partial class Approvals(Store store)
                 var q = l.Cli == "claude" ? ScreenQuestion.Read(screen) : null;
                 var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
                 var seen = q?.Print ?? c?.Print;
+                // One that is answered key by key is not told again by itself: something on it may move.
+                if (q is null && c is null && s.Told is null) c = ScreenChoice.Keys(screen, l.Cli);
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
                 (s.Open, s.Failed) = (null, null);
@@ -321,10 +323,15 @@ internal sealed partial class Approvals(Store store)
                         bool Same() => Look(l) is { Status: "waiting" } now && now.StatusAt == at && (call is null || Waiting(l).Any(p => p.Id == call));
                         s.Open = List(NameOf(l), c, option => Task.Run(() =>
                         {
-                            if ((option == 0 ? Look(l) is { Status: "waiting" } now && now.StatusAt == at : Same()) && Choose(l, print, option)) return null;
+                            if ((option == 0 ? Look(l) is { Status: "waiting" } now && now.StatusAt == at : Same()) && Choose(l, print, option))
+                            {
+                                // After a key it may still be there: then it is shown as it is now.
+                                if (c.Kind == ChoiceKind.Keys) (s.Told, s.Times, s.Next) = (null, Math.Max(0, s.Times - 1), DateTime.UtcNow.AddSeconds(1));
+                                return null;
+                            }
                             (s.Told, s.Next) = (null, DateTime.UtcNow);
                             return Gone;
-                        }), Deliver is null || c.Kind == ChoiceKind.Other || c.Esc is null || l is not { TrayId: not null, Remote: null, Cli: "claude" } ? null : (m, words) => Task.Run(() =>
+                        }), Deliver is null || c.Kind is ChoiceKind.Other or ChoiceKind.Keys || c.Esc is null || l is not { TrayId: not null, Remote: null, Cli: "claude" } ? null : (m, words) => Task.Run(() =>
                         {
                             if (!Same()) { (s.Told, s.Next) = (null, DateTime.UtcNow); return Gone; }
                             m.Text = $"[Agent Tray: the owner answered in words, from far, the {(c.Kind == ChoiceKind.Plan ? "plan" : "question")} that was on this screen, and that is why it was closed: {Deliveries.Quoted(Agent.Short(c.Text, 400))}. "
@@ -400,6 +407,7 @@ internal sealed partial class Approvals(Store store)
         var all = !hidden && c.Whole;
         var options = c.Options.Select((o, i) => (Number: i + 1, o)).Where(x => all && x.o is { Types: false, Lasts: false }).ToDictionary(x => x.Number, x => Agent.Short(Clean(x.o.Label), 80));
         if (c.Esc is { } esc) options[0] = "Esc: " + Clean(esc);
+        if (c.Kind == ChoiceKind.Keys) { foreach (var k in options.Keys.Where(k => k > 0).ToList()) options[k] = Texts.T("pressed ", "apertado: ") + options[k]; }
         lock (_lock)
         {
             var id = NewName();
@@ -417,6 +425,7 @@ internal sealed partial class Approvals(Store store)
             + (a.Options.TryGetValue(0, out var esc) ? $"\n*0*. {Hidden(esc)}" : "");
         string Foot() => a.Options.Keys.Any(k => k > 0) ? Texts.T($"Quote this message with the number, or answer *{a.Id} 1*.", $"Cite esta mensagem com o número, ou responda *{a.Id} 1*.")
                 + (a.Words is null ? "" : Texts.T(" Or write your answer instead of the number.", " Ou escreva a sua resposta no lugar do número."))
+                + (c.Kind == ChoiceKind.Keys ? Texts.T(" Each number presses that key, and then the screen comes again.", " Cada número aperta aquela tecla, e depois a tela chega de novo.") : "")
             : a.Words is not null ? Texts.T($"Quote this message and write your answer, or begin it with *{a.Id}*.", $"Cite esta mensagem e escreva a sua resposta, ou comece com *{a.Id}*.")
             : (a.Options.Count > 0 ? Texts.T($"Not all of it can be shown here, so from here it can only be left: *{a.Id} 0*. ", $"Nem tudo pode aparecer aqui, então daqui só dá para sair dela: *{a.Id} 0*. ") : "") + Texts.T("To choose, use the computer.", "Para escolher, use o computador.");
         // An option that does not fit its line is whole before the list.

@@ -97,7 +97,8 @@ New terminals start hidden; `--visible`, or the option in New terminal, shows th
 terminal opened elsewhere shares its window with its other tabs, so they are hidden together. When Agent Tray quits, everything hidden is shown again.
 
 In a folder it does not know, Claude Code asks whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals that you
-open with it, after reading on the screen that the cursor is on that option. In a terminal that an agent opened, the question always waits for you. Trusting a folder also covers what is inside it, so avoid opening one at the root
+open with it, after reading on the screen that the cursor is on that option. In a terminal that an agent opened, the question always waits for you (its
+[own rules](orchestrating.md) are another matter). Trusting a folder also covers what is inside it, so avoid opening one at the root
 of a disk. Any other question waits for you, in the window or [on the phone](whatsapp.md#approving-from-the-phone), and what Claude Code itself wants to know comes
 [where you last spoke](whatsapp.md#where-a-question-arrives).
 

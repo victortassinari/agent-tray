@@ -589,6 +589,7 @@ public sealed partial class Hub : IDisposable
         finally { _opening.Release(); }
         Look();
         if (Trusts(_settings, s)) _ = Task.Run(() => Trust(s.Id));
+        if (HomeOf(s) is { } own) _ = Task.Run(() => Import(s.Id, own));
         if (s is { Cli: "codex", Host: null, SessionId: not null }) _ = Task.Run(() => Retry(s.Id));
     }
 
@@ -629,6 +630,34 @@ public sealed partial class Hub : IDisposable
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { _store.Log($"trust: {e.Message}"); }
+    }
+
+    /// <summary>The folder of the agent that opened this terminal, when the terminal is inside it.</summary>
+    private string? HomeOf(SavedSession s)
+    {
+        if (s is not { Cli: "claude", Host: null, OpenedBy: { } by } || !by.StartsWith("agent:")) return null;
+        lock (_lock) return _agents.GetValueOrDefault(by["agent:".Length..]) is { } a && OwnImports.Plain(a.Folder, s.Folder) ? a.Folder : null;
+    }
+
+    /// <summary>The rules of an agent, in a folder of its own, need no answer of the owner. It may come long after the window, when another question was there first.</summary>
+    private async Task Import(string id, string own)
+    {
+        try
+        {
+            for (var i = 0; ; i++)
+            {
+                await Task.Delay(i < 30 ? 2000 : 10_000, _end.Token);
+                if (_terminals.Scan().FirstOrDefault(l => l.TrayId == id) is not { } live) { if (i > 5) return; continue; }
+                if (live.Ready) return;
+                var window = _terminals.Find(id);
+                if (ScreenChoice.Read(Desktop.Current.Screen(window, live.Pid)) is not { } c || OwnImports.Option(c, own, live.Folder) is not { } yes) continue;
+                if (!Desktop.Current.Choose(window, live.Pid, c.Print, yes)) continue;
+                _store.Log($"terminal {id}: imported the rules of its own agent");
+                return;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { _store.Log($"import: {e.Message}"); }
     }
 
     // ---------------------------------------------------------------- agents
