@@ -85,7 +85,7 @@ public static partial class ScreenState
     {
         if (!Boxed(end, '>')) return end.TakeLast(3).Any(l => l.Contains("Navigate") || Asks().IsMatch(l)) ? "waiting" : null;
         var footer = end[(end.FindLastIndex(Rule().IsMatch) + 1)..];
-        return footer.Any(l => l.Contains("esc to cancel")) ? "working" : footer.Any(l => l.Contains("? for shortcuts")) ? "idle" : null;
+        return footer.Any(l => l.Contains("esc to cancel") || l.Contains("edit queued messages")) ? "working" : footer.Any(l => l.Contains("? for shortcuts")) ? "idle" : null;
     }
 
     /// <summary>The line where the person types, between two rules.</summary>

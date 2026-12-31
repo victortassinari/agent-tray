@@ -43,7 +43,7 @@ public sealed class Answers(string? home = null)
             while (r.ReadLine() is { } line)
             {
                 if (line.Length < 2 || line[0] != '{' || !line.Contains(typed)) continue;
-                try { using var j = JsonDocument.Parse(line); if (Said(l.Cli, j.RootElement).Any(x => x.User && x.Text.Contains(typed))) return true; }
+                try { using var j = JsonDocument.Parse(line); if (Heard(l.Cli, j.RootElement).Contains(typed) || Said(l.Cli, j.RootElement).Any(x => x.User && x.Text.Contains(typed))) return true; }
                 catch (JsonException) { /* cut in the middle */ }
             }
             return false;
@@ -128,6 +128,9 @@ public sealed class Answers(string? home = null)
         var text = string.Join("\n", c.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && (cli == "qwen" ? !Thought(x) : Str(x, "type") is "text" or "input_text" or "output_text")).Select(x => Str(x, "text")).OfType<string>());
         return text.Length > 0 ? [(role == "user", text)] : [];
     }
+
+    /// <summary>What Claude Code read in the middle of a turn: it is written when the model gets it, and not as something that the person said.</summary>
+    private static string Heard(string cli, JsonElement e) => cli == "claude" && Str(e, "attachment", "type") == "queued_command" ? Str(e, "attachment", "prompt") ?? "" : "";
 
     private static bool Thought(JsonElement part) => part.TryGetProperty("thought", out var t) && t.ValueKind == JsonValueKind.True;
 

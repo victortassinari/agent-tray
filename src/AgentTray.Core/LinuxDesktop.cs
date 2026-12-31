@@ -176,6 +176,13 @@ public sealed partial class LinuxDesktop : Desktop
         Tmux("send-keys", "-t", id, "Enter");
     }
 
+    public override Slipped Slip(nint h, int pid, string cli, string line)
+    {
+        if (h <= 0) return Slipped.NotNow;
+        var id = $"={IdOf(h)}:";
+        return MidTurn.Say(cli, line, () => Screen(h, pid), () => Caret(h, pid), text => Tmux("send-keys", "-t", id, "-l", "--", text), () => Tmux("send-keys", "-t", id, "Enter"));
+    }
+
     public override bool Trust(nint h, int pid)
     {
         if (h <= 0) return false;

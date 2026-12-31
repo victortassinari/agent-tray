@@ -40,7 +40,10 @@ atray list                                      # the id of the terminal
 atray route phone team terminal:a1b2c3
 ```
 
-- The message is typed in the terminal when it is free. While it works, the message waits, and what waited together is typed together, in one turn.
+- The message is typed in the terminal at once, also while it works: the CLI reads it between two steps, answers, and goes on with what it was doing. One that
+  is in a long step reads it when the step ends, or puts the step in the background. It also gets there before the tasks that wait for that terminal.
+- It waits only while you have something typed and not sent there, while the terminal is stopped at a question, or on macOS, where Agent Tray cannot see the
+  screen. What waited together is typed together.
 - If the terminal is closed, it opens hidden, in the same conversation.
 - If it is stopped at a question (an approval, "Trust this folder?"), nothing is typed: an Enter there would accept it. The message is kept, and the
   conversation is told that the terminal needs you. To answer from there, see [Approving from the phone](#approving-from-the-phone).
@@ -103,7 +106,8 @@ message says.
 
 Agent Tray itself also tells who wrote, without a model:
 
-- after a minute without an answer, that the message arrived, or that the agent is in the middle of a long step and reads it next; a terminal that is busy says it at once;
+- after a minute without an answer, that the message arrived, or that the agent is in the middle of a long step and reads it next; a terminal that is busy and cannot take the message yet says it
+  after 20 seconds;
 - then, for an agent, every ten minutes that it is still working, and that it may be stuck when it gave no sign for ten minutes. `/stop` ends it.
 
 What arrives together is told once. A message that comes later has its own notice. `atray settings received 120` changes the time, in seconds, and

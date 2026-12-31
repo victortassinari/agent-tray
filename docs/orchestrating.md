@@ -21,8 +21,8 @@ You can use the same commands. What you send is typed as you wrote it, without t
 
 ## How it works
 
-- **A task is typed only when the terminal is free**, and a second one waits for the end of the first. Nothing is typed while it works or is stopped at a
-  question: an Enter there would accept what nobody read.
+- **A task is typed only when the terminal is free**, and a second one waits for the end of the first. Nothing is typed while it is stopped at a
+  question: an Enter there would accept what nobody read. Only the messages of a conversation go in while it works: someone waits there.
 - **It ends when the terminal is free again.** The last answer goes to who gave the task: an agent is woken with it, in the conversation where it was working,
   so that its answer reaches the same WhatsApp group; in a terminal it is typed. Who is in `atray wait` gets it there, and is not told twice.
 - **If it stops at a question** for 30 seconds, who gave the task is told, with what looks like a password hidden. Only you answer it: in the window or, for Claude
