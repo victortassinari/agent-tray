@@ -117,6 +117,7 @@ public sealed class Agent
         if (_state.Behind.Count > 0) { _state.Behind.Clear(); Save(); }
     }
 
+    internal const string Again = "[Agent Tray: the conversation where you were doing this got too full, and this is a new one: you do not remember what was said there. You may already have done part of this request. Before anything else, check what is done (files, sent messages, history). Do not repeat what has an effect outside, such as sending, buying, publishing or deleting; if you cannot tell whether it was done, do not do it: say so and ask. Do the rest. Open large files in parts and few images at a time, or this one fills up too.]";
     internal const string Cut = "[Agent Tray: the computer or the program stopped while something that you had started was still running in the background: a helper, a command or a monitor. It no longer runs. See what is already done, start again what is missing, and tell how it ended. If nothing is missing, answer [silent].]";
 
     public bool Working { get { lock (_lock) return _lanes.Values.Any(l => l.Process is not null); } }
@@ -623,7 +624,7 @@ public sealed class Agent
                 if (mine.Count == 0 || !Config.Enabled || Problem is not null) { lane.Loop = Task.CompletedTask; break; }
                 // What arrived together is answered together: one run instead of several.
                 var head = mine[0];
-                batch = mine.TakeWhile(m => m.Reply == head.Reply && m.Permission == head.Permission).ToList();
+                batch = mine.TakeWhile(m => m.Reply == head.Reply && m.Permission == head.Permission && m.Renewed == head.Renewed).ToList();
                 session = key.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(key);
                 if (Serves) { NewDay(); full = _state.Tokens >= Config.Service!.TokensPerDay; }
                 cut = batch.Any(m => m.Begun);
@@ -636,16 +637,17 @@ public sealed class Agent
             Note("in", prompt);
             foreach (var m in batch) Track(m, "delivered");
             string? text = null;
-            var failed = false;
+            bool failed = false, told = false, overflow = false;
             try
             {
                 if (full) throw new OverLimit();
-                if (await Ceiling(lane, batch) is { } no) throw new InvalidOperationException(no);
-                if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
+                if (await Ceiling(lane, batch) is { } no) { told = true; throw new InvalidOperationException(no); }
+                if (batch[0].Renewed) prompt = Again + "\n" + prompt;
+                else if (cut) prompt = "[Agent Tray: the computer or the program stopped while you worked on this. Check what was already done before repeating anything.]\n" + prompt;
                 if (beside) prompt = "[Agent Tray: at this moment you also work on something else, for another conversation. Do not repeat it nor change the files it may be changing; if this needs them, say so.]\n" + prompt;
                 if (Pretend is not null) Read(batch);
                 var r = Pretend is null ? await Run(prompt, session, lane, batch) : new(await Pretend(prompt), null, true);
-                if (r.Error is not null && session is not null && !r.Started && !lane.Stopped && !_quit)
+                if (r.Error is not null && session is not null && !r.Started && !Failures.Full(r.Error) && !lane.Stopped && !_quit)
                 {
                     // A computer with too much to do may be the reason: losing the conversation for that would be worse than trying again.
                     Note("info", $"Could not resume the conversation, trying again: {r.Error}");
@@ -659,11 +661,12 @@ public sealed class Agent
                 }
                 failed = r.Error is not null;
                 text = r.Error ?? r.Text;
+                overflow = Failures.Full(r.Error);
             }
             catch (OverLimit) { text = LimitText; }
             catch (Exception e) { failed = true; text = e.Message; }
             bool stopped;
-            List<QueuedMessage> left;
+            List<QueuedMessage> left, again = [];
             lock (_lock)
             {
                 if (_quit) return;
@@ -672,10 +675,26 @@ public sealed class Agent
                 left = [.. batch.Where(_state.Queue.Contains).Union(lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages))];
                 foreach (var m in lane.Open.Where(h => !h.Taken).SelectMany(h => h.Messages).Except(left)) m.Begun = false;
                 lane.Open.Clear();
-                if (stopped) { _state.Queue.RemoveAll(left.Contains); Save(); }
+                if (overflow)
+                {
+                    // What fills it is still there: every other message would fail the same way.
+                    if (key.Length == 0) _state.SessionId = null; else _state.Sessions.Remove(key);
+                    // Once for each request. It stays in the queue, marked on disk, so a crash in the middle does not make it start over again and again.
+                    if (!stopped) foreach (var m in again = [.. left.Where(m => !m.Renewed)]) m.Renewed = true;
+                    left.RemoveAll(again.Contains);
+                }
+                if (stopped) _state.Queue.RemoveAll(left.Contains);
+                if (stopped || overflow) Save();
             }
             if (stopped) { Note("info", "Stopped"); continue; }
-            if (text is not null && (left.Count > 0 || failed)) Finish(left, batch[^1], text, failed);
+            if (again.Count > 0)
+            {
+                Note("info", $"The conversation got full, starting a new one and doing the request again, once: {text}");
+                // A customer does not have to know: the answer comes all the same.
+                if (!Serves) foreach (var talk in again.Where(m => m is { Reply: true, Answers: null }).GroupBy(m => m.From)) Warn(talk.Last(), Notices.Renewed);
+                if (left.Count == 0) continue;
+            }
+            if (text is not null && (left.Count > 0 || failed)) Finish(left, batch[^1], text, failed, told);
         }
         Wake(); // another conversation may have waited for this one to end
     }
@@ -708,17 +727,18 @@ public sealed class Agent
     }
 
     /// <summary>An answer: to the messages of <paramref name="batch"/> or, without any, something it says by itself in that conversation.</summary>
-    private void Finish(List<QueuedMessage> batch, QueuedMessage last, string text, bool failed)
+    /// <param name="told">What went wrong is already in words for the conversation.</param>
+    private void Finish(List<QueuedMessage> batch, QueuedMessage last, string text, bool failed, bool told = false)
     {
         var answer = text.Trim();
         // Nothing at all is not the same as choosing not to answer: someone waits.
-        if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, text, answer) = (true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
+        if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, told, text, answer) = (true, true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
         var to = batch.FirstOrDefault(m => m.Reply) ?? last;
         var reply = to.Reply && answer.Length > 0 && answer != "[silent]";
         List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m is { Reply: true, To: null }).Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
         // A customer does not read what went wrong here.
         if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
-        else if (failed) answer = $"⚠️ {Short(answer, 400)}";
+        else if (failed) answer = $"⚠️ {(told ? Short(answer, 400) : Failures.Plain(answer))}";
         lock (_lock)
         {
             // One that did not go out in time says nothing after the answer.
@@ -866,6 +886,7 @@ public sealed class Agent
                 if (e.Error is not null) error = e.Error;
                 if (!c.Streams || (e.Final ?? e.Error) is null) continue;
                 if (e.Error is not null && !started) { lane.Leaving = true; await questions.Answered(); continue; } // it could not even begin: the caller decides
+                if (Failures.Full(e.Error)) { lane.Leaving = true; Kill(lane); return new("", e.Error, true); } // nothing more comes out of this conversation: the caller starts another
                 Started();
                 // Answered now, and not when the program ends: a helper or a command in the background may take an hour.
                 settled = true;
@@ -887,7 +908,7 @@ public sealed class Agent
             lock (_lock) (lane.Closed, lane.Send) = (true, null);
             await write;
             await p.WaitForExitAsync();
-            if (limit.IsCancellationRequested) return new("", $"Stopped after {Config.TimeoutMinutes} minutes.", true);
+            if (limit.IsCancellationRequested) return new("", Failures.Late(Config.TimeoutMinutes), true);
             if (settled && !lane.Open.Any(h => h.Taken)) return new("", null, true);
             var text = final.Trim().Length > 0 ? final : last;
             if (error is null && p.ExitCode != 0 && text.Length == 0) error = Short((await errors).Trim() is { Length: > 0 } s ? s : $"exit code {p.ExitCode}", 400);

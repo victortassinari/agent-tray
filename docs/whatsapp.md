@@ -241,7 +241,7 @@ When an agent answers the conversation, Agent Tray takes care of these itself, f
 | --- | --- |
 | `/status` | what it is doing and how many messages wait |
 | `/stop` | stops it and clears the queue; from someone who is not the owner, only what came from that conversation |
-| `/new` | the next message starts a new conversation |
+| `/new` | the next message starts a new conversation. One that got [too full](creating-agents.md#when-a-conversation-gets-full) starts over by itself |
 
 `/status` and `/stop` also work in a conversation that a terminal answers. There only the owner stops it: it is Esc in the terminal, after reading its screen again, and
 never at a question, where Esc would be an answer. It stays open, and the messages that waited for it are left out. Not on macOS yet. `/new` has no use there.
