@@ -723,7 +723,7 @@ public sealed class Agent
     private void Read(List<QueuedMessage> batch)
     {
         foreach (var m in batch) Track(m, "read");
-        Mark(Marks.Read, batch.Where(m => m is { Reply: true, Answers: null, To: null }).Select(m => m.Id));
+        Mark(Marks.Read, batch.Where(m => m is { Reply: true, Answers: null, To: null }).SelectMany(m => m.With.Prepend(m.Id)));
     }
 
     /// <summary>An answer: to the messages of <paramref name="batch"/> or, without any, something it says by itself in that conversation.</summary>
@@ -735,7 +735,7 @@ public sealed class Agent
         if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, told, text, answer) = (true, true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
         var to = batch.FirstOrDefault(m => m.Reply) ?? last;
         var reply = to.Reply && answer.Length > 0 && answer != "[silent]";
-        List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m is { Reply: true, To: null }).Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
+        List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m is { Reply: true, To: null }).Where(m => !Pending(m.Answers ?? m.Id)).SelectMany(m => m.With.Prepend(m.Answers ?? m.Id)).Distinct()];
         // A customer does not read what went wrong here.
         if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
         else if (failed) answer = $"⚠️ {(told ? Short(answer, 400) : Failures.Plain(answer))}";

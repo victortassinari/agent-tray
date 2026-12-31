@@ -82,7 +82,8 @@ No message is left out in silence. When one reaches nobody, or gets no answer, t
   that closed before the answer is opened again for that. An answer counts only once it went out: if Agent Tray stops on the way, the terminal is reminded too.
 - The agent is turned off, has a mistake in its settings, no longer exists or was stopped; its answer was refused or came out empty.
 - Nobody answers that conversation, and after two minutes no other program took the message.
-- It was forwarded, or its author is uncertain: that never wakes an agent, but whoever sent it hears about it.
+- Its author is uncertain, or someone who is not the owner forwarded it: that never wakes an agent, but whoever sent it hears about it.
+- The owner forwarded it and wrote nothing after it: see [below](#a-forwarded-message).
 
 When the courier refuses the text of an answer, for example because it looks like it has a password, trying again is no use. A terminal gets the reason from `atray reply`, still
 owes the answer, and can write it in another way. When only a part of a long answer went out, the same `atray reply` again sends what is missing, and another text
@@ -90,10 +91,19 @@ goes whole. For an agent, the conversation is told at once, the reason is in the
 The same goes for whatever will never work as it was asked, as a conversation that is no longer in the courier: since that conversation cannot be told
 either, the record says `failed` and `untold`. A courier that has just started, or an old one, may only say that it does not know the conversation: that is tried for five minutes.
 
-The same notice goes to a conversation at most once every ten minutes. If the courier is off, it waits on disk for up to a day. Strangers who write to an account are not
+The same notice goes to a conversation at most once a minute, so what is sent all at once is told once, and no later message is left with only a 👍. If the courier is off, it waits on disk for up to a day. Strangers who write to an account are not
 told: that is only in the record. An account without any route is not listened to. A message counts as delivered only after Agent Tray has it on disk: if it stops before
 that, or the disk does not take it, the courier brings the message again. Nothing is typed in a terminal before it is written down: while the disk fails, the message waits, and
 `agent-tray.log` says why. An answer that is ready goes out all the same.
+
+### A forwarded message
+
+What the owner forwards has the words of someone else, so by itself it wakes nobody and orders nothing. Agent Tray keeps it, for up to a day, and it goes **with the next
+message that the owner writes or records in that conversation**, quoting it or not: "see this", for example. It arrives in the field `forwarded_before`, with its files, marked as
+information, and only the message of the owner is a request. Then both get 👀 and ✅.
+
+If the owner writes nothing in 30 seconds, the conversation is told what to do. A command such as `/status`, an answer to an approval and a message of another person do not take it along.
+In a conversation that nobody answers, nothing is kept, and the notice says so.
 
 ### What happened to a message
 
@@ -111,7 +121,7 @@ atray messages team            # of one conversation; or the id of a message
   2026-06-10 12:02:10  answered   terminal:a1b2c3
 ```
 
-A message ends as `answered`, `accepted` (the courier has the answer, and did not say that it went out: if it expires there, it is not written here), `closed` (it chose not
+One that the owner forwarded is `held`, and then `joined` to the message that took it along. A message ends as `answered`, `accepted` (the courier has the answer, and did not say that it went out: if it expires there, it is not written here), `closed` (it chose not
 to answer), `dropped` (nobody had it) or `failed` (somebody had it and there is no answer), the last two always with
 the reason, and `told` when the conversation heard about it. The record is `messages.jsonl`, in the data folder, one line of JSON for each step. It never has what the
 message says.
@@ -287,7 +297,7 @@ not counted. An agent cannot raise its own limit.
 ## Who can ask for what
 
 Each message arrives with an `authority` computed by the courier from the sender's number. Messages without authority (forwarded, unknown sender) never
-wake an agent. For people with `read`, and in a route limited to `safe`, the agent only
+wake an agent; what the owner forwards goes along with the next message, [as information](#a-forwarded-message). For people with `read`, and in a route limited to `safe`, the agent only
 talks: no files, no commands, none of its tools, in a conversation apart. That works with Claude Code, Codex and opencode; the others refuse. Between `owner` and `execute`, **write in its `AGENTS.md`
 what each one may ask for**, because it is the agent that follows that part:
 

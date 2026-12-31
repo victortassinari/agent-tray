@@ -10,6 +10,7 @@ public sealed partial class Hub : IDisposable
     private readonly Terminals _terminals;
     private readonly Browsers _browsers;
     private readonly Said _said;
+    private readonly Held _forwarded;
     private readonly InWriting _inWriting;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _opening = new(1);
@@ -52,6 +53,7 @@ public sealed partial class Hub : IDisposable
             if (gone && _store.Trail.Last(id, 1).FirstOrDefault()?.From is { Length: > 0 } from) _said.Add(from[(from.IndexOf('/') + 1)..], Texts.T("notice", "aviso"), text);
             return gone;
         }, Readers = id => new Courier(_settings.CourierFolder, _store).Readers(id) };
+        _forwarded = new(store) { Tell = (id, from) => _notices.Add(id, from, Notices.Held, after: TimeSpan.FromSeconds(30)), Untell = _notices.Drop };
         _marks = new((state, ids) => new Courier(_settings.CourierFolder, _store).Mark(state, ids), store);
         _deliveries = new(store)
         {
@@ -768,7 +770,7 @@ public sealed partial class Hub : IDisposable
                 (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
                     (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); })
                 {
-                    Approval = Decides, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why), Before = _said.Before,
+                    Approval = Decides, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why), Before = _said.Before, Held = _forwarded,
                     Own = talk => { lock (_lock) return _agents.Values.Where(a => a.Config.Inbox is { Project.Length: > 0 } box && box.Conversation == talk).OrderByDescending(a => a.Config.Enabled).FirstOrDefault(); },
                 }).Start();
             foreach (var a in found.Values)
@@ -786,7 +788,7 @@ public sealed partial class Hub : IDisposable
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice, () => m.Held = true) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)
                 {
-                    Approval = Decides,
+                    Approval = Decides, Held = _forwarded,
                     // When the conversation has a route, that one takes care of it.
                     Warn = (m, text, why) => { lock (_lock) if (_settings.Routes.Any(r => r.Conversation == m.Conversation && _routers.ContainsKey(r.Account))) return; _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why); },
                 }).Start();

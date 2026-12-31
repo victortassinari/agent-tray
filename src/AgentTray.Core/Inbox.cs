@@ -189,6 +189,10 @@ internal readonly record struct Incoming(string Account, string Conversation, st
     public bool Known { get; init; }
     /// <summary>The courier wrote it, about something that happened: nobody said this.</summary>
     public bool FromCourier { get; init; }
+    /// <summary>The words are of someone else.</summary>
+    public bool Forwarded { get; init; }
+    /// <summary>The owner forwarded it: it wakes nobody, and waits for the owner to say what to do with it.</summary>
+    public bool Shared { get; init; }
 
     /// <summary>It answers, or calls by name, another program.</summary>
     public bool IsFor(string? agent) => For is null || For.Equals(agent, StringComparison.OrdinalIgnoreCase);
@@ -207,11 +211,13 @@ internal readonly record struct Incoming(string Account, string Conversation, st
         var text = (Get("text") ?? "").Trim().ToLowerInvariant();
         var command = authority is "owner" or "execute" && !text.Any(char.IsWhiteSpace) && text.Split('@')[0] is var said && (said is "/stop" or "/parar" or "/new" or "/status") ? said == "/parar" ? "/stop" : said : null;
         var to = e.TryGetProperty("for", out var f) && f.ValueKind == JsonValueKind.Object && f.TryGetProperty("agent", out var a) && a.GetString() is { Length: > 0 } name && name != "*" ? name : null;
+        var forwarded = e.TryGetProperty("forwarded", out var fw) && fw.ValueKind == JsonValueKind.True;
         return new(Get("account") ?? "", conversation, authority, command, to, to is not null && f.TryGetProperty("project", out var j2) ? j2.GetString() : null, Get("text") ?? "", new()
         {
             Id = id, Text = line, Reply = true, Voice = Get("reply_with") == "voice", At = DateTimeOffset.Now,
             Guest = authority == "guest", Permission = authority is "read" or "guest" ? Permissions.Safe : null, // whoever may only read cannot make the agent act
-        }) { Known = Get("role") is "owner" or "participant", FromCourier = e.TryGetProperty("courier_note", out var note) && note.ValueKind == JsonValueKind.True };
+        }) { Known = Get("role") is "owner" or "participant", FromCourier = e.TryGetProperty("courier_note", out var note) && note.ValueKind == JsonValueKind.True,
+            Forwarded = forwarded, Shared = forwarded && authority is null && Get("role") == "owner" };
     }
 }
 
@@ -228,6 +234,8 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
 
     /// <summary>Takes the answers to what waits for approval, before any agent sees them.</summary>
     internal Func<Incoming, bool>? Approval { get; init; }
+    /// <summary>What the owner forwarded, until the owner says what to do with it.</summary>
+    internal Held Held { get => field ??= new(store); init; }
     /// <summary>Tells the conversation of a message what became of it. With true, only if no other program takes it.</summary>
     /// <summary>Tells the conversation. With a reason at the end, only if nobody took the message in a while, and only then is it dropped, for that reason.</summary>
     internal Action<Incoming, string, string?> Warn { get; init; } = (_, _, _) => { };
@@ -305,10 +313,10 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
     private protected bool Mute(Incoming m)
     {
         if (m.Authority is not null) return false;
-        var why = m.FromCourier ? "a note of the courier" : m.Known ? "forwarded, or its author is uncertain" : "nobody knows who wrote it";
+        var why = m.FromCourier ? "a note of the courier" : m.Known ? m.Forwarded ? "forwarded by someone who is not the owner" : "its author is uncertain" : "nobody knows who wrote it";
         Mark(m, "dropped", null, why);
         if (m.FromCourier) { if (!m.Words.Contains("deleted")) Warn(m, Notices.Unreadable, null); }
-        else if (m.Known) Warn(m, Notices.Forwarded, null);
+        else if (m.Known) Warn(m, m.Forwarded ? Notices.Forwarded : Notices.Uncertain, null);
         return true;
     }
 
@@ -355,8 +363,14 @@ public sealed class Inbox(Agent agent, Courier courier, Store store) : Listener(
         if (Incoming.Read(line) is not { } m) { _store.Log($"inbox of {agent.Id}: left out a line without a message"); return Task.CompletedTask; }
         Mark(m, "received", agent.Id);
         if (Approval?.Invoke(m) == true) { Mark(m, "read", "approvals"); return Task.CompletedTask; }
-        if (Mute(m)) return Task.CompletedTask;
-        if (m.Authority != "guest" && m.Conversation == agent.Config.Inbox!.Conversation) Give(agent, m);
+        if (!m.Shared && Mute(m)) return Task.CompletedTask;
+        if (m.Authority != "guest" && m.Conversation == agent.Config.Inbox!.Conversation)
+        {
+            if (m.Shared) { Held.Add(m, agent.Id); return Task.CompletedTask; }
+            Held.Join(m);
+            Give(agent, m);
+            Held.Took(m, agent.Id);
+        }
         else
         {
             var why = $"it is not of the conversation of {agent.Id}";
@@ -394,7 +408,7 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
         if (Incoming.Read(line) is not { } m) { _store.Log($"route {account}: left out a line without a message"); return Task.CompletedTask; }
         Mark(m, "received");
         if (Approval?.Invoke(m) == true) { Mark(m, "read", "approvals"); return Task.CompletedTask; }
-        if (Mute(m)) return Task.CompletedTask;
+        if (!m.Shared && Mute(m)) return Task.CompletedTask;
         void Left(string why, string? notice, bool unlessRead = false)
         {
             var tell = notice is not null && m.Authority != "guest"; // a stranger does not hear about the computer of the owner
@@ -403,18 +417,23 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
             if (tell) Warn(m, notice!, unlessRead ? why : null);
         }
         var ours = Approvals.Signature.Equals(m.For, StringComparison.OrdinalIgnoreCase);
-        var route = Choose(account, routes(), m);
+        // One that was forwarded waits where the owner's next words will go.
+        var route = Choose(account, routes(), m.Shared ? m with { Authority = "owner" } : m);
+        if (m.Shared && route is null && Own(m.Conversation) is { Config.Enabled: true } its) { Held.Add(m, its.Id); return Task.CompletedTask; }
+        Held.Join(m);
         if (route is null && ours && m.Authority != "guest" && Own(m.Conversation) is { } host)
         {
             if (!host.Config.Enabled) { Left($"{host.Id} is turned off", Notices.Off(host.Config.Name)); return Task.CompletedTask; }
             Mark(m, "routed", host.Id, "it quotes a notice of Agent Tray, and this is its own conversation");
             m.Message.Text = Before(m.Conversation, m.Project) + m.Message.Text;
             Give(host, m); // without where it is from, as all that comes in its own conversation
+            Held.Took(m, host.Id);
             return Task.CompletedTask;
         }
         if (route is null) { Left(m.For is null ? "no route" : $"no route, and it is for \"{m.For}\"", Notices.Nobody, true); return Task.CompletedTask; }
+        if (m.Shared && terminal(route.Agent) is not null) { Held.Add(m, route.Agent); return Task.CompletedTask; }
         m.Message.From = $"{account}/{m.Conversation}";
-        if (!m.IsFor(find(route.Agent)?.Config.Name ?? terminal(route.Agent)?.Name))
+        if (!m.Shared && !m.IsFor(find(route.Agent)?.Config.Name ?? terminal(route.Agent)?.Name))
         {
             Mark(m, "routed", route.Agent, $"it quotes or calls \"{m.For}\", and {route.Agent} answers there");
             if (ours) m.Message.Text = Before(m.Conversation, m.Project) + m.Message.Text;
@@ -425,7 +444,7 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
         if (terminal(route.Agent) is { } t)
         {
             // What is typed there counts as typed by the person, so only who may give orders gets there.
-            if (m.Authority is "owner" or "execute" && route.Conversation.Length > 0) deliver(t.Id, m.Message);
+            if (m.Authority is "owner" or "execute" && route.Conversation.Length > 0) { deliver(t.Id, m.Message); Held.Took(m, route.Agent); }
             else Left("someone who may only read wrote to a terminal", Notices.OnlyOrders);
             return Task.CompletedTask;
         }
@@ -433,8 +452,10 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
         // With a mistake in its agent.json the message waits for the correction. Turned off is what the person wanted.
         if (!agent.Config.Enabled) { agent.Note("info", $"Turned off: a message of {m.Conversation} was left out"); Left($"{agent.Id} is turned off", Notices.Off(agent.Config.Name)); return Task.CompletedTask; }
         if (route.Conversation.Length == 0 && !agent.Serves) { Left($"{agent.Id} is not an agent for other people", Notices.Nobody, true); return Task.CompletedTask; }
+        if (m.Shared) { Held.Add(m, agent.Id); return Task.CompletedTask; }
         if (route.Permission is { } p && (m.Message.Permission is null || Permissions.Rank(p) < Permissions.Rank(m.Message.Permission))) m.Message.Permission = p;
         Give(agent, m);
+        Held.Took(m, agent.Id);
         return Task.CompletedTask;
     }
 }
