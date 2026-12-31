@@ -12,6 +12,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | `deliveries.json` | messages and tasks for terminals, including their text and the last answers |
 | `open.json` | what is open now, to bring back after a restart |
 | `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages |
+| `*.json.bak` | the version before, used by itself when a power cut breaks a file |
 | `browsers/` | browser profiles, with their logins |
 | `agent-tray.log` | errors |
 
@@ -28,13 +29,35 @@ already open is not opened twice.
 
 Two terminals of the same CLI opened in the same folder at the same moment may trade places. Both conversations come back.
 
-A Claude Code that was in the middle of a work, or stopped at a question, is also told to go on as soon as it is ready: to see first what is already done, and to
-ask again for what it was waiting for. Who was free stays free. If the computer restarts for the third time in an hour, nobody is told, because the work itself may
-be what brings it down. `agent-tray.log` says what happened to each one. To turn it off: `atray settings continue off`, or in Settings.
+It waits first for the network (5 minutes at most) and for the courier (3), and opens the browsers of agents and groups that were open. A terminal that opens
+and ends by itself is tried three more times.
+
+A terminal that had work going on is also told to go on, once, as soon as it is free: to see first what is already done, to start again what ran in the
+background, and to ask again for what it was waiting for. That is one in the middle of a turn or stopped at a question, and one that was free but had a
+command, a monitor, a schedule or a goal of its own (the last two, only in Claude Code). What arrived while the computer was off comes after that. Who had nothing
+going on is left alone. Antigravity and terminals on another computer are not told. If the computer restarts for the third time in an hour, nobody is told, because the work itself may
+be what brings it down. To turn it off: `atray settings continue off`, or in Settings.
+
+In the end, the conversation where you approve things (`atray settings approvals`) hears which terminals came back, which were told to go on, which did not
+come back and why, and which accounts of claude-swap need you to sign in again. The same goes to `agent-tray.log`.
 
 Agent Tray starts when you sign in. For the computer to come back by itself after a power cut, the system also has to sign in by itself.
 
 If another program also reopens terminals at startup, turn one of the two off.
+
+## Hibernation
+
+A new terminal that nobody uses for 30 minutes is closed, to give its memory back, and shows as asleep. Its conversation stays, and a message, a task or opening
+it brings it back there. Agents do not need this: their process already ends with each turn.
+
+It never happens while the terminal works, waits for an answer or an approval, has a message on its way, has its window open or something typed and not sent, or
+while anything of its own goes on: a command or a monitor in the background, a helper, a program it started, a schedule, a goal. What cannot be read counts as a reason to stay
+open, and `agent-tray.log` says the reason. One limit: a text typed and not sent, with the cursor moved back to its start, looks like a suggestion of the CLI.
+
+It works in Claude Code, Codex, opencode, Qwen Code and Grok, on Windows and Linux. Antigravity, terminals on another computer and macOS stay open.
+
+To keep one always open: `atray open --keep-open`, `atray edit <id> --hibernate off`, or the option in its window. Terminals from before this version stay open until
+you turn it on. For all of them: `atray settings hibernate off`, or a number of minutes.
 
 ## Hidden windows
 

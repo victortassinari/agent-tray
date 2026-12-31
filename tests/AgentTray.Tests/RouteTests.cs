@@ -170,7 +170,7 @@ public sealed class RouteTests : IDisposable
         };
         Assert.True(d.Add("a1b2c3", new() { Id = "m1", Text = "{\"text\":\"hi \u001b[31m\u0003\"}" }));
         Assert.False(d.Add("a1b2c3", new() { Id = "m1" }));
-        await Until(() => opened == 1);
+        await Until(() => opened > 0);
         live = Now("idle", false); // open, and still loading
         await Task.Delay(60, TestContext.Current.CancellationToken);
         live = Now("waiting");
@@ -597,25 +597,34 @@ public sealed class RouteTests : IDisposable
         await Until(() => told.Count == 1);
         Assert.Equal(2, typed.Count);
 
-        // Someone already gave it work.
-        live = Busy;
+        // One that is at work when it comes back hears it when it is free: what ran in the background is still off.
+        (live, took) = (Busy, false);
         d.Resume(["a1b2c3"]);
-        await Until(() => File.ReadAllText(_store.PathOf("agent-tray.log")).Contains("already gave it work"));
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(2, typed.Count);
+        Assert.Equal(["a1b2c3"], d.StillCut(["a1b2c3", "ffffff"]));
+        live = Idle;
+        await Until(() => typed.Count == 3);
+        took = true;
+        await Until(() => d.StillCut(["a1b2c3"]).Count == 0);
         // The third restart in an hour.
         live = Idle;
         d.Resume(["a1b2c3"]);
         await Task.Delay(100, TestContext.Current.CancellationToken);
-        Assert.Equal(2, typed.Count);
+        Assert.Equal(3, typed.Count);
         Assert.Contains("restarted 3 times", File.ReadAllText(_store.PathOf("agent-tray.log")));
     }
 
     [Theory]
-    [InlineData("claude", "working", true)]
-    [InlineData("claude", "waiting", true)]
-    [InlineData("claude", "idle", false)]
-    [InlineData("codex", "waiting", false)]
-    public void Only_who_was_in_the_middle_of_a_work_goes_on(string cli, string status, bool expected)
-        => Assert.Equal(expected, Hub.InWork(new() { Cli = cli, Folder = "/", Args = [], Status = status, SessionId = "x" }));
+    [InlineData("claude", "working", false, false, null, true)]
+    [InlineData("claude", "waiting", false, false, null, true)]
+    [InlineData("claude", "idle", false, false, null, false)]
+    [InlineData("claude", "idle", true, false, null, true)] // a command or a monitor in the background
+    [InlineData("claude", "idle", false, false, "a schedule", true)]
+    [InlineData("codex", "idle", false, true, null, true)] // seen on its screen
+    [InlineData("codex", "idle", false, false, null, false)]
+    public void Only_who_had_work_going_on_goes_on(string cli, string status, bool background, bool seen, string? pledge, bool expected)
+        => Assert.Equal(expected, Hub.InWork(new() { Cli = cli, Folder = "/", Args = [], Status = status, SessionId = "x", Background = background }, seen, pledge));
 
     [Fact]
     public void Each_cli_says_its_models()

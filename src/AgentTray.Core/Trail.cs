@@ -54,7 +54,7 @@ public sealed class Trail(Store store)
         var all = new List<Step>();
         lock (_lock)
             foreach (var file in new[] { FileName + ".old", FileName }.Where(File.Exists))
-                foreach (var line in Store.ReadShared(file).Split('\n'))
+                foreach (var line in Store.ReadShared(file).Split('\n').Select(l => l.Trim('\0'))) // a power cut may leave zeros in the middle
                     try { if (line.Length > 1 && JsonSerializer.Deserialize(line, WireJson.Default.Step) is { } s) all.Add(s); } catch (JsonException) { /* cut by a crash */ }
         return [.. all.GroupBy(s => s.Id).Where(g => about is not { Length: > 0 } || g.Key == about || g.Any(s => s.From.Contains(about, StringComparison.OrdinalIgnoreCase))).TakeLast(messages).SelectMany(g => g)];
     }

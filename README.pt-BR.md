@@ -12,7 +12,9 @@ de agentes pessoais, que só gastam tokens quando alguém fala com eles.
 
 - **Acha as suas sessões.** Todo terminal de agente aberto aparece pelo nome, com o estado: trabalhando, pronto ou esperando você.
 - **Esconde terminais.** Os novos já começam escondidos, e qualquer janela some ou volta com um clique, ou todas de uma vez. A sessão continua.
-- **Sobrevive a um reinício.** Os terminais que estavam abertos voltam, cada um na sua conversa, mesmo com vários na mesma pasta.
+- **Sobrevive a um reinício.** Os terminais que estavam abertos voltam, cada um na sua conversa, mesmo com vários na mesma pasta. Os que
+  tinham trabalho em andamento são mandados continuar, e você fica sabendo como foi.
+- **Economiza memória.** Um terminal sem uso hiberna, e uma mensagem ou um clique traz de volta de onde parou. Nunca com algo rodando nele.
 - **Várias contas, se você quiser.** Com o [claude-swap](https://github.com/realiti4/claude-swap), cada terminal ou agente tem a sua conta e volta nela.
 - **Outros computadores.** Um terminal pode rodar num servidor, por SSH, com o agente instalado lá.
 - **Agentes.** Cada agente é uma pasta com regras, skills, modelo e permissões próprias. Enquanto espera, não há processo: um pedido o acorda, ele retoma

@@ -40,6 +40,9 @@ public sealed class Browsers(Store store)
     public void Hide(string key) { if (Window(key) is var h and not 0) Desktop.Current.Hide(h); }
     public bool IsVisible(string key) => Window(key) is var h and not 0 && Desktop.Current.IsWindowVisible(h);
 
+    /// <summary>Shown or hidden.</summary>
+    public bool IsOpen(string key) => Window(key) != 0;
+
     private string Profile(string key) => store.PathOf("browsers", key);
 
     private string Argument(string key) => $"--user-data-dir={Profile(key)}";

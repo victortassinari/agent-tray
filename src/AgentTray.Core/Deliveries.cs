@@ -111,6 +111,15 @@ internal sealed class Deliveries
     /// <summary>How long a free terminal has to say what it answered.</summary>
     internal TimeSpan Silence { get; init; } = TimeSpan.FromSeconds(20);
 
+    /// <summary>Whether the news of a task may open the terminal: not one that the person closed.</summary>
+    internal Func<string, bool> Asleep { get; init; } = _ => false;
+
+    /// <summary>Something is on its way to this terminal, or it owes an answer.</summary>
+    internal bool Busy(string terminal)
+    {
+        lock (_lock) return _state.Cut.Any(c => c.Terminal == terminal) || _state.Items.Any(d => d.Terminal == terminal && (!d.Typed || d.Running || d.Owed || DateTime.UtcNow - d.At < Patience));
+    }
+
     internal int Waiting(string terminal) { lock (_lock) return _state.Items.Count(d => d.Terminal == terminal && !d.Typed); }
 
     /// <summary>On disk before this returns. False for a message that was already here.</summary>
@@ -223,18 +232,23 @@ internal sealed class Deliveries
 
     internal void Leave(string terminal) { lock (_lock) if (_state.Cut.RemoveAll(c => c.Terminal == terminal) > 0) Save(); }
 
+    /// <summary>Of these, the ones that were not told to go on yet.</summary>
+    internal List<string> StillCut(IEnumerable<string> terminals) { lock (_lock) return [.. terminals.Where(t => _state.Cut.Any(c => c.Terminal == t))]; }
+
     private static string Mention(Resumption c) => Texts.T($"(restart {c.Id})", $"(reinício {c.Id})");
     internal static string Line(Resumption c) => Texts.T(
-        $"[Agent Tray] The computer restarted in the middle of your work {Mention(c)}. Go on from where you stopped. First see what is already done, so as not to do it twice, and what ran in the background, which was cut. If you were waiting for an approval or an answer, ask again. If there is nothing left to do, just say so. [end]",
-        $"[Agent Tray] O computador reiniciou no meio do seu trabalho {Mention(c)}. Continue de onde parou. Antes, veja o que já ficou pronto, para não fazer duas vezes, e o que rodava em segundo plano, que foi interrompido. Se esperava uma aprovação ou uma resposta, peça de novo. Se não falta nada, só diga isso. [end]");
+        $"[Agent Tray] The computer restarted while you had work going on {Mention(c)}. Go on from where you stopped. First see what is already done, so as not to do it twice, and what ran in the background: commands, monitors and helpers were cut, so start again the ones still needed, and check your schedules. If you were waiting for an approval or an answer, ask again. If there is nothing left to do, just say so. [end]",
+        $"[Agent Tray] O computador reiniciou enquanto você tinha trabalho em andamento {Mention(c)}. Continue de onde parou. Antes, veja o que já ficou pronto, para não fazer duas vezes, e o que rodava em segundo plano: comandos, monitores e ajudantes foram interrompidos, então ligue de novo os que ainda servem e confira os seus agendamentos. Se esperava uma aprovação ou uma resposta, peça de novo. Se não falta nada, só diga isso. [end]");
 
     private async Task GoOn(Resumption c)
     {
         void Over(string how) { lock (_lock) { _state.Cut.Remove(c); Save(); } _store.Log($"terminal {c.Terminal}, after the restart: {how}"); }
         var live = Look(c.Terminal);
         if (c.Tries > 0 && live is not null && Took(live, Mention(c)) is not false) { Over("told to go on"); return; }
-        if (DateTime.UtcNow - c.Since > Patience * 30) { Over("could not be told to go on"); return; }
-        if (c.Tries == 0 && live is { Status: "working" }) { Over("someone already gave it work"); return; }
+        // One that is there may be long at work, or stopped until the person signs in. The message is worth it later too: what ran in the background is still off.
+        if (DateTime.UtcNow - c.Since > Patience * (live is null ? 30 : 360)) { Over("could not be told to go on"); return; }
+        if (live is null && Been(c.Terminal) > Patience && (!_opened.TryGetValue(c.Terminal, out var t) || DateTime.UtcNow - t > Patience)) { _opened[c.Terminal] = DateTime.UtcNow; await Open(c.Terminal); }
+        if (live is not null) _since.Remove(c.Terminal);
         if (live is not { Ready: true, Status: "idle" } || DateTime.UtcNow - c.At < Silence) return;
         if (c.Tries >= 3) { Over("typed three times, and it did not take it"); return; }
         lock (_lock) { (c.Tries, c.At) = (c.Tries + 1, DateTime.UtcNow); Save(); }
@@ -473,7 +487,7 @@ internal sealed class Deliveries
         if (live is null)
         {
             // The news of a task do not bring back a terminal that the person closed.
-            if (d.Note) { lock (_lock) { _state.Items.Remove(d); Save(); } return; }
+            if (d.Note && !Asleep(d.Terminal)) { lock (_lock) { _state.Items.Remove(d); Save(); } return; }
             if (!_opened.TryGetValue(d.Terminal, out var t) || DateTime.UtcNow - t > Patience) { _opened[d.Terminal] = DateTime.UtcNow; await Open(d.Terminal); }
         }
         if (live is { Status: "working" }) { _since.Remove(d.Terminal); return; }

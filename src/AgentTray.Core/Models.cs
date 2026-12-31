@@ -15,6 +15,8 @@ public sealed class Settings
     public bool RestoreHidden { get; set; } = true;
     /// <summary>A reopened terminal that was in the middle of a work is told to go on.</summary>
     public bool ContinueWork { get; set; } = true;
+    /// <summary>Minutes without use after which a terminal that may hibernate is closed, until someone needs it. 0: never.</summary>
+    public int HibernateAfter { get; set; } = 30;
     /// <summary>New terminals start hidden too, unless the person asks to see that one.</summary>
     public bool OpenHidden { get; set; } = true;
     /// <summary>Claude Code asks whether to trust a new folder. On: Agent Tray answers yes in the terminals it opens.</summary>
@@ -114,6 +116,10 @@ public sealed class SavedSession
     public string? Host { get; set; }
     /// <summary>Open it whenever Agent Tray starts.</summary>
     public bool OpenAtStartup { get; set; }
+    /// <summary>It may be closed after a while without use; a message or the person opens it again. The ones from before this existed stay open.</summary>
+    public bool Hibernates { get; set; }
+    /// <summary>Closed like that, and not by the person.</summary>
+    public bool Asleep { get; set; }
     /// <summary>The agent or terminal that opened it, as "agent:id" or "terminal:id". Null: a person.</summary>
     public string? OpenedBy { get; set; }
 }
@@ -125,6 +131,8 @@ public sealed class OpenSnapshot
     public List<SavedSession> Sessions { get; set; } = [];
     /// <summary>The ids of those that were in the middle of a work.</summary>
     public List<string> Working { get; set; } = [];
+    /// <summary>The browsers of agents and groups that were open.</summary>
+    public List<string> Browsers { get; set; } = [];
 }
 
 public static class Permissions
@@ -262,7 +270,7 @@ public sealed class ItemView
     public string? Model { get; set; }
     public string? Account { get; set; }
     public string? Host { get; set; }
-    /// <summary>working, waiting, idle, closed, off or error.</summary>
+    /// <summary>working, waiting, idle, closed, asleep, off or error.</summary>
     public string Status { get; set; } = "idle";
     public string Detail { get; set; } = "";
     public bool Saved { get; set; }
@@ -271,6 +279,7 @@ public sealed class ItemView
     /// <summary>Its window can be hidden, even if it was opened elsewhere.</summary>
     public bool CanHide { get; set; }
     public bool OpenAtStartup { get; set; }
+    public bool Hibernates { get; set; }
     public bool HasBrowser { get; set; }
     public bool HasInbox { get; set; }
     public int Queued { get; set; }

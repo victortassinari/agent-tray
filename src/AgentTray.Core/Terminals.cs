@@ -23,6 +23,8 @@ public sealed class LiveSession
     public long StatusAt { get; set; }
     /// <summary>The CLI itself said its status, so it is safe to type when it is idle.</summary>
     public bool Ready { get; set; }
+    /// <summary>Its turn is over, and something it started goes on: a command, a monitor.</summary>
+    public bool Background { get; set; }
 }
 
 /// <summary>Finds, opens, shows and hides the terminals where the CLIs run.</summary>
@@ -108,6 +110,7 @@ public sealed class Terminals(Store store)
             s.Status = Get("status") switch { "busy" => "working", "waiting" => "waiting", _ => "idle" };
             s.StatusAt = j.RootElement.TryGetProperty("statusUpdatedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var ms) ? ms : 0;
             s.Ready = Get("status") is not null;
+            s.Background = Get("status") is not (null or "busy" or "waiting" or "idle"); // "shell", and whatever else it comes to say
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { /* being written: next round */ }
     }
@@ -118,9 +121,16 @@ public sealed class Terminals(Store store)
     public LiveSession WithStatus(LiveSession l)
     {
         if (l.Cli == "claude" || l.Remote is not null) return l;
-        var status = ScreenState.Read(l.Cli, Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid));
-        (l.Status, l.Ready) = (status ?? "idle", status is not null);
+        var (status, background, _) = OnScreen(l);
+        (l.Status, l.Ready, l.Background) = (status ?? "idle", status is not null, background);
         return l;
+    }
+
+    /// <summary>The same, without writing it down. The status is null when the screen is not recognized.</summary>
+    internal (string? Status, bool Background, string Text) OnScreen(LiveSession l)
+    {
+        var text = Desktop.Current.Screen(Find(l.TrayId ?? ""), l.Pid);
+        return (ScreenState.Read(l.Cli, text), ScreenState.Background(l.Cli, text), text);
     }
 
     // ---------------------------------------------------------------- opening
@@ -134,12 +144,13 @@ public sealed class Terminals(Store store)
         if (!remote && !Directory.Exists(s.Folder)) throw new InvalidOperationException($"The folder does not exist: {s.Folder}");
         var (exe, args) = remote ? Remote.Prepare(store, s, [.. cliArgs])
             : Accounts.Through(s.Account, s.Cli, Cli.Get(s.Cli).Find() ?? throw new InvalidOperationException($"{Cli.Get(s.Cli).Label} was not found in PATH."), cliArgs);
+        await Clear(s.Id);
         Desktop.Current.OpenTerminal(store, s.Id, $"{TitleOf(s.Name)} {Mark(s.Id)}", remote ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : s.Folder, exe, args, environment);
         for (var i = 0; i < 300; i++)
         {
             if (Find(s.Id) is { } w and not 0)
             {
-                if (!Desktop.Current.OpensHidden) { if (!visible) Desktop.Current.Hide(w); }
+                if (!Desktop.Current.OpensHidden) { if (!visible) Conceal(s.Id, w); }
                 else if (visible && Desktop.Current.HasScreen) Desktop.Current.Show(w);
                 return w;
             }
@@ -148,6 +159,47 @@ public sealed class Terminals(Store store)
         store.Log($"window not found for {s.Id}");
         return 0;
     }
+
+    /// <summary>
+    /// When a program falls, Windows Terminal keeps its window with the last words, and the same mark in the title.
+    /// It goes away first: it would be taken for the new one, and then hiding and closing would act on the wrong window.
+    /// </summary>
+    private async Task Clear(string id)
+    {
+        if (!OperatingSystem.IsWindows() || Find(id) == 0 || Scan().Any(l => l.TrayId == id)) return;
+        for (var i = 0; i < 60 && Find(id) is var old and not 0; i++)
+        {
+            if (i % 20 == 0) Desktop.Current.Close(old);
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>Windows Terminal may show its new window a moment after it was hidden, more so when several open together.</summary>
+    private void Conceal(string id, nint w)
+    {
+        lock (_concealed) _concealed.Add(id);
+        Desktop.Current.Hide(w);
+        _ = Task.Run(async () =>
+        {
+            for (var i = 0; i < 300; i++)
+            {
+                await Task.Delay(100);
+                lock (_concealed)
+                {
+                    if (!_concealed.Contains(id)) return;
+                    if (!Desktop.Current.IsWindow(w)) break;
+                    if (Desktop.Current.IsWindowVisible(w)) { store.Log($"the window of {id} came up by itself after {i / 10.0} s; hidden again"); Desktop.Current.Hide(w); }
+                }
+            }
+            Reveal(id);
+        });
+    }
+
+    private readonly HashSet<string> _concealed = [];
+
+    /// <summary>The person asked for it: from here on nothing hides it.</summary>
+    internal void Reveal(string id) { lock (_concealed) _concealed.Remove(id); }
+    internal void RevealAll() { lock (_concealed) _concealed.Clear(); }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (nint Window, DateTime At)> _hosts = [];
 

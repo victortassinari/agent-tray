@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -53,6 +54,26 @@ public static partial class Accounts
         if (dash <= 0) return null;
         var (slot, slug) = (profile[..dash], profile[(dash + 1)..]);
         return Read(home).Where(a => NotInName().Replace(a.Email, "_") == slug).OrderBy(a => a.Slot != slot).FirstOrDefault()?.Name;
+    }
+
+    /// <summary>The accounts that need the person to sign in again, by the name used here. Empty when cswap cannot say.</summary>
+    internal static async Task<List<string>> Expired()
+    {
+        if (Programs.Find("cswap") is not { } swap) return [];
+        using var p = Process.Start(new ProcessStartInfo(swap, ["list", "--json"]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true })!;
+        p.StandardInput.Close();
+        _ = p.StandardError.ReadToEndAsync();
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try { return Expired(await p.StandardOutput.ReadToEndAsync(limit.Token)); }
+        catch (Exception e) when (e is OperationCanceledException or JsonException) { try { p.Kill(true); } catch (InvalidOperationException) { } return []; }
+    }
+
+    internal static List<string> Expired(string json)
+    {
+        using var j = JsonDocument.Parse(json);
+        string? Get(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+        return !j.RootElement.TryGetProperty("accounts", out var all) || all.ValueKind != JsonValueKind.Array ? []
+            : [.. all.EnumerateArray().Where(a => Get(a, "usageStatus") == "relogin_required").Select(a => Get(a, "alias") ?? Get(a, "email")).OfType<string>()];
     }
 
     public static bool Valid(string name) => name == OfFolder || Name().IsMatch(name);

@@ -50,14 +50,16 @@ public sealed partial class Hub : IDisposable
             {
                 LiveSession? l;
                 lock (_lock) { _live = _terminals.Scan(); l = LiveBy(id); }
-                return l is null ? null : _terminals.WithStatus(l);
+                return Held(id, l is null ? null : _terminals.WithStatus(l));
             },
+            Asleep = IsAsleep,
             Open = async id =>
             {
+                if (_restoring) return; // it is on its way
                 SavedSession? s;
                 lock (_lock) s = _saved.FirstOrDefault(x => x.Id == id);
                 if (s is null) { _deliveries!.Forget(id); return; }
-                if (!_restoring && !Starting(id)) await OpenTerminal(s, false, fresh: s.SessionId is null);
+                if (!Starting(id)) await OpenTerminal(s, false, fresh: s.SessionId is null);
             },
             Type = (l, text) => Desktop.Current.Type(_terminals.Find(l.TrayId ?? ""), l.Pid, text),
             Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice),
@@ -66,6 +68,8 @@ public sealed partial class Hub : IDisposable
             Tell = Tell,
             ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter),
         };
+        _pledges = new(l => _answers.FileOf("claude", l.SessionId!, l.ConfigFolder));
+        _hibernation = NewHibernation();
         _approvals = new(store)
         {
             Where = () => _settings.Approvals,
@@ -139,7 +143,7 @@ public sealed partial class Hub : IDisposable
                 if (LiveOf(s)?.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
         }
         if (!_closing) _ = Task.Run(() => Approve(live));
-        if (!_restoring && !_closing) Remember();
+        if (!_restoring && !_closing) { Remember(); _ = Task.Run(() => Survey(live)); }
         if (changed) Changed?.Invoke();
     }
 
@@ -155,11 +159,15 @@ public sealed partial class Hub : IDisposable
     /// </summary>
     private void Remember()
     {
+        List<LiveSession> live;
+        lock (_lock) live = [.. _live];
+        var busy = live.Where(InWork).ToHashSet(); // reads files, so out of the lock
+        var browsers = BrowsersOf().Keys.Where(_browsers.IsOpen).Order().ToList();
         lock (_lock)
         {
             var now = DateTime.UtcNow;
-            var open = _live.Select(AsSaved).ToList();
-            var working = _live.Where(InWork).Select(l => AsSaved(l).Id).ToList();
+            var open = live.Select(AsSaved).ToList();
+            var working = live.Where(busy.Contains).Select(l => AsSaved(l).Id).ToList();
             foreach (var old in _open.Sessions)
             {
                 if (open.Any(o => Same(o, old))) { _goneSince.Remove(KeyOf(old)); continue; }
@@ -170,15 +178,12 @@ public sealed partial class Hub : IDisposable
             }
             var boot = Desktop.Current.BootTime();
             // Compared with what was written, not with the last list: both hold the same objects, which learn the id of their conversation later.
-            var print = Print(open) + "\n" + string.Join(' ', working.Order());
+            var print = Print(open) + "\n" + string.Join(' ', working.Order()) + "\n" + string.Join(' ', browsers);
             if (Math.Abs(_open.Boot - boot) < 120 && print == _written) { (_open.Sessions, _open.Working) = (open, working); return; }
-            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working }, print);
+            (_open, _written) = (new() { Boot = boot, Sessions = open, Working = working, Browsers = browsers }, print);
             Store.Write(OpenFile, _open, FileJson.Default.OpenSnapshot);
         }
     }
-
-    /// <summary>In the middle of a turn, or stopped in it at a question. Only Claude Code writes that down.</summary>
-    internal static bool InWork(LiveSession l) => l is { Cli: "claude", Remote: null, SessionId: not null, Status: "working" or "waiting" };
 
     private string? _written;
     internal static string Print(IEnumerable<SavedSession> l) => string.Join('\n', l.Select(s => $"{KeyOf(s)}|{s.Name}|{s.Group}|{s.Model}|{s.Permission}|{s.Account}|{s.Host}").Order());
@@ -247,27 +252,31 @@ public sealed partial class Hub : IDisposable
                 list.AddRange(_saved.Where(s => s.OpenAtStartup && !list.Any(o => Same(o, s))));
             }
             if (list.Count == 0) return;
+            var working = list.Where(s => _open.Working.Contains(s.Id)).ToHashSet();
+            foreach (var s in list.Where(s => !Store.IsId(s.Id))) s.Id = Store.NewId(); // from a terminal opened elsewhere
+            var told = new List<string>();
             if (rebooted && _settings.RestoreSessions && _settings.ContinueWork)
             {
                 // On disk before anything opens, so that another failure on the way does not forget anyone.
-                var cut = list.Where(s => _open.Working.Contains(s.Id)).ToList();
-                foreach (var s in cut.Where(s => !Store.IsId(s.Id))) s.Id = Store.NewId();
-                if (cut.Count > 0) _deliveries.Resume([.. cut.Select(s => s.Id)]);
+                told = [.. list.Where(s => working.Contains(s)).Select(s => s.Id)];
+                if (told.Count > 0) _deliveries.Resume(told);
             }
-            if (rebooted) await Task.Delay(TimeSpan.FromSeconds(10), _end.Token); // let the sign-in settle: network, PATH, other programs that restore terminals
+            if (rebooted) await Prepare();
+            var (opened, failed) = (new List<SavedSession>(), new Dictionary<string, string>());
             var used = new HashSet<string>();
             foreach (var s in list.OrderBy(s => s.Host is not null)) // the network takes longer than the rest
             {
                 lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; }
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
                 var resume = s.SessionId is not null || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
-                if (!resume) continue;
-                try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); }
-                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); }
+                if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); continue; }
+                try { if (s.Host is null) await OpenTerminal(s, !_settings.RestoreHidden); else await OpenRemote(s, !_settings.RestoreHidden); opened.Add(s); }
+                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); failed[s.Id] = e.Message; }
                 if (s is { Cli: "claude", Host: null, SessionId: null }) _deliveries.Leave(s.Id); // its conversation is gone: there is nothing to go on with
                 await Task.Delay(1500, _end.Token); // one at a time, so as not to choke the startup
             }
             lock (_lock) _live = _terminals.Scan();
+            if (rebooted) { await Again(opened); _ = Task.Run(() => Report(list, failed, told)); }
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { _store.Log($"restore: {e}"); }
@@ -294,7 +303,11 @@ public sealed partial class Hub : IDisposable
     private async Task OpenTerminal(SavedSession s, bool visible, bool fresh = false, bool fork = false)
     {
         if (!Store.IsId(s.Id)) s.Id = Store.NewId(); // it came from a terminal opened elsewhere
-        lock (_lock) _launched[s.Id] = DateTime.UtcNow;
+        lock (_lock)
+        {
+            _launched[s.Id] = DateTime.UtcNow;
+            if (_saved.FirstOrDefault(x => x.Id == s.Id) is { Asleep: true } awake) { awake.Asleep = false; SaveSaved(); }
+        }
         await _opening.WaitAsync(_end.Token);
         try
         {
@@ -441,7 +454,7 @@ public sealed partial class Hub : IDisposable
         return new()
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
-            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : "closed"), Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
+            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
             Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
@@ -480,16 +493,16 @@ public sealed partial class Hub : IDisposable
         switch (r.Command)
         {
             case "state": Look(); return new() { State = View() };
-            case "show": await Show(r.Id!); return new();
+            case "show": Reveal(r.Id!); await Show(r.Id!); return new();
             case "hide": HideTerminal(r.Id!); return new();
             case "hide-all": HideAll(); return new();
-            case "close": Close(r.Id!); return new();
+            case "close": Reveal(r.Id!); Close(r.Id!); return new();
             case "open":
             {
                 var s = r.Session ?? throw new ArgumentException("session");
                 _ = Cli.Get(s.Cli);
                 s.Id = Store.NewId();
-                s.OpenedBy = by?.Who;
+                (s.OpenedBy, s.Asleep) = (by?.Who, false);
                 if (by is not null)
                 {
                     if (s.Group.Length == 0) s.Group = by.Group;
@@ -514,13 +527,13 @@ public sealed partial class Hub : IDisposable
                 lock (_lock)
                 {
                     var n = r.Session ?? throw new ArgumentException("session");
-                    if (_saved.FirstOrDefault(s => s.Id == r.Id) is { } known) (known.Name, known.Group, known.OpenAtStartup, known.Model, known.Permission) = (n.Name, n.Group, n.OpenAtStartup, n.Model, n.Permission.Length == 0 ? known.Permission : Permissions.Clean(n.Permission));
+                    if (_saved.FirstOrDefault(s => s.Id == r.Id) is { } known) (known.Name, known.Group, known.OpenAtStartup, known.Hibernates, known.Model, known.Permission) = (n.Name, n.Group, n.OpenAtStartup, n.Hibernates, n.Model, n.Permission.Length == 0 ? known.Permission : Permissions.Clean(n.Permission));
                     else
                     {
                         // A terminal opened elsewhere: from now on it is ours, under the id its window has, if it has one.
                         var live = _live.FirstOrDefault(l => (l.TrayId ?? $"p{l.Pid}") == r.Id) ?? throw new ArgumentException("This session has already ended.");
                         var s = AsSaved(live);
-                        (s.Id, s.Name, s.Group, s.OpenAtStartup) = (live.TrayId ?? Store.NewId(), n.Name, n.Group, n.OpenAtStartup);
+                        (s.Id, s.Name, s.Group, s.OpenAtStartup, s.Hibernates) = (live.TrayId ?? Store.NewId(), n.Name, n.Group, n.OpenAtStartup, n.Hibernates);
                         _saved.Add(s);
                     }
                     SaveSaved();
@@ -649,6 +662,7 @@ public sealed partial class Hub : IDisposable
                         throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
                 }
                 if (n2.ReceivedAfter is < 0 or > 3600) throw new ArgumentException("The time to say that a message arrived goes from 0 (never) to 3600 seconds.");
+                if (n2.HibernateAfter is < 0 or > 10_080) throw new ArgumentException("The time to hibernate goes from 0 (never) to 10080 minutes.");
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
                 lock (_lock)
                 {
@@ -766,9 +780,21 @@ public sealed partial class Hub : IDisposable
     {
         if (WindowOf(id) is var w and not 0)
         {
-            if (Desktop.Current.HasScreen) Desktop.Current.Show(w); // in case the terminal asks something
             Desktop.Current.Close(w);
+            // Windows Terminal may not hear it, more so in a window that was never shown. And it may be asking something.
+            _ = Task.Run(async () =>
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    await Task.Delay(3000);
+                    if (_end.IsCancellationRequested || !Desktop.Current.IsWindow(w)) return;
+                    if (Desktop.Current.HasScreen) Desktop.Current.Show(w);
+                    await Task.Delay(500);
+                    Desktop.Current.Close(w);
+                }
+            });
         }
+        else if (IsAsleep(id)) lock (_lock) { foreach (var s in _saved.Where(s => s.Id == id)) s.Asleep = false; SaveSaved(); }
         else throw new InvalidOperationException("Close this one in its own window.");
     }
 
@@ -788,6 +814,7 @@ public sealed partial class Hub : IDisposable
     public void Dispose()
     {
         _end.Cancel();
+        _terminals.RevealAll();
         lock (_lock)
         {
             foreach (var b in _inboxes.Values.Concat<Listener>(_routers.Values)) b.Dispose();

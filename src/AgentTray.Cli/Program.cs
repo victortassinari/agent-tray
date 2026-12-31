@@ -10,8 +10,9 @@ const string help = """
       atray start | quit                           starts it; ends it (hidden terminals are shown again)
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
-      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, open-hidden, trust-folders, theme, language, startup
+      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, theme, language, startup
                                                received on | off | <seconds>: "I got it", said to who waits in a conversation
+                                                   hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
       atray settings approvals <account> <conversation>
                                                    where you are asked to approve what stopped, and answer; off turns it off
       atray settings model <cli> <model>           the model of whatever does not choose one
@@ -20,7 +21,7 @@ const string help = """
     Terminals
       atray list                                   agents and terminals, with their status
       atray open [folder] [--cli claude] [--name "My project"] [--group Work] [--model opus]
-                 [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup]
+                 [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
                  [--account <claude-swap account>] [--host <SSH name; the folder is there>]
       atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
       atray wait <task or terminal> [--timeout 90] waits, in seconds, for it to end, and prints its last answer
@@ -29,7 +30,7 @@ const string help = """
       atray recent                                 past conversations, to use with --resume
       atray show | hide | close <id>               the id is in `list`
       atray attach <id>                            sees it in this terminal (Linux; Ctrl+] leaves it running)
-      atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off]
+      atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off] [--hibernate on|off]
       atray forget <id>                            takes it out of the list
 
     An agent, or a CLI in a terminal, can lead others with this: `open` in the same folder, `send`, and end its turn. It is woken when the task ends or
@@ -182,14 +183,14 @@ try
             });
         }
         case "open":
-            Known(1, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--visible", "--startup", "--account", "--host");
+            Known(1, "--cli", "--name", "--group", "--model", "--permission", "--resume", "--hidden", "--visible", "--startup", "--keep-open", "--account", "--host");
             return Print(await Ask(new()
             {
                 Command = "open", Flag = args.Contains("--hidden") || (!args.Contains("--visible") && (await State()).Settings.OpenHidden),
                 Session = new()
                 {
                     Folder = Option("--host") is null ? Path.GetFullPath(args.Length > 1 && !args[1].StartsWith("--") ? args[1] : ".") : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
-                    Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"),
+                    Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? Permissions.Safe, SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"), Hibernates = !args.Contains("--keep-open"),
                 },
             }));
         case "send": return Print(await Ask(new() { Command = "send", Id = Needs(1), Text = Words(2) }));
@@ -223,12 +224,12 @@ try
         }
         case "edit":
         {
-            Known(2, "--name", "--group", "--model", "--permission", "--startup");
+            Known(2, "--name", "--group", "--model", "--permission", "--startup", "--hibernate");
             var i = (await State()).Items.FirstOrDefault(x => x.Id == Needs(1) && x.Kind == "terminal") ?? throw new ArgumentException("There is no terminal with this id.");
             return Print(await Ask(new()
             {
                 Command = "save", Id = i.Id,
-                Session = new() { Name = Option("--name") ?? i.Name, Group = Option("--group") ?? i.Group, Model = Option("--model") is { } m ? Clear(m) : i.Model, Permission = Permission(Option("--permission")) ?? "", OpenAtStartup = Switch("--startup") ?? i.OpenAtStartup },
+                Session = new() { Name = Option("--name") ?? i.Name, Group = Option("--group") ?? i.Group, Model = Option("--model") is { } m ? Clear(m) : i.Model, Permission = Permission(Option("--permission")) ?? "", OpenAtStartup = Switch("--startup") ?? i.OpenAtStartup, Hibernates = Switch("--hibernate") ?? i.Hibernates },
             }));
         }
         case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); return Print(await Ask(new() { Command = "create-agent", Agent = c, Text = Clear(Option("--new-group")) })); }
@@ -258,11 +259,12 @@ try
         }
         case "reply": return Print(await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }));
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
-        case "window" or "trust" or "type" or "screen" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window" or "trust" or "type" or "screen" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "type": return OperatingSystem.IsWindows() && Native.Type(int.Parse(Needs(1)), Input()) ? 0 : 1;
         case "screen": return OperatingSystem.IsWindows() ? PrintText(Native.Screen(int.Parse(Needs(1)))) : 1;
+        case "caret": return OperatingSystem.IsWindows() ? PrintText(Native.Caret(int.Parse(Needs(1)))) : 1;
         case "answer": return OperatingSystem.IsWindows() && Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes") ? 0 : 1;
         case "models":
         {
@@ -333,6 +335,7 @@ try
                 case "restore": s.RestoreSessions = OnOff(value); break;
                 case "restore-hidden": s.RestoreHidden = OnOff(value); break;
                 case "continue": s.ContinueWork = OnOff(value); break;
+                case "hibernate": s.HibernateAfter = value == "off" ? 0 : value == "on" ? new Settings().HibernateAfter : int.TryParse(value, out var minutes) ? minutes : throw new ArgumentException("Use on, off or a number of minutes."); break;
                 case "open-hidden": s.OpenHidden = OnOff(value); break;
                 case "trust-folders": s.TrustFolders = OnOff(value); break;
                 case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;

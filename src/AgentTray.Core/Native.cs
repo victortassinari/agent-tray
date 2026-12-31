@@ -53,6 +53,21 @@ public static partial class Native
     /// <summary>What the console of the program shows, or null.</summary>
     public static string? Screen(int pid) => Attach(pid) is var (_, output) ? Screen(output) : null;
 
+    /// <summary>The column of the cursor, the line above it and its own, one in each line. Null when the console cannot be read.</summary>
+    public static unsafe string? Caret(int pid)
+    {
+        if (Attach(pid) is not var (_, output)) return null;
+        var info = stackalloc short[11];
+        if (!GetConsoleScreenBufferInfo(output, info) || info[0] <= 0) return null;
+        var width = info[0];
+        string Line(int y)
+        {
+            var line = new char[width];
+            fixed (char* c = line) return y >= 0 && ReadConsoleOutputCharacterW(output, c, width, (uint)(ushort)y << 16, out var n) ? new(line, 0, n) : "";
+        }
+        return $"{info[2]}\n{Line(info[3] - 1)}\n{Line(info[3])}";
+    }
+
     /// <summary>Answers the question with this print, if it is the one on the console of the program.</summary>
     public static bool Answer(int pid, string print, bool yes) =>
         Attach(pid) is var (input, output) && ScreenQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), print, yes);

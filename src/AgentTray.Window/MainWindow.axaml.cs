@@ -130,7 +130,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         if (_state is null) return;
         var q = (Search.Text ?? "").Trim();
         var items = _state.Items.Where(i => (_group is null || i.Group == _group) && (q.Length == 0 || $"{i.Name} {i.Folder} {i.Cli} {i.Group}".Contains(q, StringComparison.CurrentCultureIgnoreCase)))
-            .OrderBy(i => i.Kind != "agent").ThenBy(i => i.Status == "closed").ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            .OrderBy(i => i.Kind != "agent").ThenBy(i => Texts.Ended(i.Status)).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         for (var n = 0; n < items.Count; n++)
         {
             var key = items[n].Kind + items[n].Id;
@@ -143,7 +143,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         Empty.IsVisible = items.Count == 0;
         var group = _state.Settings.Groups.FirstOrDefault(g => g.Name == _group);
         Heading.Text = group?.Name ?? (_group is null ? Texts.T("Everything", "Tudo") : Texts.T("No group", "Sem grupo"));
-        Summary.Text = $"{items.Count(i => i.Status is not ("closed" or "off"))} {Texts.T("open", "abertas")} · {items.Count(i => i.Status == "working")} {Texts.T("working", "trabalhando")}";
+        Summary.Text = $"{items.Count(i => i.Status != "off" && !Texts.Ended(i.Status))} {Texts.T("open", "abertas")} · {items.Count(i => i.Status == "working")} {Texts.T("working", "trabalhando")}";
         HideAll.IsVisible = _state.Items.Any(i => i is { Kind: "terminal", CanHide: true, Visible: true });
         GroupEdit.IsVisible = group is not null;
         GroupBrowser.IsVisible = group?.Browser is { Enabled: true };

@@ -161,6 +161,16 @@ public abstract class FormDialog : UserControl
         new(Permissions.Auto, Texts.T("Automatic: the CLI's reviewer decides", "Automática: o revisor do CLI decide")),
         new(Permissions.Full, Texts.T("Full: does everything without asking", "Total: faz tudo sem perguntar"))], value ?? Permissions.Safe);
 
+    /// <summary>Turned off, the terminal is always open.</summary>
+    protected CheckBox Rest(bool on, bool can = true)
+    {
+        var c = Check(Texts.T("Hibernate when nobody uses it", "Hibernar quando ninguém estiver usando"), on);
+        if (!can) { c.IsVisible = false; return c; }
+        Note(Texts.T("Its program is closed to free memory, and the conversation stays. A message, or opening it here, brings it back. It never happens while something runs in it. Turned off, it stays open always.",
+            "O programa dele é fechado para liberar memória, e a conversa fica guardada. Uma mensagem, ou abrir por aqui, traz de volta. Nunca acontece com algo rodando nele. Desligado, fica sempre aberto."));
+        return c;
+    }
+
     protected static string? OrNull(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 }
 
@@ -168,7 +178,7 @@ public sealed class TerminalDialog : FormDialog
 {
     private readonly TextBox _folder, _name;
     private readonly ComboBox _cli, _model, _permission, _group, _account, _host;
-    private readonly CheckBox _startup, _hidden;
+    private readonly CheckBox _startup, _hidden, _rest;
     private bool _warned;
 
     public TerminalDialog(StateView? s, string? group) : base(s, Texts.T("New terminal", "Novo terminal"), Texts.T("Open", "Abrir"))
@@ -184,6 +194,7 @@ public sealed class TerminalDialog : FormDialog
         Note(Texts.T("Another one: its SSH name, or user@address. The folder and the CLI are the ones there. It needs a key: passwords are not kept.", "Outro: o nome dele no SSH, ou usuario@endereco. A pasta e o CLI são os de lá. Precisa de chave: senhas não são guardadas."));
         _startup = Check(Texts.T("Open whenever the computer starts", "Abrir sempre que o computador ligar"), false);
         _hidden = Check(Texts.T("Start hidden", "Começar escondido"), State.Settings.OpenHidden);
+        _rest = Rest(true);
     }
 
     protected internal override Task<(Request, string)> Build()
@@ -199,7 +210,7 @@ public sealed class TerminalDialog : FormDialog
         return Task.FromResult((new Request
         {
             Command = "open", Flag = _hidden.IsChecked == true,
-            Session = new() { Host = host, Account = AccountOf(_account, _cli), Folder = _folder.Text!, Name = _name.Text!.Trim(), Cli = ValueOf(_cli), Model = OrNull(ValueOf(_model)), Permission = ValueOf(_permission), Group = ValueOf(_group), OpenAtStartup = _startup.IsChecked == true },
+            Session = new() { Host = host, Account = AccountOf(_account, _cli), Folder = _folder.Text!, Name = _name.Text!.Trim(), Cli = ValueOf(_cli), Model = OrNull(ValueOf(_model)), Permission = ValueOf(_permission), Group = ValueOf(_group), OpenAtStartup = _startup.IsChecked == true, Hibernates = _rest.IsChecked == true },
         }, _hidden.IsChecked == true ? Texts.T("Opened, hidden. The arrow on its card shows it.", "Aberto, escondido. A seta no cartão mostra a janela.") : ""));
     }
 }
@@ -209,7 +220,7 @@ public sealed class SessionDialog : FormDialog
     private readonly ItemView _item;
     private readonly TextBox _name;
     private readonly ComboBox _group;
-    private readonly CheckBox _startup;
+    private readonly CheckBox _startup, _rest;
 
     public SessionDialog(StateView? s, ItemView item) : base(s, item.Saved ? Texts.T("Edit terminal", "Editar terminal") : Texts.T("Keep in Agent Tray", "Guardar no Agent Tray"), Texts.T("Save", "Salvar"))
     {
@@ -217,12 +228,13 @@ public sealed class SessionDialog : FormDialog
         _name = Text(Texts.T("Name", "Nome"), item.Name);
         _group = GroupPick(item.Group);
         _startup = Check(Texts.T("Open whenever the computer starts", "Abrir sempre que o computador ligar"), item.OpenAtStartup);
+        _rest = Rest(item.Hibernates, item.Host is null && item.Cli != "agy");
         if (!item.Saved) Note(Texts.T("It was opened in another window. When you reopen it from here, it can also be hidden.", "Ela foi aberta em outra janela. Quando você a reabrir por aqui, também dará para escondê-la."));
     }
 
     protected internal override Task<(Request, string)> Build() => Task.FromResult((new Request
     {
-        Command = "save", Id = _item.Id, Session = new() { Name = _name.Text!.Trim(), Group = ValueOf(_group), OpenAtStartup = _startup.IsChecked == true, Model = _item.Model, Permission = "" },
+        Command = "save", Id = _item.Id, Session = new() { Name = _name.Text!.Trim(), Group = ValueOf(_group), OpenAtStartup = _startup.IsChecked == true, Hibernates = _rest.IsChecked == true, Model = _item.Model, Permission = "" },
     }, Texts.T("Saved", "Salvo")));
 }
 
@@ -429,7 +441,7 @@ public sealed class RecentDialog : FormDialog
 
 public sealed class SettingsDialog : FormDialog
 {
-    private readonly CheckBox _windows, _restore, _hidden, _continue, _new, _trust, _received;
+    private readonly CheckBox _windows, _restore, _hidden, _continue, _rest, _new, _trust, _received;
     private readonly TextBox _agents, _courier;
     private readonly ComboBox _theme, _language;
     private readonly Dictionary<string, ComboBox> _models = [];
@@ -441,6 +453,7 @@ public sealed class SettingsDialog : FormDialog
         _restore = Check(Texts.T("After a restart, reopen the terminals that were open", "Depois de reiniciar, reabrir os terminais que estavam abertos"), x.RestoreSessions);
         _hidden = Check(Texts.T("Reopen them hidden", "Reabrir escondidos"), x.RestoreHidden);
         _continue = Check(Texts.T("Tell the ones that were working to go on", "Mandar continuar os que estavam trabalhando"), x.ContinueWork);
+        _rest = Check(Texts.T($"Let terminals hibernate after {Minutes(x)} minutes without use", $"Deixar os terminais hibernarem depois de {Minutes(x)} minutos sem uso"), x.HibernateAfter > 0);
         _new = Check(Texts.T("Open new terminals hidden", "Abrir terminais novos escondidos"), x.OpenHidden);
         _trust = Check(Texts.T("Always trust the folders I open", "Confiar sempre nas pastas que eu abrir"), x.TrustFolders);
         Note(Texts.T("Claude Code asks this in a new folder. Turned on, Agent Tray answers yes, and files there can run code. Not on macOS.", "O Claude Code pergunta isso numa pasta nova. Ligado, o Agent Tray responde que sim, e os arquivos de lá podem rodar código. Não funciona no macOS."));
@@ -461,9 +474,12 @@ public sealed class SettingsDialog : FormDialog
         }
     }
 
+    private static int Minutes(Settings x) => x.HibernateAfter > 0 ? x.HibernateAfter : new Settings().HibernateAfter;
+
     protected internal override async Task<(Request, string)> Build()
     {
         var x = (await Send(new() { Command = "state" })).State!.Settings;
+        x.HibernateAfter = _rest.IsChecked == true ? Minutes(x) : 0;
         (x.RestoreSessions, x.RestoreHidden, x.Theme, x.Language) = (_restore.IsChecked == true, _hidden.IsChecked == true, ValueOf(_theme), ValueOf(_language));
         x.ContinueWork = _continue.IsChecked == true;
         (x.OpenHidden, x.TrustFolders) = (_new.IsChecked == true, _trust.IsChecked == true);

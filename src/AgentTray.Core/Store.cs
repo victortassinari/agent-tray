@@ -21,7 +21,7 @@ public sealed class Store
 
     public string PathOf(params string[] parts) => Path.Combine([Folder, .. parts]);
 
-    /// <summary>Reads a file. A broken one is set aside, never overwritten in silence.</summary>
+    /// <summary>Reads a file. A broken one, as a power cut may leave it, is set aside, and the copy of the version before it takes its place.</summary>
     public static T Read<T>(string path, JsonTypeInfo<T> type) where T : new()
     {
         if (!File.Exists(path)) return new T();
@@ -29,11 +29,29 @@ public sealed class Store
         catch (JsonException)
         {
             File.Copy(path, path + ".broken", true);
-            return new T();
+            try { return File.Exists(path + ".bak") ? JsonSerializer.Deserialize(ReadShared(path + ".bak"), type) ?? new T() : new T(); }
+            catch (JsonException) { return new T(); }
         }
     }
 
-    public static void Write<T>(string path, T value, JsonTypeInfo<T> type) => WriteText(path, JsonSerializer.Serialize(value, type));
+    public static void Write<T>(string path, T value, JsonTypeInfo<T> type)
+    {
+        // The settings of an agent live in a folder of the person, maybe under version control: no copies there.
+        if (Path.GetFileName(path) != "agent.json") Keep(path);
+        WriteText(path, JsonSerializer.Serialize(value, type));
+    }
+
+    /// <summary>Copies the version that is there, unless it is broken: it would take the place of a good one.</summary>
+    private static void Keep(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) if (f.ReadByte() is not ('{' or '[')) return;
+            File.Copy(path, path + ".bak", true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* only a second chance */ }
+    }
 
     public static void WriteText(string path, string text)
     {

@@ -23,7 +23,7 @@ public sealed class Row(ItemView v) : INotifyPropertyChanged
     {
         CliLabel(V.Cli), V.Account == Accounts.OfFolder ? Texts.T("account of the folder", "conta da pasta") : V.Account, V.Model, V.MemoryMb > 0 ? $"{V.MemoryMb} MB" : null, V.HasInbox ? "WhatsApp" : null, V.OpenedBy is { } by ? Texts.T($"Opened by {by}", $"Aberta por {by}") : null,
         V.Task switch { "queued" => Texts.T("Task waiting", "Tarefa na fila"), "working" => Texts.T("On a task", "Numa tarefa"), "asking" => Texts.T("Task stopped at a question", "Tarefa parada numa pergunta"), _ => null },
-        V.OpenAtStartup ? Texts.T("Opens at startup", "Abre ao ligar") : null, !V.Saved ? Texts.T("Opened outside", "Aberta por fora") : null,
+        V.OpenAtStartup ? Texts.T("Opens at startup", "Abre ao ligar") : null, V is { Kind: "terminal", Saved: true, Hibernates: false } ? Texts.T("Always open", "Sempre aberto") : null, !V.Saved ? Texts.T("Opened outside", "Aberta por fora") : null,
     }.Where(s => !string.IsNullOrEmpty(s)));
     public IBrush StatusBrush => Paint(StatusColor);
     public IBrush StatusBack => Paint(StatusColor, 0.16);
@@ -36,8 +36,8 @@ public sealed class Row(ItemView v) : INotifyPropertyChanged
     public MaterialIconKind Icon => IsAgent ? MaterialIconKind.RobotOutline : V.Host is null ? MaterialIconKind.Console : MaterialIconKind.Server;
     public IBrush IconBack => Paint(V.Cli switch { "claude" => "#D97757", "codex" => "#10A37F", "opencode" => "#5C6BC0", "grok" => "#546E7A", "qwen" => "#7E57C2", "agy" => "#4285F4", _ => "#78909C" });
     public bool IsWindowOpen => V is { CanHide: true, Visible: true } && !IsAgent;
-    public MaterialIconKind MainIcon => IsAgent ? MaterialIconKind.Console : V.Status == "closed" ? MaterialIconKind.Play : IsWindowOpen ? MaterialIconKind.EyeOffOutline : MaterialIconKind.OpenInNew;
-    public string MainTip => IsAgent ? Texts.T("Open the conversation in a terminal", "Abrir a conversa num terminal") : V.Status == "closed" ? Texts.T("Open", "Abrir")
+    public MaterialIconKind MainIcon => IsAgent ? MaterialIconKind.Console : Texts.Ended(V.Status) ? MaterialIconKind.Play : IsWindowOpen ? MaterialIconKind.EyeOffOutline : MaterialIconKind.OpenInNew;
+    public string MainTip => IsAgent ? Texts.T("Open the conversation in a terminal", "Abrir a conversa num terminal") : Texts.Ended(V.Status) ? Texts.T("Open", "Abrir")
         : IsWindowOpen ? (V.Managed ? Texts.T("Hide the window; it keeps running", "Esconder a janela; continua rodando") : Texts.T("Hide its window, with the other tabs; everything keeps running", "Esconder a janela dele, com as outras abas; tudo continua rodando")) : Texts.T("Show the window", "Mostrar a janela");
     public string AutomationName => $"{V.Name}, {Status}";
 

@@ -28,13 +28,45 @@ public static partial class ScreenState
         if (Any(Trust()) && !(cli == "codex" && Any(Interrupt()))) return "waiting";
         return cli switch
         {
-            "codex" => Any(Choice()) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : Any(Interrupt()) ? "working" : Codex(end) ? "idle" : null,
+            "codex" => Any(Elsewhere()) || Any(Choice()) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : Any(Interrupt()) ? "working" : Codex(end) ? "idle" : null,
             "opencode" => end.Any(l => l.Contains("Permission required")) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : OpenCode(end),
             "grok" => Any(Radio()) ? "waiting" : end.Any(l => l.Contains("stop]") || l.Contains("Starting session")) ? "working" : Any(GrokBox()) ? "idle" : null,
-            "qwen" => Any(AnyChoice()) ? "waiting" : Any(Spinner()) ? "working" : Boxed(end, '>') ? "idle" : null,
+            "qwen" => Any(AnyChoice()) ? "waiting" : Any(Spinner()) ? "working" : Boxed(end, '>') || Boxed(end, '*') ? "idle" : null,
             "agy" => Agy(end),
             _ => null,
         };
+    }
+
+    /// <summary>Codex does not take a message here: each letter is a command.</summary>
+    [GeneratedRegex("This conversation is open in another app")] private static partial Regex Elsewhere();
+    [GeneratedRegex(@"\b\d+ background terminals? running\b")] private static partial Regex CodexBackground();
+    [GeneratedRegex(@"^\s*[▾▸▴▹▿]\s*Tasks \d+")] private static partial Regex GrokTasks();
+    [GeneratedRegex(@"\b\d+ shells?\b")] private static partial Regex Shells();
+
+    /// <summary>A command goes on after the turn ended, and the CLI says so at the bottom of its screen.</summary>
+    public static bool Background(string cli, string screen)
+    {
+        var end = screen.Split('\n').Where(l => l.Trim().Length > 0).TakeLast(12).ToList();
+        return cli switch
+        {
+            "codex" => end.Any(CodexBackground().IsMatch),
+            "opencode" or "qwen" => end.TakeLast(3).Any(Shells().IsMatch),
+            "grok" => end.Any(GrokTasks().IsMatch),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Whether the box where the person types has nothing, by where the cursor is: a suggestion of the CLI looks like text, but leaves the cursor at the start.
+    /// </summary>
+    public static bool Empty(string cli, int column, string above, string line)
+    {
+        var mark = cli switch { "claude" or "grok" => '❯', "codex" => '›', "qwen" => '>', "opencode" => '┃', _ => '\0' };
+        if (cli == "qwen" && line.TrimStart().StartsWith('*')) mark = '*'; // with full permission
+        var at = line.IndexOf(mark);
+        if (at < 0 || !line[..at].All(c => c is ' ' or '│')) return false;
+        // Every line of the box of opencode starts the same way: the first one has an empty one above.
+        return cli == "opencode" ? column == at + 3 && above.Trim() == "┃" : column == at + 2;
     }
 
     /// <summary>What was asked before starts with the same mark, so only the last one counts, with nothing but the footer below.</summary>

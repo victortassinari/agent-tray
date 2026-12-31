@@ -1,0 +1,101 @@
+using System.Net.NetworkInformation;
+
+namespace AgentTray.Core;
+
+/// <summary>After a restart of the computer: waits for what the terminals need, opens them, and tells the owner how it went.</summary>
+public sealed partial class Hub
+{
+    /// <summary>Tries until it works or the time ends.</summary>
+    internal static async Task<bool> Until(Func<Task<bool>> ready, TimeSpan limit, TimeSpan step, CancellationToken end)
+    {
+        for (var start = DateTime.UtcNow; ;)
+        {
+            try { if (await ready()) return true; }
+            catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or System.Net.Sockets.SocketException) { /* not yet */ }
+            if (DateTime.UtcNow - start > limit) return false;
+            await Task.Delay(step, end);
+        }
+    }
+
+    /// <summary>A network with a way out. Nothing is sent to find that out.</summary>
+    private static bool Online() => NetworkInterface.GetAllNetworkInterfaces().Any(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
+        && n.GetIPProperties().GatewayAddresses.Any(g => !g.Address.Equals(System.Net.IPAddress.Any) && !g.Address.Equals(System.Net.IPAddress.IPv6Any)));
+
+    /// <summary>In this order: the network, the courier, the browsers. Each one has a limit: a terminal without one of them is better than no terminal.</summary>
+    private async Task Prepare()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(10), _end.Token); // let the sign-in settle: PATH, other programs that restore terminals
+        if (!await Until(() => Task.FromResult(Online()), TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(3), _end.Token)) _store.Log("restore: no network after 5 minutes; going on without it");
+        var courier = new Courier(_settings.CourierFolder, _store);
+        if (courier.Installed && !await Until(async () => { await courier.Conversations(); return true; }, TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(5), _end.Token)) _store.Log("restore: the courier did not answer in 3 minutes; going on without it");
+        foreach (var key in _open.Browsers)
+            try { if (BrowsersOf().TryGetValue(key, out var b)) await _browsers.Show(key, b, false); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { _store.Log($"restore the browser of {key}: {e.Message}"); }
+    }
+
+    /// <summary>The browsers that agents and groups may have, by their key.</summary>
+    private Dictionary<string, BrowserConfig> BrowsersOf()
+    {
+        lock (_lock)
+            return _agents.Values.Where(a => a.Config.Browser is { Enabled: true }).Select(a => (Key: a.Id, a.Config.Browser))
+                .Concat(_settings.Groups.Where(g => g.Browser is { Enabled: true }).Select(g => (Key: "group-" + Store.Slug(g.Name), g.Browser))).DistinctBy(x => x.Key).ToDictionary(x => x.Key, x => x.Browser!);
+    }
+
+    private bool IsBack(SavedSession s) { lock (_lock) return (_live = _terminals.Scan()).Any(l => IsOpen(s, l)); }
+
+    /// <summary>One that ended right after it opened gets other chances: right after the sign-in, something it needs may not be there yet.</summary>
+    private async Task Again(List<SavedSession> opened)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20), _end.Token);
+            var gone = opened.Where(s => s.Host is null && !IsBack(s)).ToList();
+            if (gone.Count == 0) return;
+            foreach (var s in gone)
+            {
+                if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w);
+                _store.Log($"restore {s.Name}: it did not stay open; once more");
+                try { await OpenTerminal(s, !_settings.RestoreHidden); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { _store.Log($"restore {s.Name}: {e.Message}"); }
+            }
+        }
+    }
+
+    /// <summary>Tells the owner, in the conversation of the approvals, what came back and what did not.</summary>
+    private async Task Report(List<SavedSession> all, Dictionary<string, string> failed, List<string> told)
+    {
+        try
+        {
+            List<string> expired = [];
+            try { if (all.Any(s => s.Account is not null)) expired = await Accounts.Expired(); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { _store.Log($"accounts: {e.Message}"); }
+            await Until(() => Task.FromResult(_deliveries.StillCut(told).Count == 0), TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(3), _end.Token);
+            var back = all.Where(IsBack).ToList();
+            var text = Summary(all, back, failed, told, _deliveries.StillCut(told), expired);
+            _store.Log("restore: " + text.ReplaceLineEndings(" | "));
+            if (_settings.Approvals is not { } place) return;
+            var courier = new Courier(_settings.CourierFolder, _store);
+            if (!await Until(() => courier.Notify(Texts.T("restart", "reinicio"), place.Conversation, null, text, false), TimeSpan.FromHours(2), TimeSpan.FromSeconds(30), _end.Token)) _store.Log("restore: the owner could not be told");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { _store.Log($"restore, telling the owner: {e.Message}"); }
+    }
+
+    internal static string Summary(List<SavedSession> all, List<SavedSession> back, Dictionary<string, string> failed, List<string> told, List<string> cut, List<string> expired)
+    {
+        string Name(SavedSession s) => s.Name.Length > 0 ? s.Name : Path.GetFileName(s.Folder) is { Length: > 0 } n ? n : s.Folder;
+        string Names(IEnumerable<SavedSession> l) => string.Join(", ", l.Select(Name));
+        var missing = all.Where(s => !back.Contains(s)).ToList();
+        var lines = new List<string>
+        {
+            missing.Count == 0 ? Texts.T($"🔄 The computer restarted, and every terminal is back ({back.Count}).", $"🔄 O computador reiniciou e todos os terminais voltaram ({back.Count}).")
+                : Texts.T($"🔄 The computer restarted. {back.Count} of {all.Count} terminals are back.", $"🔄 O computador reiniciou. Voltaram {back.Count} de {all.Count} terminais."),
+        };
+        if (back.Count > 0) lines.Add(Texts.T("✅ Back: ", "✅ Voltaram: ") + Names(back));
+        if (back.Where(s => told.Contains(s.Id) && !cut.Contains(s.Id)).ToList() is { Count: > 0 } went) lines.Add(Texts.T("▶️ Told to go on: ", "▶️ Mandei continuar: ") + Names(went));
+        if (back.Where(s => cut.Contains(s.Id)).ToList() is { Count: > 0 } busy) lines.Add(Texts.T("⏳ Not free yet; told to go on as soon as they are: ", "⏳ Ainda não ficaram livres; mando continuar assim que ficarem: ") + Names(busy));
+        foreach (var s in missing) lines.Add(Texts.T($"❌ Not back: {Name(s)}. ", $"❌ Não voltou: {Name(s)}. ") + failed.GetValueOrDefault(s.Id, Texts.T("It opened and closed by itself.", "Abriu e fechou sozinho.")));
+        // An e-mail does not go to a conversation.
+        foreach (var a in expired.Where(a => all.Any(s => s.Account == a)))
+            lines.Add(Texts.T($"🔑 The account {(a.Contains('@') ? "of" : a + ", of")} {Names(all.Where(s => s.Account == a))}, needs you to sign in again on the computer.", $"🔑 A conta {(a.Contains('@') ? "de" : a + ", de")} {Names(all.Where(s => s.Account == a))}, precisa que você entre de novo no computador."));
+        return string.Join("\n", lines);
+    }
+}

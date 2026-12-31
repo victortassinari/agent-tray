@@ -36,6 +36,8 @@ public abstract class Desktop
     public virtual bool ReadsScreen => true;
     /// <summary>What the terminal shows now, or nothing where this system cannot tell.</summary>
     public virtual string Screen(nint window, int pid) => "";
+    /// <summary>Where the cursor is: its column, that line and the one above. Null where this system cannot tell.</summary>
+    public virtual (int Column, string Above, string Line)? Caret(nint window, int pid) => null;
     /// <summary>Answers the question with this print, if it is still the one on the screen. True when it went away.</summary>
     public virtual bool Answer(nint window, int pid, string print, bool yes) => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
@@ -62,6 +64,26 @@ public abstract class Desktop
     internal static string ShellScript(string id, string folder, string exe, List<string> args, bool hold = false, Dictionary<string, string>? environment = null) =>
         $"#!/bin/sh\ncd {Remote.Quote(folder)} || exit 1\nunset AGENT_TRAY_AGENT\nexport AGENT_TRAY_ID={Remote.Quote(id)}\n{string.Concat((environment ?? []).Select(v => $"export {v.Key}={Remote.Quote(v.Value)}\n"))}{string.Join(' ', args.Prepend(exe).Select(Remote.Quote))}\n"
         + (hold ? "code=$?\n[ $code -eq 0 ] || { printf '\\n[%s] Enter closes.\\n' \"$code\"; read -r _; }\nexit $code\n" : "exit $?\n");
+
+    /// <summary>
+    /// A program that a CLI started some time after itself and that still runs, or null. What starts along with it are its own helpers. A number of a process is
+    /// used again later, so only one that is younger than its parent is its child.
+    /// </summary>
+    internal static string? StartedLater(int pid, DateTime started, Dictionary<int, ProcInfo> all, Func<int, ProcDetails?> details)
+    {
+        var next = new Queue<(int Pid, DateTime Started)>([(pid, started)]);
+        var seen = new HashSet<int> { pid };
+        while (next.TryDequeue(out var p))
+            foreach (var c in all.Values.Where(c => c.Parent == p.Pid && c.Pid != p.Pid && !c.Exe.StartsWith("conhost", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (!seen.Add(c.Pid)) continue;
+                if (details(c.Pid) is not { } d) return c.Exe; // it cannot be told, so it counts
+                if (d.Started < p.Started) continue;
+                if (d.Started - started > TimeSpan.FromMinutes(1)) return c.Exe;
+                next.Enqueue((c.Pid, d.Started));
+            }
+        return null;
+    }
 
     public static IEnumerable<int> Ancestors(int pid, Dictionary<int, ProcInfo> all)
     {
@@ -127,6 +149,14 @@ public sealed class WindowsDesktop : Desktop
         if (p.WaitForExit(10_000)) return p.ExitCode == 0 ? text.Result : "";
         p.Kill();
         return "";
+    }
+
+    public override (int Column, string Above, string Line)? Caret(nint window, int pid)
+    {
+        using var p = Helper("caret", pid);
+        var text = p.StandardOutput.ReadToEndAsync();
+        if (!p.WaitForExit(10_000)) { p.Kill(); return null; }
+        return p.ExitCode == 0 && text.Result.Split('\n') is [var column, var above, var line, ..] && int.TryParse(column, out var x) ? (x, above, line) : null;
     }
 
     public override bool Answer(nint window, int pid, string print, bool yes)

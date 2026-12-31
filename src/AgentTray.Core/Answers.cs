@@ -62,7 +62,7 @@ public sealed class Answers(string? home = null)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
     }
 
-    private string? FileOf(string cli, string session, string? configFolder)
+    internal string? FileOf(string cli, string session, string? configFolder)
     {
         // One folder for each project, and in it the conversation.
         string? In(string root, params string[] rest) => Directory.Exists(root) ? Directory.EnumerateDirectories(root).Select(d => Path.Combine([d, .. rest])).FirstOrDefault(File.Exists) : null;

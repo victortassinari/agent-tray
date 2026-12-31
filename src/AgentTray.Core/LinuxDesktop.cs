@@ -185,6 +185,13 @@ public sealed partial class LinuxDesktop : Desktop
 
     public override string Screen(nint h, int pid) => h <= 0 ? "" : Tmux("capture-pane", "-p", "-t", $"={IdOf(h)}:").Output;
 
+    public override (int Column, string Above, string Line)? Caret(nint h, int pid)
+    {
+        if (h <= 0 || Tmux("display-message", "-p", "-t", $"={IdOf(h)}:", "#{cursor_x} #{cursor_y}") is not { Code: 0 } r || r.Output.Trim().Split(' ') is not [var a, var b] || !int.TryParse(a, out var x) || !int.TryParse(b, out var y)) return null;
+        var lines = Screen(h, pid).Split('\n');
+        return y < lines.Length ? (x, y > 0 ? lines[y - 1] : "", lines[y]) : null;
+    }
+
     public override bool Answer(nint h, int pid, string print, bool yes)
     {
         if (h <= 0) return false;
