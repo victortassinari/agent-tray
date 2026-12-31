@@ -181,19 +181,27 @@ A request with a hidden part, even if it is not really a password, or one that c
 - **From an agent**, there is no screen to see it on, so it is refused at once. The message only tells you, with nothing to answer, and the agent is told why: it
   can ask again without the password in the command.
 
-### Questions in writing
+### Where a question arrives
 
-The Claude Code terminals that Agent Tray opens on this computer have no box of questions (`AskUserQuestion`) and do not enter plan mode by themselves. They are told to write what
-they need to know, and to end the turn:
+A Claude Code terminal that Agent Tray opens on this computer asks where you last spoke to it:
 
-- In a task or a message of a conversation, the question goes in the answer, to who asked.
-- Otherwise, the terminal runs `atray question "..."`. It arrives in the conversation of the approvals as `❓ *Shop* asks`, with a short name. Quote it, or begin with
-  the name (`kfm7 the second one`), and what you write is typed in that terminal, opened again if it was closed, also after a restart. Only `owner` answers, and
-  text that looks like a password is not sent.
+| The last message to that terminal | What it wants to know |
+| --- | --- |
+| you typed it at the screen | opens the box of questions there. After 30 seconds without an answer it also arrives on the phone, as above |
+| came from a conversation of WhatsApp or Telegram | goes in the answer, in that conversation |
+| is a task from an agent or another terminal | goes in the answer, to who asked |
 
-Allow the command once, as `atray reply`, so that a `safe` terminal does not stop to ask for it: `"allow": ["Bash(atray question:*)"]`. It is on from the next time that each terminal
-opens; `atray settings written-questions off`, or the option in Settings, brings the box back. A terminal with an `--append-system-prompt` of its own keeps it, and
-only loses the box. Permissions, and the questions of Claude Code itself when it starts, are not affected: they arrive as above.
+Nothing is guessed: right before a box opens (`AskUserQuestion`, or plan mode), Claude Code runs `atray question-box`, which reads in the record of the conversation who gave the
+last message, and one that nobody would see does not open. A notice of Agent Tray itself, as the one after a restart, does not count as you speaking. If it cannot be known, the box
+opens, and arrives on the phone 30 seconds later.
+
+For what nobody is waiting for, as a work of a schedule, the terminal can run `atray question "..."`. It arrives in the conversation of the approvals as `❓ *Shop* asks`, with a short
+name. Quote it, or begin with the name (`kfm7 the second one`), and what you write is typed in that terminal, opened again if it was closed, also after a restart. Only `owner` answers,
+and text that looks like a password is not sent. Allow the command once, as `atray reply`, so that a `safe` terminal does not stop to ask for it: `"allow": ["Bash(atray question:*)"]`.
+
+It is on from the next time that each terminal opens; `atray settings written-questions off`, or the option in Settings, leaves the box on the screen always. A terminal with a
+`--settings` of its own keeps it, and is only told this in words; one with an `--append-system-prompt` of its own keeps that, and only the box is checked. Terminals on another computer are
+as Claude Code makes them. Permissions, and the questions of Claude Code itself when it starts, are not affected: they arrive as above.
 
 ### Passwords and codes
 

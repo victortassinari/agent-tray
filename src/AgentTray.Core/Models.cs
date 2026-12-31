@@ -21,7 +21,7 @@ public sealed class Settings
     public bool OpenHidden { get; set; } = true;
     /// <summary>Claude Code asks whether to trust a new folder. On: Agent Tray answers yes in the terminals it opens.</summary>
     public bool TrustFolders { get; set; }
-    /// <summary>The Claude Code terminals that Agent Tray opens write their questions, instead of a box that waits on a screen nobody sees.</summary>
+    /// <summary>The Claude Code terminals that Agent Tray opens ask where the owner last spoke: in a box on the screen, or in writing to the conversation.</summary>
     public bool WrittenQuestions { get; set; } = true;
     public string Theme { get; set; } = "system";
     public string Language { get; set; } = "system";

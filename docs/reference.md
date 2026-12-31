@@ -99,7 +99,7 @@ terminal opened elsewhere shares its window with its other tabs, so they are hid
 In a folder it does not know, Claude Code asks whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals that you
 open with it, after reading on the screen that the cursor is on that option. In a terminal that an agent opened, the question always waits for you. Trusting a folder also covers what is inside it, so avoid opening one at the root
 of a disk. Any other question waits for you, in the window or [on the phone](whatsapp.md#approving-from-the-phone), and what Claude Code itself wants to know comes
-[in writing](whatsapp.md#questions-in-writing).
+[where you last spoke](whatsapp.md#where-a-question-arrives).
 
 ## Accounts
 

@@ -287,17 +287,18 @@ public sealed class ChoiceTests : IDisposable
     // ---------------------------------------------------------------- in writing
 
     [Fact]
-    public void Claude_Code_opens_without_the_box_and_the_options_of_the_person_stay()
+    public void Claude_Code_is_told_to_ask_first_and_the_options_of_the_person_stay()
     {
-        var args = InWriting.Arguments(["--model", "opus"]);
+        var args = InWriting.Arguments(["--model", "opus"], LastSpoke.Settings(_store, "/x/atray"));
         Assert.Equal(2, args.Count);
-        Assert.Equal("--disallowedTools=AskUserQuestion,EnterPlanMode", args[0]);
+        Assert.Equal("--settings=" + _store.PathOf("agent-tray-questions.json"), args[0]);
         Assert.Contains("atray question", args[1]);
-        Assert.Single(InWriting.Arguments(["--append-system-prompt", "Answer in Portuguese"]));
+        Assert.Single(InWriting.Arguments(["--append-system-prompt", "Answer in Portuguese"], "/s.json"));
+        Assert.StartsWith("--append-system-prompt=", Assert.Single(InWriting.Arguments(["--settings", "/mine.json"], "/s.json")));
         // It goes through any command line as it is.
         Assert.DoesNotContain(InWriting.Rule, c => "&|<>^%!\"'`$\\;\r\n".Contains(c) || c > 126);
         // What is written at each opening is not kept as if the person had chosen it.
-        var l = new LiveSession { Cli = "claude", Folder = "/", Args = ["claude", "--disallowedTools", "WebFetch", .. args, "--verbose"] };
+        var l = new LiveSession { Cli = "claude", Folder = "/", Args = ["claude", "--disallowedTools", "WebFetch", "--disallowedTools=AskUserQuestion,EnterPlanMode", .. args, "--verbose"] };
         var s = new SavedSession { Cli = "claude" };
         Hub.Learn(s, l);
         Assert.Equal(["--disallowedTools", "WebFetch", "--verbose"], s.Flags);
