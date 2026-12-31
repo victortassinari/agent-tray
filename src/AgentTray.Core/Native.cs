@@ -57,9 +57,13 @@ public static partial class Native
     public static string? Screen(int pid) => Attach(pid) is var (_, output) ? Screen(output) : null;
 
     /// <summary>The column of the cursor, the line above it and its own, one in each line. Null when the console cannot be read.</summary>
-    public static unsafe string? Caret(int pid)
+    public static string? Caret(int pid)
     {
-        if (Attach(pid) is not var (_, output)) return null;
+        return Attach(pid) is var (_, output) ? Caret(output) : null;
+    }
+
+    private static unsafe string? Caret(nint output)
+    {
         var info = stackalloc short[11];
         if (!GetConsoleScreenBufferInfo(output, info) || info[0] <= 0) return null;
         var width = info[0];
@@ -74,6 +78,14 @@ public static partial class Native
     /// <summary>Answers the question with this print, if it is the one on the console of the program.</summary>
     public static bool Answer(int pid, string print, bool yes) =>
         Attach(pid) is var (input, output) && ScreenQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), print, yes);
+
+    /// <summary>Types in a CLI that is in the middle of a turn, if that is safe.</summary>
+    public static Slipped Slip(int pid, string cli, string line)
+    {
+        if (Attach(pid) is not var (input, output)) return Slipped.NotNow;
+        return MidTurn.Say(cli, line, () => Screen(output), () => Caret(output)?.Split('\n') is [var column, var above, var at] ? (int.Parse(column), above, at) : null,
+            text => { for (var i = 0; i < text.Length; i++) { Press(input, text[i], 0); if (i % 64 == 63) Thread.Sleep(10); } }, () => Press(input, '\r', 13));
+    }
 
     /// <summary>The console of another program. This program leaves its own for good.</summary>
     private static (nint Input, nint Output)? Attach(int pid)

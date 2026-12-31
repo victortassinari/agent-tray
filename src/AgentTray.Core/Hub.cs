@@ -62,6 +62,7 @@ public sealed partial class Hub : IDisposable
                 if (!Starting(id)) await OpenTerminal(s, false, fresh: s.SessionId is null);
             },
             Type = (l, text) => Desktop.Current.Type(_terminals.Find(l.TrayId ?? ""), l.Pid, text),
+            Slip = (l, text) => l.Remote is null ? Desktop.Current.Slip(_terminals.Find(l.TrayId ?? ""), l.Pid, l.Cli, text) : Slipped.NotNow,
             Send = (d, text, voice) => new Courier(_settings.CourierFolder, _store).Say(TerminalOf(Deliveries.Prefix + d.Terminal)?.Name ?? "Agent Tray", "terminal", null, d.Message.Id, text, voice),
             Said = (l, typed, when) => _answers.To(l, typed, when),
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),

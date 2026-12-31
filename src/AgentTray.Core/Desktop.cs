@@ -30,6 +30,8 @@ public abstract class Desktop
     public abstract void OpenTerminal(Store store, string id, string title, string folder, string exe, List<string> args, Dictionary<string, string>? environment = null);
     /// <summary>Types a line in the terminal and presses Enter. <paramref name="window"/> may be 0 for one opened elsewhere.</summary>
     public abstract void Type(nint window, int pid, string line);
+    /// <summary>Types a line in a CLI that is in the middle of a turn, only if that is safe. A system that cannot see the screen never does it.</summary>
+    public virtual Slipped Slip(nint window, int pid, string cli, string line) => Slipped.NotNow;
     /// <summary>Says yes if Claude Code is asking whether to trust the folder. False: it is not asking, or this system cannot tell.</summary>
     public virtual bool Trust(nint window, int pid) => false;
     /// <summary>Codex says that another app holds the conversation: tries again. False when that is not on its screen.</summary>
@@ -211,6 +213,15 @@ public sealed class WindowsDesktop : Desktop
         p.StandardInput.Close();
         if (!p.WaitForExit(30_000)) { p.Kill(); throw new InvalidOperationException("The terminal did not take the text."); }
         if (p.ExitCode != 0) throw new InvalidOperationException("The text could not be typed in the terminal.");
+    }
+
+    public override Slipped Slip(nint window, int pid, string cli, string line)
+    {
+        using var p = Helper("slip", pid, cli);
+        p.StandardInput.Write(line);
+        p.StandardInput.Close();
+        if (!p.WaitForExit(30_000)) { p.Kill(); return Slipped.Left; }
+        return p.ExitCode switch { 0 => Slipped.Sent, 3 => Slipped.NotNow, _ => Slipped.Left };
     }
 
     public override nint FindTerminal(string mark) => Native.Windows(TerminalClass).FirstOrDefault(x => x.Title.EndsWith(mark))?.Handle ?? 0;

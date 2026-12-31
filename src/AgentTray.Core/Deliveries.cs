@@ -19,6 +19,8 @@ public sealed class Delivery
     public string? With { get; set; }
     /// <summary>It is in the record of the conversation of that terminal: the CLI has it.</summary>
     public bool Read { get; set; }
+    /// <summary>It was already typed once in the middle of a turn: if that did not work, it waits until the terminal is free.</summary>
+    public bool Mid { get; set; }
     /// <summary>How many times it was typed.</summary>
     public int Tries { get; set; }
     /// <summary>The terminal ended its turn without an answer, and was reminded of it.</summary>
@@ -65,8 +67,8 @@ public sealed class Resumption
 
 /// <summary>
 /// Hands messages to a terminal that is open, as if the person had typed them. A closed one is opened first, hidden, in the same conversation.
-/// Nothing is typed while it works or waits for an approval: an Enter there would accept what nobody read. A task is followed until it ends, and whoever
-/// gave it hears about it.
+/// Nothing is typed while it waits for an approval: an Enter there would accept what nobody read. While it works, it gets the messages of conversations, since
+/// someone waits there; a task waits until it is free, is followed until it ends, and whoever gave it hears about it.
 /// </summary>
 internal sealed class Deliveries
 {
@@ -83,6 +85,8 @@ internal sealed class Deliveries
     internal required Func<string, LiveSession?> Look { get; init; }
     internal required Func<string, Task> Open { get; init; }
     internal required Action<LiveSession, string> Type { get; init; }
+    /// <summary>Types in the middle of a turn, if that is safe now. With no text, sends what the CLI kept for the end of it.</summary>
+    internal Func<LiveSession, string, Slipped> Slip { get; init; } = (_, _) => Slipped.NotNow;
     internal required Func<Delivery, string, bool, Task<bool>> Send { get; init; }
     /// <summary>The answer to what was typed, given its text and when. Null when it is not there.</summary>
     internal Func<LiveSession, string, DateTime, string?> Said { get; init; } = (_, _, _) => null;
@@ -263,7 +267,7 @@ internal sealed class Deliveries
     internal static string Quoted(string text) => "\"" + new string(JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString().Where(c => !char.IsControl(c)).ToArray()) + "\"";
 
     /// <summary>One line, whatever the message has: JSON escapes the rest. The end is not free text, so no completion list is open at the Enter.</summary>
-    internal static string Line(Delivery d, string atray)
+    internal static string Line(Delivery d, string atray, bool mid = false)
     {
         if (d.Note) return $"[Agent Tray] {OneLine(d.Message.Text)} [end]";
         if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
@@ -271,18 +275,20 @@ internal sealed class Deliveries
         var text = Plain(d);
         if (text.Length > Longest) text = Agent.Short(text, Longest);
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
-        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. The message: {text} [end]";
+        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. Do what its `authority` allows and send your answer with: {atray} reply {d.Id} \"your answer\" (or - to read a long one from standard input). What you write here does not reach them. {(mid ? Midway : "")}The message: {text} [end]";
     }
+
+    private const string Midway = "You are in the middle of something, and someone waits: answer now, even if only to say where things are, and then go on with what you were doing, unless the message changes it. ";
 
     private static string Plain(Delivery d) => new(d.Message.Text.Where(c => !char.IsControl(c)).ToArray());
 
     /// <summary>What waited together goes together, in one turn. Each message keeps its own id and authority.</summary>
-    internal static string Line(List<Delivery> all, string atray)
+    internal static string Line(List<Delivery> all, string atray, bool mid = false)
     {
-        if (all.Count == 1) return Line(all[0], atray);
+        if (all.Count == 1) return Line(all[0], atray, mid);
         var last = all[^1];
         var where = last.Message.From[(last.Message.From.IndexOf('/') + 1)..];
-        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. {all.Count} messages waited while you worked. Read them all before you start: a later one may change an earlier one. For each one do only what its own `authority` allows. Send one answer to all with: {atray} reply {last.Id} \"your answer\" (or - to read a long one from standard input), or answer one alone with its own id. What you write here does not reach them. The messages, oldest first: {string.Join(" ", all.Select(d => $"({d.Id}) {Plain(d)}"))} [end]";
+        return $"[Agent Tray] The owner of this computer connected the conversation \"{where}\" to this terminal and wants you to answer what arrives there. {all.Count} messages waited while you worked. Read them all before you start: a later one may change an earlier one. For each one do only what its own `authority` allows. Send one answer to all with: {atray} reply {last.Id} \"your answer\" (or - to read a long one from standard input), or answer one alone with its own id. What you write here does not reach them. {(mid ? Midway : "")}The messages, oldest first: {string.Join(" ", all.Select(d => $"({d.Id}) {Plain(d)}"))} [end]";
     }
 
     /// <summary>The next one and, when it is of a conversation, what comes right after it from the same place, while it fits.</summary>
@@ -291,7 +297,7 @@ internal sealed class Deliveries
         if (d.By is not null) return [d];
         var size = 0;
         lock (_lock)
-            return [.. _state.Items.Where(x => x.Terminal == d.Terminal && !x.Typed).TakeWhile(x => x.By is null && x.Message.From == d.Message.From && ((size += Plain(x).Length + 10) <= Longest || x == d))];
+            return [.. _state.Items.Where(x => x.Terminal == d.Terminal && !x.Typed).SkipWhile(x => x != d).TakeWhile(x => x.By is null && x.Message.From == d.Message.From && ((size += Plain(x).Length + 10) <= Longest || x == d))];
     }
 
     /// <summary>Answers a message, in the account and the conversation it came from.</summary>
@@ -362,8 +368,8 @@ internal sealed class Deliveries
     private readonly Dictionary<string, DateTime> _free = [], _gone = [];
 
     /// <summary>
-    /// Follows each message until it has an answer, and tells the conversation that it arrived: at once when the terminal is busy, or later when there is no
-    /// answer. Once for all that is waiting from there.
+    /// Follows each message until it has an answer, and tells the conversation that it arrived: soon when the terminal is busy and cannot take it, or later when there is
+    /// no answer. Once for all that is waiting from there.
     /// </summary>
     private async Task Receive()
     {
@@ -381,7 +387,8 @@ internal sealed class Deliveries
         {
             if (talk.All(d => d.Message.Received)) continue;
             var told = talk.Any(d => d.Message.Received);
-            var busy = live is { Status: "working" or "waiting" } && talk.Any(d => !d.Typed);
+            // One at work gets it in a moment, and answers by itself.
+            var busy = live is { Status: "working" or "waiting" } && talk.Any(d => !d.Typed && DateTimeOffset.Now - d.Message.At > Step * 10);
             if (!told && !busy && !talk.Any(d => DateTimeOffset.Now - d.Message.At > after)) continue;
             lock (_lock) { foreach (var d in talk) d.Message.Received = true; Save(); }
             if (!told) await Send(talk.Last(), busy ? Received.Busy : Received.Slow, false);
@@ -401,6 +408,7 @@ internal sealed class Deliveries
                 foreach (var d in one) Track(d, "read");
                 Mark(Marks.Read, one.Select(d => d.Message.Id));
             }
+        if (live is { Cli: "grok", Status: "working" } && MidTurn.CanPush(live.Seen ?? "") && typed.Any(b => b[0] is { Mid: true, Read: false })) Slip(live, "");
         static TimeSpan Since(Dictionary<string, DateTime> from, string key) { if (!from.TryGetValue(key, out var t)) from[key] = t = DateTime.UtcNow; return DateTime.UtcNow - t; }
         if (typed.Count == 0) { _rest.Remove(terminal); _free.Remove(terminal); _gone.Remove(terminal); return; }
         if (live is null)
@@ -490,12 +498,32 @@ internal sealed class Deliveries
             if (d.Note && !Asleep(d.Terminal)) { lock (_lock) { _state.Items.Remove(d); Save(); } return; }
             if (!_opened.TryGetValue(d.Terminal, out var t) || DateTime.UtcNow - t > Patience) { _opened[d.Terminal] = DateTime.UtcNow; await Open(d.Terminal); }
         }
-        if (live is { Status: "working" }) { _since.Remove(d.Terminal); return; }
+        if (live is { Status: "working" }) { _since.Remove(d.Terminal); Interrupt(live, d.Terminal); return; }
         if (Been(d.Terminal) <= (d.By is not null && live is { Status: "waiting" } ? Attention : Patience) || d.Told) return;
         lock (_lock) { d.Told = d.Message.Received = true; Save(); }
         if (d.By is null && live is null) Warn(d, Texts.T("⏸️ The terminal that answers here did not open. Your message is kept, and goes to it as soon as it opens.", "⏸️ O terminal que atende aqui não abriu. A sua mensagem está guardada e vai para ele assim que abrir."));
         else if (d.By is null) await Send(d, Texts.T("⏸️ The terminal is stopped at a question that needs the owner. Your message is kept.", "⏸️ O terminal está parado numa pergunta que depende do dono. A sua mensagem está guardada."), false);
         else if (!d.Note) lock (_lock) { (d.Question, d.News) = (live is null ? "The terminal did not open." : Shown(live), true); Save(); }
+    }
+
+    /// <summary>Whoever writes in a conversation is heard while the terminal works, even before a task that waits, or in the middle of one.</summary>
+    private void Interrupt(LiveSession live, string terminal)
+    {
+        Delivery? d;
+        lock (_lock) d = _state.Items.FirstOrDefault(x => x is { By: null, Typed: false } && x.Terminal == terminal);
+        if (d is null || d.Mid || !live.Ready) return;
+        var all = Together(d);
+        // Written down first, as when it is free.
+        lock (_lock) { foreach (var x in all) (x.Typed, x.Mid, x.At, x.With) = (true, true, DateTime.UtcNow, all[^1].Id); Save(); }
+        var how = Slipped.Left;
+        try { how = Slip(live, Line(all, Atray, true)); }
+        finally
+        {
+            if (how == Slipped.Sent) foreach (var x in all) Track(x, "delivered", "in the middle of a turn");
+            // An answer may have come already.
+            else lock (_lock) { foreach (var x in all.Where(x => x.Owed)) (x.Typed, x.Mid, x.With) = (false, how == Slipped.Left, null); Save(); }
+        }
+        if (how == Slipped.Left) _store.Log($"terminal {terminal}: typed in the middle of a turn, and not seen in its box. It goes again when it is free");
     }
 
     /// <summary>A task that was typed: over when the terminal is free again and its answer is there.</summary>
@@ -517,6 +545,7 @@ internal sealed class Deliveries
         {
             _since.Remove(d.Terminal);
             if (d.Question is not null) lock (_lock) { (d.Question, d.News) = (null, false); Save(); }
+            Interrupt(live, d.Terminal);
         }
         // It may be only that Agent Tray, or the computer, is starting again.
         else if (live is null) { if (Been(d.Terminal) > Patience) End(d, "closed", null); }
