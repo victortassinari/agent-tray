@@ -137,8 +137,13 @@ What asks:
   minutes, within its own time limit. What the `auto` reviewer blocks by itself stays blocked. An agent that is only talking (`read`, or a customer service agent)
   never asks.
 
-What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. If the request does not fit the terminal, from the phone it can only be
-denied. Everybody in that conversation reads the requests.
+What looks like a password, a key or a personal document is hidden, and of a file only the name is sent. Everybody in that conversation reads the requests.
+
+A request with a hidden part, even if it is really a password, or one that does not fit, cannot be approved by message. The content of a file does not count as one:
+
+- **From a terminal**, the phone can only deny it. To approve, see it on the computer.
+- **From an agent**, there is no screen to see it on, so it is refused at once. The message only tells you, with nothing to answer, and the agent is told why: it
+  can ask again without the password in the command.
 
 Not on macOS terminals, which only warn, nor in the terminals of other CLIs, which only warn while they work on a [task](orchestrating.md), nor of another computer.
 
