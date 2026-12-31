@@ -30,23 +30,32 @@ public sealed partial class Hub
                 if (_live.Any(l => !all.ContainsKey(l.Pid)) || !_live.Any(l => above.Contains(l.Pid))) _live = _terminals.Scan();
                 found.AddRange(_live.Where(l => above.Contains(l.Pid)).Select(l => Of(IdOf(l), l)));
             }
-            if (r.FromAgent is { Length: > 0 } agent && !found.Any(c => c.Who == "agent:" + agent)) found.Add(_agents.TryGetValue(agent, out var a) ? Of(a) : new("agent:" + agent, agent, Permissions.Safe, "", true, null));
+            if (r.FromAgent is { Length: > 0 } agent && !found.Any(c => c.Who == "agent:" + agent)) found.Add(_agents.TryGetValue(agent, out var a) ? Of(a) : new("agent:" + agent, Plain(agent), Permissions.Safe, "", true, null));
             if (r.FromTerminal is { Length: > 0 } id) found.Add(Of(id, LiveBy(id)));
         }
         return found.Count == 0 ? null : found.Aggregate(found[0], (a, b) => a with { Permission = Permissions.Rank(b.Permission) < Permissions.Rank(a.Permission) ? b.Permission : a.Permission, Talks = a.Talks || b.Talks });
     }
 
-    private static Caller Of(Agent a, AgentRun now) => new("agent:" + a.Id, a.Config.Name, now.Permission, a.Config.Group, now.Talks, now.For);
+    private static Caller Of(Agent a, AgentRun now) => new("agent:" + a.Id, Plain(a.Config.Name), now.Permission, a.Config.Group, now.Talks, now.For);
 
     /// <summary>With more than one conversation at work it is not known which one asks, so it is taken for the one that may do less.</summary>
     private static Caller Of(Agent a) => a.Runs.OrderBy(r => !r.Talks).ThenBy(r => Permissions.Rank(r.Permission)).ToList() is [var now, ..] ? Of(a, now)
-        : new("agent:" + a.Id, a.Config.Name, a.Reach, a.Config.Group, a.Serves, null);
+        : new("agent:" + a.Id, Plain(a.Config.Name), a.Reach, a.Config.Group, a.Serves, null);
 
     private Caller Of(string id, LiveSession? l)
     {
         var s = l is null ? _saved.FirstOrDefault(x => x.Id == id) : AsSaved(l);
-        return new("terminal:" + id, s?.Name is { Length: > 0 } n ? n : id, l is null ? Permissions.Safe : PermissionOf(l.Args), s is null ? "" : Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), false, null);
+        return new("terminal:" + id, s?.Name is { Length: > 0 } n ? Plain(n) : id, l is null ? Permissions.Safe : PermissionOf(l.Args), s is null ? "" : Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), false, null);
     }
+
+    /// <summary>A name goes in the middle of what Agent Tray itself says, so it cannot have what would end that and begin something else.</summary>
+    private static string Plain(string name) => Agent.Short(new(name.Where(c => !char.IsControl(c) && c is not ('"' or '[' or ']')).ToArray()), 60);
+
+    private static string KindOf(Caller by) => by.Who.StartsWith("agent:") ? "agent" : "terminal";
+
+    /// <summary>What an agent or a terminal asks of an agent. Who asks comes from the caller; what it wrote is between quotes, so that it cannot pass for the owner nor for Agent Tray.</summary>
+    private static string Asked(Caller by, string text) =>
+        $"[Agent Tray] Request from {Deliveries.Quoted(by.Name)} ({KindOf(by)}, permission {by.Permission}), who works for the owner of this computer and is not the owner: {Deliveries.Quoted(text)} [end]";
 
     private static string IdOf(LiveSession l) => l.TrayId ?? $"p{l.Pid}";
 

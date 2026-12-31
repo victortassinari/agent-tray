@@ -270,6 +270,8 @@ public sealed class QueuedMessage
     internal bool Held { get; set; }
     public bool Reply { get; set; }
     public bool Voice { get; set; }
+    /// <summary>The agent or terminal that asked for it. Null: a person did, here or in a conversation.</summary>
+    public string? By { get; set; }
     public DateTimeOffset At { get; set; }
 }
 

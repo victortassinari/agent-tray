@@ -47,7 +47,9 @@ You can use the same commands. What you send is typed as you wrote it, without t
 
 - An agent for [customer service](creating-agents.md#customer-service), or one that is only talking, can do none of this.
 - Up to 8 terminals open at a time for each one.
-- `atray ask` to another agent stays free, whatever its permission: that agent follows its own rules.
+- `atray ask` to another agent stays free, whatever its permission: that agent follows its own rules. It reads who asks, with what permission, and what was asked between
+  quotes: `[Agent Tray] Request from "Lead" (agent, permission auto), who works for the owner of this computer and is not the owner: "..." [end]`. What you ask, in the
+  window or in your own command line, goes as you wrote it.
 
 This keeps an agent within what you gave it. It is not a wall: a CLI with permission to run any command runs as your user.
 

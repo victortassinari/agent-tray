@@ -707,7 +707,7 @@ public sealed partial class Hub : IDisposable
             }
             case "ask":
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
-                AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = r.Text, At = DateTimeOffset.Now });
+                AgentOf(r.Id!).Ask(new() { Id = Guid.NewGuid().ToString("N"), Text = by is null ? r.Text : Asked(by, r.Text), By = by is null ? null : $"{by.Name} ({KindOf(by)})", At = DateTimeOffset.Now });
                 return new();
             case "stop": AgentOf(r.Id!).Stop(); return new();
             case "new-conversation": AgentOf(r.Id!).NewConversation(); return new();
