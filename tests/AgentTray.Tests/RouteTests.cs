@@ -684,6 +684,14 @@ public sealed class RouteTests : IDisposable
     }
 
     [Fact]
+    public void The_log_keeps_every_line_when_many_write_at_once()
+    {
+        Parallel.For(0, 200, new() { MaxDegreeOfParallelism = 8 }, i => _store.Log($"line {i}."));
+        var log = File.ReadAllText(_store.PathOf("agent-tray.log"));
+        Assert.All(Enumerable.Range(0, 200), i => Assert.Contains($"line {i}.", log));
+    }
+
+    [Fact]
     public async Task After_a_restart_what_was_cut_goes_on_before_its_task_is_followed()
     {
         var (took, live, typed, told) = ((bool?)false, (LiveSession?)Idle, new List<string>(), new List<Delivery>());

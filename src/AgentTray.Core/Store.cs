@@ -72,15 +72,23 @@ public sealed class Store
         return r.ReadToEnd();
     }
 
+    private static readonly Lock Logging = new();
+
+    /// <summary>Several parts write at the same time, and so may another process: it tries again for a moment, so as not to lose the line.</summary>
     public void Log(string message)
     {
-        try
-        {
-            var path = PathOf("agent-tray.log");
-            if (File.Exists(path) && new FileInfo(path).Length > 1_000_000) File.Move(path, path + ".old", true);
-            File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}");
-        }
-        catch (IOException) { /* the log never stops the work */ }
+        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}";
+        lock (Logging)
+            for (var tries = 1; ; tries++)
+                try
+                {
+                    var path = PathOf("agent-tray.log");
+                    if (File.Exists(path) && new FileInfo(path).Length > 1_000_000) File.Move(path, path + ".old", true);
+                    File.AppendAllText(path, line);
+                    return;
+                }
+                catch (IOException) when (tries < 10) { Thread.Sleep(5); }
+                catch (IOException) { return; /* the log never stops the work */ }
     }
 
     /// <summary>A name that works as a folder: lowercase letters without accents, digits and hyphens.</summary>
