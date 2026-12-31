@@ -46,7 +46,10 @@ public sealed class Terminals(Store store)
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "sessions");
 
     /// <summary>Every CLI session with a person in front of it. Details of a process are read once; later rounds cost one snapshot.</summary>
-    public List<LiveSession> Scan()
+    public List<LiveSession> Scan() { lock (_known) return Looked(); }
+
+    /// <summary>One at a time: the watch, a request and the return after a restart all ask, and what was learned is shared.</summary>
+    private List<LiveSession> Looked()
     {
         var all = Desktop.Current.Processes();
         foreach (var gone in _known.Keys.Where(p => !all.ContainsKey(p)).ToList()) _known.Remove(gone);
@@ -144,7 +147,7 @@ public sealed class Terminals(Store store)
     }
 
     private readonly Answers _answers = new();
-    internal void Settle(List<LiveSession> live) => _conversations.Settle(live, (cli, id) => _answers.Last(cli, id, null));
+    internal void Settle(List<LiveSession> live) { lock (_known) _conversations.Settle(live, (cli, id) => _answers.Last(cli, id, null)); }
 
     // ---------------------------------------------------------------- opening
 

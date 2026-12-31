@@ -288,7 +288,8 @@ public sealed partial class Hub : IDisposable
             var used = new HashSet<string>();
             foreach (var s in list.OrderBy(s => s.Host is not null)) // the network takes longer than the rest
             {
-                lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; }
+                try { lock (_lock) { _live = _terminals.Scan(); if (_live.Any(l => IsOpen(s, l))) continue; } }
+                catch (Exception e) { _store.Log($"restore {s.Name}: {e.Message}"); } // what cannot be seen does not keep the others from coming back
                 // Without an id, only "the last conversation of this folder" can be resumed: once per folder.
                 var resume = s.SessionId is not null || s.Blank || used.Add($"{s.Cli}|{s.Folder}".ToLowerInvariant());
                 if (!resume) { failed[s.Id] = Texts.T("Another one of the same folder has the last conversation.", "Outro da mesma pasta ficou com a última conversa."); continue; }

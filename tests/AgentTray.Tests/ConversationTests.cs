@@ -184,6 +184,13 @@ public sealed class ConversationTests : IDisposable
     }
 
     [Fact]
+    public async Task Several_looks_at_the_terminals_at_the_same_time_do_not_break_each_other()
+    {
+        var terminals = new Terminals(new Store(Path.Combine(_home, "tray")));
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => { for (var i = 0; i < 10; i++) terminals.Settle(terminals.Scan()); })));
+    }
+
+    [Fact]
     public void One_that_asked_for_the_last_conversation_and_said_nothing_yet_is_in_it()
     {
         Codex(Thread(A, -90, -30), Thread(B, -80, -60));
