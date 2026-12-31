@@ -204,6 +204,7 @@ public sealed class ChoiceTests : IDisposable
     {
         var q = ScreenChoice.Keys(Form(more, mark))!;
         Assert.Equal([true, false, false, false, true], q.Options.Select(o => o.Types));
+        if (more.Contains("lines)")) return; // who asked knows whether the rest was shown: What_a_form_cuts_comes_from_the_record
         Assert.False(ScreenChoice.Answer(() => Form(more, mark), _ => { }, () => { }, () => { }, q.Print, 1, 1, key: _ => Assert.Fail("confirmed")));
     }
 
@@ -233,7 +234,7 @@ public sealed class ChoiceTests : IDisposable
         foreach (var f in new[] { rules, other, far }) File.WriteAllText(f, "x");
         int? Of(string screen, string? folder = null) => OwnImports.Option(ScreenChoice.Read(screen), own, folder ?? work);
         Assert.Equal(2, Of(Importing(rules)));
-        Assert.Equal(2, Of(Importing(rules[..^5], rules[^5..]))); // it went on in the next line
+        Assert.Null(Of(Importing(rules[..^14] + "…" + rules[^9..]))); // the screen was too narrow for it
         Assert.Null(Of(Importing(far)));
         Assert.Null(Of(Importing(other)));
         Assert.Null(Of(Importing(rules, far)));
@@ -254,6 +255,22 @@ public sealed class ChoiceTests : IDisposable
     }
 
     // ---------------------------------------------------------------- from the phone
+
+    [Theory, InlineData("mail", 1, true), InlineData("other", 1, false), InlineData("mail", 2, false)]
+    public async Task What_a_form_cuts_comes_from_the_record(string server, int calls, bool confirms)
+    {
+        List<int> pressed = [];
+        var input = JsonDocument.Parse("""{"to":"a@b.example","body":"all of the letter"}""").RootElement;
+        var a = Make(Form("\n  … (+18 more lines)"), o => { pressed.Add(o); return true; }, null, [.. Enumerable.Range(0, calls).Select(i => new PendingCall($"mcp__{server}__send_message", input, $"c{i}"))]);
+        await a.Watch([Stopped()]);
+        lock (_said) Assert.Equal(confirms, _said.Any(s => s.Text.Contains("all of the letter")));
+        Assert.True(a.Take(Message(Last.Project.Split(' ')[^1] + " 1")));
+        var before = Said;
+        await Until(() => Said > before || pressed.Count > 0);
+        Assert.Equal(confirms ? [1] : [], pressed);
+        Assert.Null(ScreenChoice.Read(Form()));
+        Assert.True(ScreenChoice.Keys(Form("\n  ↓ 3 more"), known: true)!.Options[0].Types);
+    }
 
     [Fact]
     public async Task A_form_comes_again_after_each_key()
@@ -285,8 +302,9 @@ public sealed class ChoiceTests : IDisposable
     private static async Task Until(Func<bool> done) { for (var i = 0; i < 500 && !done(); i++) await Task.Delay(10, TestContext.Current.CancellationToken); Assert.True(done()); }
     private int Said { get { lock (_said) return _said.Count; } }
 
-    private Approvals Make(string screen, Func<int, bool> choose, Func<string, bool>? takes = null) => new(_store)
+    private Approvals Make(string screen, Func<int, bool> choose, Func<string, bool>? takes = null, params PendingCall[] calls) => new(_store)
     {
+        Calls = _ => [.. calls],
         Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Screen = _ => screen, Look = l => l,
         Send = (project, _, text, _) => { if (takes?.Invoke(text) == false) return Task.FromResult(Handover.Refused); lock (_said) _said.Add((project, text)); return Task.FromResult(Handover.Sent); },
         Press = (_, _, _) => { Assert.Fail("a yes or no"); return false; }, Choose = (_, _, option) => choose(option),

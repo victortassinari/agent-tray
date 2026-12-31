@@ -307,7 +307,15 @@ internal sealed partial class Approvals(Store store)
                 var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
                 var seen = q?.Print ?? c?.Print;
                 // One that is answered key by key is not told again by itself: something on it may move.
-                if (q is null && c is null && s.Told is null) c = ScreenChoice.Keys(screen, l.Cli);
+                PendingCall? behind = null;
+                if (q is null && c is null && s.Told is null && (c = ScreenChoice.Keys(screen, l.Cli)) is not null && Waiting(l) is [var only] && only.Tool.Split("__") is ["mcp", var server, ..] && c.Text.Contains($"“{server}”"))
+                    try
+                    {
+                        // The form of a server shows only the beginning of what it would do. The record has all of it.
+                        c = ScreenChoice.Keys(screen, l.Cli, true)! with { Text = $"{c.Text}\n\n{Questions.Describe(only.Tool, only.Input)}" };
+                        behind = only;
+                    }
+                    catch (InvalidOperationException) { }
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
                 (s.Open, s.Failed) = (null, null);
@@ -317,7 +325,7 @@ internal sealed partial class Approvals(Store store)
                     if (c is not null)
                     {
                         var (at, print) = (s.At, c.Print);
-                        string? call = null;
+                        var call = behind?.Id;
                         if (c is { Whole: false } or { Kind: ChoiceKind.Ask } && Pending.Of(c, Waiting(l)) is { } full) (c, call) = (c with { Text = full.Text, Whole = true }, full.Id);
                         // What was shown from the record is still what waits.
                         bool Same() => Look(l) is { Status: "waiting" } now && now.StatusAt == at && (call is null || Waiting(l).Any(p => p.Id == call));

@@ -16,13 +16,8 @@ internal static class OwnImports
         var lines = c.Text.Split('\n', Secrets.Broken).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
         int from = lines.IndexOf("External imports:"), to = lines.FindIndex(l => l.StartsWith("Important: "));
         if (lines.FirstOrDefault() != Asks || from < 0 || to <= from + 1) return null;
-        // A long path goes on in the next line, and it may have been cut at a space.
-        List<string> files = [];
-        foreach (var l in lines[(from + 1)..to])
-            if (Path.IsPathFullyQualified(l)) files.Add(l);
-            else if (files.Count == 0) return null;
-            else files[^1] = File.Exists(files[^1] + l) ? files[^1] + l : files[^1] + " " + l;
-        if (!files.All(f => Rules(own, f))) return null;
+        // One that does not fit has "…" in the middle: it could be of another place.
+        if (!lines[(from + 1)..to].All(f => Path.IsPathFullyQualified(f) && Rules(own, f))) return null;
         var yes = c.Options.FindIndex(o => o is { Label: Allow, Types: false, Lasts: false });
         return yes < 0 ? null : yes + 1;
     }

@@ -176,9 +176,9 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     /// <summary>
     /// A question of Claude Code that is not a list that is known, as the form of a server: the owner sees the screen and says which key to press, and then sees it
     /// again. What confirms is only there when all of it is on the screen and it is marked where it is, and never for a permission, the trust in a folder or a sign in. Null when the screen does not
-    /// say that it waits for a key. It is not for saying whether a terminal waits: <see cref="Read"/> is.
+    /// say that it waits for a key. <paramref name="known"/>: what the screen cuts is shown from the record, so only the marked line has to be whole, and the list of the form. It is not for saying whether a terminal waits: <see cref="Read"/> is.
     /// </summary>
-    public static ScreenChoice? Keys(string screen, string cli = "claude")
+    public static ScreenChoice? Keys(string screen, string cli = "claude", bool known = false)
     {
         if (cli != "claude" || Read(screen) is not null || ScreenQuestion.Read(screen) is not null) return null;
         var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
@@ -187,7 +187,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
         if (!body.Any(Keyed().IsMatch)) return null;
         var text = Blank().Replace(string.Join('\n', body.Select(l => Secrets.Unmarked(l))), "\n\n").TrimEnd();
         var marked = body.Where(l => l.TrimStart().StartsWith('❯')).ToList();
-        var seen = top >= 0 && !body.Any(Unseen().IsMatch);
+        var seen = top >= 0 && !(known ? marked : body).Any(Unseen().IsMatch) && !body.Any(l => More().IsMatch(l));
         var confirms = seen && marked.Count == 1 && !body.Any(l => Permission().IsMatch(l) || Delicate().IsMatch(l)) && !marked.Any(l => new ChoiceOption(l, "", false).Marked().Lasts);
         List<ChoiceOption> options = [new("Enter", "", !confirms), new("↑", "", false), new("↓", "", false), new("→", "", false), new(Texts.T("Space", "Espaço"), "", !confirms)];
         return new(text, options, true, 0, Texts.T("leave it", "sair"), PrintOf("keys\n" + text)) { Kind = ChoiceKind.Keys };
@@ -199,7 +199,8 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     /// </summary>
     public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200, string cli = "claude", Action<string>? key = null)
     {
-        if (Keys(screen(), cli) is { } raw && raw.Print == print)
+        // Whether what was cut was shown is known by who asked.
+        if (Keys(screen(), cli, true) is { } raw && raw.Print == print)
         {
             if (option < 0 || option > raw.Options.Count || option > 0 && (raw.Options[option - 1].Types || key is null)) return false;
             if (option == 0) escape(); else key!(Pressed[option - 1]);
