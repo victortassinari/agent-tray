@@ -22,6 +22,9 @@ jobs:
       - run: dotnet build --nologo
       - run: dotnet run --project tests/AgentTray.Tests --no-build
       - run: dotnet run --project tests/AgentTray.Window.Tests --no-build
+      - name: Install, update and uninstall on Windows
+        if: runner.os == 'Windows'
+        run: tests/smoke/install.ps1
       - name: Package
         if: runner.os != 'Windows'
         run: scripts/package.sh ${{ runner.os == 'macOS' && 'osx-arm64' || 'linux-x64' }}
