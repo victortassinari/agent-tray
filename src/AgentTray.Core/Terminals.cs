@@ -40,7 +40,7 @@ public sealed class LiveSession
 public sealed class Terminals(Store store)
 {
     private readonly Dictionary<int, (DateTime Started, LiveSession? Session)> _known = [];
-    private readonly Dictionary<string, nint> _windows = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, nint> _windows = []; // the watch, the requests and what waits all look for windows, at the same time
     private readonly Conversations _conversations = new();
     private readonly string _claude = Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "sessions");
@@ -237,7 +237,7 @@ public sealed class Terminals(Store store)
     {
         // On macOS the first one seen may be an empty window that Terminal brought back; there, the list itself is kept for a moment.
         if (!OperatingSystem.IsMacOS() && _windows.TryGetValue(id, out var h) && Desktop.Current.IsWindow(h)) return h;
-        _windows.Remove(id);
+        _windows.TryRemove(id, out _);
         var w = Desktop.Current.FindTerminal(Mark(id));
         return w == 0 ? 0 : _windows[id] = w;
     }
