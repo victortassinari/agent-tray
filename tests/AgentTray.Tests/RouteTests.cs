@@ -31,7 +31,7 @@ public sealed class RouteTests : IDisposable
     [Theory]
     [InlineData("work", "owner", false, "helper")]
     [InlineData("ana", "read", false, "ana")]
-    [InlineData("work", null, false, null)] // forwarded, or nobody knows who
+    [InlineData("work", null, false, null)] // nobody knows who
     [InlineData("work-bot", "owner", false, null)] // another account
     [InlineData("guest-1", "guest", false, "front")]
     [InlineData("work", "guest", false, "front")] // a stranger never enters by the door of someone else
@@ -266,7 +266,7 @@ public sealed class RouteTests : IDisposable
         await box.Keep(Quoting("m7", "home", null));
         await box.Keep(Quoting("m8", "radar", null, authority: null, more: ",\"forwarded\":true"));
         await box.Keep(Quoting("m9", "radar", null, authority: null, more: ",\"courier_note\":true"));
-        Assert.Equal([(Notices.OnlyOrders, false), (Notices.Off("Sleeper"), false), (Notices.Gone, false), (Notices.Nobody, true), (Notices.Forwarded, false), (Notices.Unreadable, false)], told);
+        Assert.Equal([(Notices.OnlyOrders, false), (Notices.Off("Sleeper"), false), (Notices.Gone, false), (Notices.Nobody, true), (Notices.Uncertain, false), (Notices.Unreadable, false)], told);
         await box.Keep(Quoting("m10", "home", null, authority: "guest")); // a stranger is not told, but it is in the log
         Assert.True(await box.Keep("{"));
         Assert.Equal(6, told.Count);

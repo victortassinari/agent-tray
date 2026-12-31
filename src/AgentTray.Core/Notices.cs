@@ -61,22 +61,19 @@ internal sealed class Notices
     /// On disk before this returns, or it throws and nothing of it stays here. With <paramref name="anyway"/>, for whoever will not say it again, it goes
     /// out even if it cannot be written now.
     /// </summary>
-    internal void Add(string id, string from, string text, string? unlessRead = null, bool anyway = false, TimeSpan after = default)
+    internal void Add(string id, string from, string text, string? unlessRead = null, bool anyway = false)
     {
         lock (_lock)
         {
             if (_items.Any(n => n.Id == id && n.Text == text)) return;
             var now = DateTime.UtcNow;
-            var n = new Notice { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now + after };
+            var n = new Notice { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now };
             _items.Add(n);
             if (anyway) SaveOrLater();
             else try { Save(); } catch { _items.Remove(n); throw; }
         }
         Wake();
     }
-
-    /// <summary>What was still to be said about these is no longer true.</summary>
-    internal void Drop(IEnumerable<string> ids) { lock (_lock) if (_items.RemoveAll(n => ids.Contains(n.Id)) > 0) SaveOrLater(); }
 
     internal void Wake() { lock (_lock) if (_loop.IsCompleted && (_items.Count > 0 || _unsaved is not null)) _loop = Task.Run(Work); }
 
@@ -148,12 +145,8 @@ internal sealed class Notices
 
     // ---------------------------------------------------------------- what it says
 
-    internal static string Held => Texts.T("📎 I kept what you forwarded, but nobody acts on it alone: the words are of someone else. Write or record here what you want done with it, and it goes along with your message.",
-        "📎 Guardei o que você encaminhou, mas ninguém age só com isso: as palavras são de outra pessoa. Escreva ou grave aqui o que você quer, e o que foi encaminhado vai junto com a sua mensagem.");
-    internal static string Forwarded => Texts.T("⚠️ No agent read this: only the owner can forward a message to an agent. Write what you need in a message of yours.",
-        "⚠️ Nenhum agente leu isto: só o dono pode encaminhar mensagem para um agente. Escreva o que você precisa numa mensagem sua.");
-    internal static string Uncertain => Texts.T("⚠️ No agent read this: I could not confirm who wrote it, which happens with an edited message. Send it again as a new message.",
-        "⚠️ Nenhum agente leu isto: não consegui confirmar quem escreveu, o que acontece com mensagem editada. Mande de novo, como mensagem nova.");
+    internal static string Uncertain => Texts.T("⚠️ No agent read this: I could not confirm who sent it, which happens with an edited message. Send it again as a new message.",
+        "⚠️ Nenhum agente leu isto: não consegui confirmar quem mandou, o que acontece com mensagem editada. Mande de novo, como mensagem nova.");
     internal static string Unreadable => Texts.T("⚠️ This message could not be opened here, so no agent read it. Please send it again.", "⚠️ Não consegui abrir esta mensagem aqui, então nenhum agente leu. Mande de novo, por favor.");
     internal static string Nobody => Texts.T("⚠️ No agent read this message: no agent is connected to this conversation. The owner can connect one in Agent Tray, in Conversations.",
         "⚠️ Nenhum agente leu esta mensagem: não há agente ligado a esta conversa. O dono pode ligar um no Agent Tray, em Conversas.");
