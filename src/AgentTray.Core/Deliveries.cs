@@ -126,28 +126,29 @@ internal sealed class Deliveries
 
     internal int Waiting(string terminal) { lock (_lock) return _state.Items.Count(d => d.Terminal == terminal && !d.Typed); }
 
-    /// <summary>On disk before this returns. False for a message that was already here.</summary>
+    /// <summary>On disk before this returns, or it throws and nothing of it stays here: it can be given again. False for a message that was already here.</summary>
     internal bool Add(string terminal, QueuedMessage m)
     {
         lock (_lock)
         {
             if (_state.Seen.Contains(m.Id)) { _store.Trail.Put(m, "repeated", Prefix + terminal); return false; }
-            _state.Seen.Add(m.Id);
-            if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
-            Put(new() { Terminal = terminal, Message = m, Owed = true });
+            Put(new() { Terminal = terminal, Message = m, Owed = true }, m.Id);
             _store.Trail.Put(m, "queued", Prefix + terminal);
         }
         Wake();
         return true;
     }
 
-    private Delivery Put(Delivery d)
+    private Delivery Put(Delivery d, string? seen = null)
     {
         d.Id = Store.NewId();
-        _state.Items.Add(d);
+        var (items, ids) = (_state.Items, _state.Seen);
         // The last ones stay, for an answer that comes late.
-        foreach (var old in _state.Items.Where(x => x is { Typed: true, Running: false, News: false, Owed: false }).SkipLast(100).ToList()) _state.Items.Remove(old);
-        Save();
+        var old = items.Where(x => x is { Typed: true, Running: false, News: false, Owed: false }).SkipLast(100).ToHashSet();
+        // New lists, so that the ones from before are whole if this cannot be written: a message that is here and not on disk would pass for one that is kept.
+        _state.Items = [.. items.Where(x => !old.Contains(x)), d];
+        if (seen is not null) _state.Seen = [.. ids.TakeLast(199), seen];
+        SaveOr(() => (_state.Items, _state.Seen) = (items, ids));
         return d;
     }
 

@@ -214,6 +214,63 @@ public sealed class SilenceTests : IDisposable
         await Until(() => Disk(file).Trim() == "[]"); // tried, and given up for its age
     }
 
+    [Fact]
+    public void A_message_that_could_not_be_kept_is_taken_when_it_comes_again()
+    {
+        _live = null; // closed: it stays in the queue
+        Store.Write(DeliveriesFile, new DeliveryState { Seen = [.. Enumerable.Range(0, 200).Select(i => $"old{i}")] }, FileJson.Default.DeliveryState); // as many as it remembers
+        var d = Terminal();
+        var agent = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Enabled = false }));
+        var file = _store.PathOf("agents", "helper", "state.json");
+        Block(DeliveriesFile);
+        Block(file);
+        foreach (var refused in new Action[] { () => d.Add("a1b2c3", From("m1")), () => d.Give("a1b2c3", "x", "agent:lead", "Lead", null), () => d.Note("a1b2c3", "x"), () => agent.Ask(From("m1")) })
+            Assert.True(Record.Exception(refused) is IOException or UnauthorizedAccessException);
+        Assert.Equal((0, 0), (d.Waiting("a1b2c3"), agent.Queued));
+        Free(DeliveriesFile);
+        Free(file);
+        Assert.False(d.Add("ffffff", From("old0"))); // what it had seen is still seen
+        Assert.True(d.Add("a1b2c3", From("m1")));
+        Assert.True(agent.Ask(From("m1")));
+        Assert.False(d.Add("a1b2c3", From("m1")));
+        Assert.False(agent.Ask(From("m1")));
+        Assert.Equal((1, 1), (d.Waiting("a1b2c3"), agent.Queued));
+        Assert.Equal("m1", Assert.Single(Store.Read(DeliveriesFile, FileJson.Default.DeliveryState).Items).Message.Id);
+        Assert.Equal(1, new Agent(_store, agent.Folder).Queued);
+    }
+
+    [Fact]
+    public async Task A_notice_that_could_not_be_kept_is_not_here_unless_nobody_would_say_it_again()
+    {
+        var (sent, file) = (new List<string>(), _store.PathOf("notices.json"));
+        var n = new Notices(_store) { Retry = TimeSpan.FromMilliseconds(20), Send = (id, _) => { lock (sent) sent.Add(id); return Task.FromResult(true); } };
+        Block(file);
+        Assert.True(Record.Exception(() => n.Add("m1", "phone/team", "one")) is IOException or UnauthorizedAccessException);
+        n.Add("m2", "phone/team", "two", anyway: true);
+        await Until(() => sent.Count == 1);
+        Free(file);
+        n.Add("m1", "phone/team", "one");
+        await Until(() => sent.Count == 2);
+        Assert.Equal(["m2", "m1"], sent);
+    }
+
+    [Fact]
+    public async Task The_courier_brings_a_message_until_it_or_its_notice_is_kept()
+    {
+        var full = true;
+        var told = 0;
+        var router = new Router("phone", new Courier("", _store), _store, () => [new() { Account = "phone", Conversation = "team", Agent = "x" }], _ => throw new IOException("disk full"), _ => null, (_, _) => { })
+        {
+            Warn = (_, _, _) => { if (full) throw new IOException("disk full"); told++; },
+        };
+        const string line = """{"id":"m1","account":"phone","authority":"owner","conversation":"team","text":"hi"}""";
+        for (var i = 0; i < 5; i++) Assert.False(await router.Keep(line));
+        full = false;
+        Assert.True(await router.Keep(line));
+        Assert.Equal(1, told);
+        Assert.EndsWith("dropped", Steps("m1"));
+    }
+
     /// <summary>On Windows there may be only the one that opens the store.</summary>
     private static bool HasPython()
     {

@@ -124,16 +124,17 @@ public sealed class Agent
             if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
     }
 
-    /// <summary>Queues a request. The queue is on disk before this returns, so a crash loses nothing. Returns false for a repeated id.</summary>
+    /// <summary>Queues a request. The queue is on disk before this returns, so a crash loses nothing; if it cannot be, this throws and it can be asked again. Returns false for a repeated id.</summary>
     public bool Ask(QueuedMessage m)
     {
         lock (_lock)
         {
             if (_state.Seen.Contains(m.Id)) { Track(m, "repeated"); return false; }
-            _state.Seen.Add(m.Id);
-            if (_state.Seen.Count > 200) _state.Seen.RemoveRange(0, _state.Seen.Count - 200);
+            var seen = _state.Seen;
+            _state.Seen = [.. seen.TakeLast(199), m.Id];
             _state.Queue.Add(m);
-            Save();
+            try { Save(); }
+            catch { _state.Seen = seen; _state.Queue.Remove(m); throw; }
             Track(m, "queued");
         }
         Wake();

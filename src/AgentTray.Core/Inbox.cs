@@ -242,8 +242,14 @@ public abstract class Listener(string key, Courier courier, Store store) : IDisp
             var id = Incoming.Read(line) is { } m ? m.Message.Id : "?";
             store.Log($"listener {key}: message {id} was not kept, time {_failed.Times}: {e.Message}");
             if (_failed.Times < 3 && _confirms) return false;
-            store.Trail.Put(id, Incoming.Read(line) is { } x ? $"{x.Account}/{x.Conversation}" : "", "dropped", null, $"it could not be kept: {e.Message}");
-            if (Incoming.Read(line) is { Authority: not null } lost) Warn(lost, Notices.NotDelivered, null);
+            try { if (Incoming.Read(line) is { Authority: not null } lost) Warn(lost, Notices.NotDelivered, null); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                // The disk does not take even the notice: the courier still has the message, and brings it until one of the two is kept.
+                store.LogOnce($"listener {key}: the notice", x);
+                return !_confirms;
+            }
+            store.Trail.Put(id, Incoming.Read(line) is { } y ? $"{y.Account}/{y.Conversation}" : "", "dropped", null, $"it could not be kept: {e.Message}");
             return true;
         }
     }

@@ -45,7 +45,7 @@ public sealed partial class Hub : IDisposable
         _marks = new((state, ids) => new Courier(_settings.CourierFolder, _store).Mark(state, ids), store);
         _deliveries = new(store)
         {
-            Took = _answers.Took, Mark = _marks.Put, Warn = (d, text) => _notices.Add(d.Message.Id, d.Message.From, text),
+            Took = _answers.Took, Mark = _marks.Put, Warn = (d, text) => _notices.Add(d.Message.Id, d.Message.From, text, anyway: true),
             Look = id =>
             {
                 LiveSession? l;
@@ -444,7 +444,7 @@ public sealed partial class Hub : IDisposable
                 a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
                 a.Mark = _marks.Put;
                 a.Pending = _deliveries.Pending;
-                a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text); };
+                a.Warn = (m, text) => { if (!m.Guest) _notices.Add(m.Id, m.From, text, anyway: true); };
                 a.DefaultModel = cli => _settings.Models.GetValueOrDefault(cli);
                 a.Reply = (m, text, voice) => m.From.Length > 0 ? courier.Say(a.Config.Name, a.Id, null, m.Answers ?? m.Id, text, voice)
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice) : Task.FromResult(false);

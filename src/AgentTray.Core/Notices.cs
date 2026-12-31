@@ -50,14 +50,20 @@ internal sealed class Notices
         _items = Store.Read(_file, FileJson.Default.ListNotice);
     }
 
-    internal void Add(string id, string from, string text, string? unlessRead = null)
+    /// <summary>
+    /// On disk before this returns, or it throws and nothing of it stays here. With <paramref name="anyway"/>, for whoever will not say it again, it goes
+    /// out even if it cannot be written now.
+    /// </summary>
+    internal void Add(string id, string from, string text, string? unlessRead = null, bool anyway = false)
     {
         lock (_lock)
         {
             if (_items.Any(n => n.Id == id && n.Text == text)) return;
             var now = DateTime.UtcNow;
-            _items.Add(new() { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now });
-            Save();
+            var n = new Notice { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now };
+            _items.Add(n);
+            if (anyway) SaveOrLater();
+            else try { Save(); } catch { _items.Remove(n); throw; }
         }
         Wake();
     }
