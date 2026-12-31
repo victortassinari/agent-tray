@@ -13,6 +13,8 @@ internal sealed class Approval
 {
     public required string Id { get; init; }
     public required string Who { get; init; }
+    /// <summary>Who is behind what an agent asks for. Empty when it is not known.</summary>
+    public string From { get; init; } = "";
     /// <summary>False when the owner did not see all of it here: nobody says yes to what they did not see.</summary>
     public bool CanAllow { get; set; }
     /// <summary>Since when all of it is in the conversation. Null while its parts go out: a yes to the first one is not a yes to the rest.</summary>
@@ -42,7 +44,7 @@ internal sealed partial class Approvals(Store store)
     internal TimeSpan Grace { get; init; } = TimeSpan.FromSeconds(30);
     /// <summary>How long an agent waits for the answer.</summary>
     internal TimeSpan Patience { get; init; } = TimeSpan.FromMinutes(30);
-    private const int Longest = 4000, Part = 1000;
+    private const int Longest = 4000, Part = 800; // with what goes around it, less than the 1500 of a notice
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Approval> _open = [];
@@ -55,14 +57,15 @@ internal sealed partial class Approvals(Store store)
     private static readonly string[] Yes = ["aprovar", "aprovo", "aprova", "aprove", "aprovado", "approve", "approved", "allow", "sim", "yes", "ok", "pode", "liberar", "libero", "libera"];
     private static readonly string[] No = ["negar", "nego", "nega", "negue", "negado", "recusar", "recuso", "deny", "denied", "nao", "no"];
 
-    private Approval Add(string who, bool canAllow, bool onScreen, Func<bool, Task<string?>> give)
+    private Approval Add(string who, bool canAllow, bool onScreen, Func<bool, Task<string?>> give, string from = "")
     {
+        static string Line(string text, int max) => Agent.Short(Secrets.Hide(Clean(text)).ReplaceLineEndings(" "), max);
         const string letters = "bcdfghjkmnpqrstvwxz";
         lock (_lock)
         {
             string id;
             do id = string.Concat(Enumerable.Range(0, 3).Select(_ => letters[Random.Shared.Next(letters.Length)])) + Random.Shared.Next(2, 10); while (!_used.Add(id));
-            return _open[id] = new() { Id = id, Who = Agent.Short(Secrets.Hide(Clean(who)).ReplaceLineEndings(" "), 80), CanAllow = canAllow, OnScreen = onScreen, Give = give };
+            return _open[id] = new() { Id = id, Who = Line(who, 80), From = Line(from, 100), CanAllow = canAllow, OnScreen = onScreen, Give = give };
         }
     }
 
@@ -91,7 +94,7 @@ internal sealed partial class Approvals(Store store)
         if (tooLong) (body, a.CanAllow) = (Agent.Short(body, Part), false);
         var held = false; // a part of it did not go out, or waits for its time
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
-        var head = Texts.T($"✋ *{a.Who}* needs your approval:", $"✋ *{a.Who}* precisa da sua aprovação:");
+        var head = Texts.T($"✋ *{a.Who}* needs your approval:", $"✋ *{a.Who}* precisa da sua aprovação:") + (a.From.Length > 0 ? Texts.T($"\nAsked by: {a.From}", $"\nQuem pediu: {a.From}") : "");
         string Missing() => a.OnScreen ? Texts.T($"Not all of it went out, so from here it can only be denied: *deny {a.Id}*. To approve, use the computer.", $"Nem tudo saiu, então daqui só dá para negar: *negar {a.Id}*. Para aprovar, use o computador.")
             : Texts.T("It was refused without waiting for you: not all of it could be shown here. The agent was told. There is nothing to answer.", "Foi recusado sem esperar por você: nem tudo pôde aparecer aqui. O agente foi avisado. Não precisa responder.");
         string Foot() => a.CanAllow ? Texts.T($"Answer *approve {a.Id}* or *deny {a.Id}*, or quote this message with yes or no.", $"Responda *aprovar {a.Id}* ou *negar {a.Id}*, ou cite esta mensagem com sim ou não.")
@@ -140,10 +143,10 @@ internal sealed partial class Approvals(Store store)
     }
 
     /// <summary>Waits for the decision about something an agent asked for. Null: the owner said yes. Otherwise, what to tell the agent.</summary>
-    internal async Task<string?> Ask(string who, string what, CancellationToken end)
+    internal async Task<string?> Ask(string who, string what, CancellationToken end, string from = "")
     {
         var decided = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var a = Add(who, true, false, yes => Task.FromResult(decided.TrySetResult(yes) ? null : Gone));
+        var a = Add(who, true, false, yes => Task.FromResult(decided.TrySetResult(yes) ? null : Gone), from);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(end);
         limit.CancelAfter(Patience);
         try

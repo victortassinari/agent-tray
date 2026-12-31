@@ -133,7 +133,8 @@ Choose one conversation where Agent Tray asks you, in **Conversations** or with:
 atray settings approvals phone home    # account, conversation; `atray settings approvals off` turns it off
 ```
 
-When something stops for an approval, a message arrives there with what it wants to do and a short name, like `kfm7`:
+When something stops for an approval, a message arrives there with what it wants to do and a short name, like `kfm7`. For an agent it also says who is behind it: the
+person and the conversation, the agent or terminal that asked, or someone at the computer.
 
 - Answer `approve kfm7` or `deny kfm7`, or quote the message with yes or no. Also in Portuguese: `aprovar`, `negar`, `sim`, `não`. A loose "yes", without the
   name and without quoting, approves nothing and goes to the agent of the conversation as any other message.

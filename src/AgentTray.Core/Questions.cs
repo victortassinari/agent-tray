@@ -13,6 +13,8 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
     private int _turn, _helpers;
     /// <summary>Whether nothing else is to be said to it. Asked right before the input closes, and from then on nothing is.</summary>
     internal Func<bool> Over { get; init; } = () => true;
+    /// <summary>Who is behind what it does now, for the owner to read.</summary>
+    internal Func<string> Origin { get; init; } = () => "";
     /// <summary>Something that it started goes on after its turn: a helper, or a command in the background.</summary>
     public bool Behind => _helpers > 0;
     /// <summary>How long a new turn may take to begin after the last helper ended.</summary>
@@ -69,7 +71,7 @@ internal sealed class Questions(Agent agent, StreamWriter input, Task begun, Can
             if (tool != "AskUserQuestion")
             {
                 agent.Note("info", $"Waiting for approval: {tool}");
-                why = await agent.Approve!(Describe(tool, asked), one.Token);
+                why = await agent.Approve!(Describe(tool, asked), Origin(), one.Token);
                 agent.Note("info", why is null ? $"Approved: {tool}" : $"Not approved: {tool}. {why}");
             }
         }

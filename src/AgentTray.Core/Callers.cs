@@ -157,7 +157,7 @@ public sealed partial class Hub
         var about = d.For;
         a?.Ask(new()
         {
-            Id = d.NewsId, Text = $"[Agent Tray] {head} {Deliveries.Quoted(body)} {foot}", At = DateTimeOffset.Now,
+            Id = d.NewsId, Text = $"[Agent Tray] {head} {Deliveries.Quoted(body)} {foot}", By = $"{Plain(name)} (terminal)", At = DateTimeOffset.Now,
             From = about?.From ?? "", Permission = about?.Permission, Reply = about?.Reply ?? false, Guest = about?.Guest ?? false, Answers = about?.Answers ?? about?.Id,
         });
         Changed?.Invoke();

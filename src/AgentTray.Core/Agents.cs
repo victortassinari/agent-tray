@@ -58,8 +58,8 @@ public sealed class Agent
     public string Doing { get { lock (_lock) return string.Join(" · ", _lanes.Values.Where(l => l.Process is not null).Select(l => l.Doing).Where(d => d.Length > 0).Distinct()); } }
     /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
     public Func<QueuedMessage, string, bool, Task<bool>>? Reply { get; set; }
-    /// <summary>Asks the owner about something it needs approval for. Null when it may, or why not. Not set: whatever needs approval is refused.</summary>
-    internal Func<string, CancellationToken, Task<string?>>? Approve { get; set; }
+    /// <summary>Asks the owner about something it needs approval for: what, and who is behind it. Null when it may, or why not. Not set: whatever needs approval is refused.</summary>
+    internal Func<string, string, CancellationToken, Task<string?>>? Approve { get; set; }
     /// <summary>The model of a CLI when the agent does not choose one.</summary>
     internal Func<string, string?> DefaultModel { get; set; } = _ => null;
     /// <summary>How long someone waits before hearing that the message arrived. Zero: they are never told.</summary>
@@ -493,6 +493,27 @@ public sealed class Agent
         Wake(); // another conversation may have waited for this one to end
     }
 
+    /// <summary>
+    /// Who is behind a request: the person and the conversation, as the courier says them, the agent or terminal that asked, or whoever is at the computer.
+    /// Nothing that the person wrote is used.
+    /// </summary>
+    internal static string Origin(IEnumerable<QueuedMessage> messages) => string.Join("; ", messages.Select(m =>
+    {
+        if (m is { By: null, Reply: false, From: "" }) return Texts.T("someone at the computer", "alguém no computador");
+        var (who, place) = (m.By, m.From);
+        // What Agent Tray puts before the line of the courier has no quote that is not escaped, so this is the first one of the line itself.
+        if (who is null && m.Reply && m.Text.IndexOf("{\"id\"", StringComparison.Ordinal) is var at and >= 0)
+            try
+            {
+                using var j = JsonDocument.Parse(m.Text[at..]);
+                string? Get(string n) => j.RootElement.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+                who = $"{Get("from") ?? "?"} ({Get("authority") ?? "?"})";
+                if (place.Length == 0) place = Get("conversation") ?? "";
+            }
+            catch (JsonException) { /* the conversation is enough */ }
+        return string.Join(", ", new[] { who, place.Length > 0 ? Texts.T($"conversation {place}", $"conversa {place}") : null }.Where(x => x is not null)) is { Length: > 0 } all ? all : Texts.T("its own conversation", "a conversa dele");
+    }).Distinct());
+
     private void Read(List<QueuedMessage> batch)
     {
         foreach (var m in batch) Track(m, "read");
@@ -620,6 +641,7 @@ public sealed class Agent
             }
             var questions = new Questions(this, p.StandardInput, write, ended.Token)
             {
+                Origin = () => { lock (_lock) return Origin(lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages).DefaultIfEmpty(lane.For ?? from)); },
                 Over = () => { lock (_lock) return lane.Closed = !c.Streams || lane.Leaving || lane.Open.Count == 0 && Next(SessionKey(from), lane).Count == 0; },
             };
             lock (_lock) (lane.Send, lane.Closed) = (questions.Send, !c.Streams);

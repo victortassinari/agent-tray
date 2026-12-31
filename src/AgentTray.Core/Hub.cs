@@ -508,7 +508,7 @@ public sealed partial class Hub : IDisposable
                     (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why) }).Start();
             foreach (var a in found.Values)
             {
-                a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, end) => _approvals.Ask(a.Config.Name, what, end);
+                a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, from, end) => _approvals.Ask(a.Config.Name, what, end, from);
                 a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
                 a.Mark = _marks.Put;
                 a.Pending = _deliveries.Pending;
