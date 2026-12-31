@@ -147,7 +147,7 @@ public sealed class NewcomerTests : IDisposable
         return Open();
     }
 
-    private string[] Sent => File.Exists(Path.Combine(Client, "sent.txt")) ? File.ReadAllText(Path.Combine(Client, "sent.txt")).ReplaceLineEndings("\n").Split("\n=====\n", StringSplitOptions.RemoveEmptyEntries) : [];
+    private string[] Sent => File.Exists(Path.Combine(Client, "sent.txt")) ? Store.ReadShared(Path.Combine(Client, "sent.txt")).ReplaceLineEndings("\n").Split("\n=====\n", StringSplitOptions.RemoveEmptyEntries) : [];
     private static async Task Until(Func<bool> done) { for (var i = 0; i < 1000 && !done(); i++) await Task.Delay(20, TestContext.Current.CancellationToken); Assert.True(done()); }
     private static string IdOf(string text) => Regex.Match(text, @"approve ([a-z]{3}\d)").Groups[1].Value;
     private int _n;
