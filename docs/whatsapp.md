@@ -243,7 +243,7 @@ These are only for the `owner`, and only in the conversation of [the approvals](
 | | |
 | --- | --- |
 | `/panel` or `/painel` | who waits for you, who works and for how long, who is free |
-| `/screen shop` or `/tela shop` | the end of the screen of that terminal, without passwords; `/screen shop 60` shows 60 lines, up to 80 |
+| `/screen shop` or `/tela shop` | the end of the screen of that terminal, with what looks like a password hidden; `/screen shop 60` shows 60 lines, up to 80 |
 | `/stop shop` | stops that agent or terminal |
 
 The name may be a part of it, or the id. When it fits more than one, nothing is done and you see the ids.

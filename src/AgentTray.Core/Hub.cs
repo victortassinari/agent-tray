@@ -115,7 +115,11 @@ public sealed partial class Hub : IDisposable
             Where = () => _settings.Approvals, Items = () => View().Items, Requests = () => _approvals.Open, Stop = StopNow,
             Screen = id => Target(id).Live is { } l ? Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) : "",
             TerminalAt = (account, talk) => { lock (_lock) return _settings.Routes.FirstOrDefault(r => r.Account == account && r.Conversation == talk && talk.Length > 0)?.Agent is { } to && to.StartsWith(Deliveries.Prefix) ? to[Deliveries.Prefix.Length..] : null; },
-            Reply = async (m, text) => await new Courier(_settings.CourierFolder, _store).Hand(Texts.T("orders", "comandos"), null, m.Message.Id, text, true),
+            Reply = async (m, text) =>
+            {
+                Task<Handover> Say(string what) => new Courier(_settings.CourierFolder, _store).Hand(Texts.T("orders", "comandos"), null, m.Message.Id, what, true);
+                if (await Say(text) == Handover.Refused) await Say(Texts.T("A part of this is not shown here: it seems to have a password or personal data. See it on the computer.", "Uma parte disto não aparece aqui: parece ter senha ou dado pessoal. Veja no computador."));
+            },
         };
         _inWriting = new(store)
         {
@@ -136,14 +140,27 @@ public sealed partial class Hub : IDisposable
         if (Now() is not { } live) return Texts.T($"💤 {i.Name} is closed.", $"💤 {i.Name} está fechado.");
         if (live.Status == "waiting") return Texts.T($"✋ {i.Name} is stopped at a question, and not working. Answer the question first.", $"✋ {i.Name} está parado numa pergunta, e não trabalhando. Responda a pergunta primeiro.");
         if (live.Status != "working") return Texts.T($"💤 {i.Name} was not doing anything.", $"💤 {i.Name} não estava fazendo nada.");
+        // Nothing of the line is typed meanwhile: it would begin another turn, or be taken for what the CLI gave back to its box.
+        await _deliveries.Halt(i.Id);
+        try { return await Stopping(i, from, live, Now); }
+        finally { _deliveries.Resume(i.Id); }
+    }
+
+    private async Task<string> Stopping(ItemView i, string from, LiveSession live, Func<LiveSession?> now)
+    {
         // Another Esc in one that already stopped does something else, so there is a second one only where the CLI asks for it.
         for (var press = 0; press < (live.Cli == "opencode" ? 2 : 1); press++)
         {
             if (!Desktop.Current.Escape(_terminals.Find(live.TrayId ?? ""), live.Pid, live.Cli)) break;
-            for (var n = 0; n < (live.Cli == "opencode" && press == 0 ? 2 : 16); n++)
+            for (int n = 0, free = 0; n < (live.Cli == "opencode" && press == 0 ? 4 : 16); n++)
             {
                 await Task.Delay(500);
-                if (Now() is { Status: "working" }) continue;
+                var seen = now();
+                if (seen is null) return Texts.T($"💤 {i.Name} closed meanwhile.", $"💤 {i.Name} fechou enquanto isso.");
+                if (seen.Status == "waiting") return Texts.T($"✋ {i.Name} stopped at a question. Answer the question first.", $"✋ {i.Name} parou numa pergunta. Responda a pergunta primeiro.");
+                // Seen twice, and said by the CLI: a screen that is changing looks free.
+                if (seen is not { Ready: true, Status: "idle" }) { free = 0; continue; }
+                if (++free < 2) continue;
                 var dropped = _deliveries.Stopped(i.Id, from);
                 Changed?.Invoke();
                 _store.Log($"terminal {i.Id}: stopped by the owner{(from.Length > 0 ? " from the phone" : "")}");

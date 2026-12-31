@@ -887,7 +887,7 @@ public sealed class Agent
             try { if (JsonSerializer.Deserialize(l, WireJson.Default.ActivityEntry) is { } e) _activity.AddLast(e); } catch (JsonException) { }
     }
 
-    internal static string Short(string s, int max) => s.Length <= max ? s : s[..max].TrimEnd() + "…";
+    internal static string Short(string s, int max) => s.Length <= max ? s : s[..(max > 0 && char.IsHighSurrogate(s[max - 1]) ? max - 1 : max)].TrimEnd() + "…"; // an emoji is not cut in two
 
     // ---------------------------------------------------------------- creating
 

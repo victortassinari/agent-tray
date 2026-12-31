@@ -25,7 +25,7 @@ internal sealed partial class Orders(Store store)
     private readonly Lock _lock = new();
     private readonly Queue<string> _seen = new();
 
-    [GeneratedRegex(@"^/(?<name>[a-z]+)(?:\s+(?<rest>.*))?$", RegexOptions.IgnoreCase | RegexOptions.Singleline)] private static partial Regex Command();
+    [GeneratedRegex(@"^/(?<name>[a-z]+)(?:@\w+)?(?:\s+(?<rest>.*))?$", RegexOptions.IgnoreCase | RegexOptions.Singleline)] private static partial Regex Command();
     [GeneratedRegex(@"^(?<name>.+?)\s+(?<lines>\d{1,3})$")] private static partial Regex WithLines();
 
     private static string? Known(string name) => name.ToLowerInvariant() switch { "painel" or "panel" => "panel", "tela" or "screen" => "screen", "parar" or "stop" => "stop", "status" => "status", _ => null };
@@ -35,12 +35,14 @@ internal sealed partial class Orders(Store store)
     {
         if (m.Authority is not ("owner" or "execute") || Command().Match(m.Words.Trim()) is not { Success: true } said || Known(said.Groups["name"].Value) is not { } order) return false;
         var rest = said.Groups["rest"].Value.Trim();
-        var terminal = rest.Length == 0 ? TerminalAt(m.Account, m.Conversation) : null;
+        var mine = order is "stop" or "status" && rest.Length == 0;
+        var terminal = mine ? TerminalAt(m.Account, m.Conversation) : null;
         // Without a name, these are of the agent of the conversation, which takes them by itself.
-        if (order is "stop" or "status" && rest.Length == 0 && terminal is null) return false;
-        if (order == "status" && rest.Length > 0) return false;
+        if (mine && terminal is null || order == "status" && !mine) return false;
         // An order to an agent of someone who is not the owner is only a message.
-        if (order is "panel" or "screen" or "stop" && terminal is null && m.Authority != "owner") return false;
+        if (!mine && m.Authority != "owner") return false;
+        // In another conversation, and for another program, it is of whoever answers there.
+        if (!mine && (!m.IsFor(Approvals.Signature) || Where() is { Conversation.Length: > 0 } where && (m.Account, m.Conversation) != (where.Account, where.Conversation))) return false;
         lock (_lock)
         {
             // The listener of the account and the one of an agent may both hear it.
@@ -65,10 +67,8 @@ internal sealed partial class Orders(Store store)
             if (m.Authority != "owner") return [Texts.T("Only the owner stops this terminal.", "Só o dono para este terminal.")];
             return [await Stop(its, $"{m.Account}/{m.Conversation}")];
         }
-        if (Where() is not { Conversation.Length: > 0 } where) return [Texts.T("First choose the conversation of the approvals, in Settings: this is only for there, because it shows what is on the computer.",
+        if (Where() is not { Conversation.Length: > 0 }) return [Texts.T("First choose the conversation of the approvals, in Settings: this is only for there, because it shows what is on the computer.",
             "Antes escolha a conversa das aprovações, em Configurações: isto só vale lá, porque mostra o que está no computador.")];
-        if (m.Account != where.Account || m.Conversation != where.Conversation) return [Texts.T("This works only in the conversation of the approvals, because it shows what is on the computer.",
-            "Isto só vale na conversa das aprovações, porque mostra o que está no computador.")];
         var items = Items();
         if (order == "panel") return Courier.Split(Panel(items, Requests(), DateTimeOffset.Now), Part);
         var lines = Lines;
@@ -147,13 +147,37 @@ internal sealed partial class Orders(Store store)
         return [.. parts.Select((p, n) => (n == 0 ? $"🖥️ *{Clean(i.Name)}*: {Say(i)}\n" : "") + Approvals.Block(p))];
     }
 
-    /// <summary>The end of the screen. A line that goes to the edge goes on in the next one: a password cut in two would not be seen as one.</summary>
+    /// <summary>
+    /// The end of the screen. More is hidden here than in other texts, because a screen cuts: a line that goes near the edge may go on in the next one, below its
+    /// margin, and the beginning of a key may have gone up already. All of it is looked at before the cut, since the first line shown may be the end of a password.
+    /// </summary>
     internal static string Joined(string screen, int lines)
     {
-        var all = screen.ReplaceLineEndings("\n").Split('\n').Select(l => Secrets.Unmarked(l.TrimEnd())).ToList();
+        static bool Rule(string l) => l.Trim().All(c => c is '─' or '━' or '╌' or '▔' or '╭' or '╮' or '╰' or '╯' or '│' or ' ');
+        var all = screen.ReplaceLineEndings("\n").Split('\n').Select(l => Secrets.Unmarked(l).TrimEnd(' ', '│', '┃')).Where(l => !Rule(l)).ToList();
+        if (all.Count == 0) return "";
+        // The body of a key, whose first line may not be here any more.
+        var end = all.FindIndex(l => KeyEnd().IsMatch(l));
+        if (end >= 0 && !all.Take(end).Any(l => l.Contains("-----BEGIN"))) for (var i = 0; i <= end; i++) all[i] = Secrets.Hidden.ToString();
+        for (var i = 0; i < all.Count; i++)
+        {
+            var line = all[i].Trim(' ', '│', '┃');
+            if (Body().IsMatch(line) && line.Any(char.IsAsciiLetterUpper) && line.Any(char.IsAsciiLetterLower) || i > 0 && i != end + 1 && all[i - 1] == Secrets.Hidden.ToString() && Tail().IsMatch(line)) all[i] = Secrets.Hidden.ToString();
+        }
+        // What the first line begins with may be the rest of something.
+        if (Rest().Match(all[0]) is { Success: true } rest && rest.Value.Any(char.IsAsciiDigit) && rest.Value.Any(char.IsAsciiLetter)) all[0] = Secrets.Hidden + all[0][rest.Length..];
         var width = all.Max(l => l.Length);
-        // Hidden before the cut, since the first line shown may be the end of a password.
-        var text = Secrets.Hide(string.Concat(all.Select(l => l + (l.Length >= width - 2 && l.Length > 20 ? Secrets.Broken : '\n'))));
-        return string.Join('\n', text.Split('\n').Where(l => l.Trim().Length > 0 && !l.Trim().All(c => c is '─' or '━' or '╌' or '▔')).TakeLast(lines));
+        var text = new System.Text.StringBuilder(all[0]);
+        for (var i = 1; i < all.Count; i++)
+        {
+            var near = all[i - 1].Length >= width * 6 / 10;
+            text.Append(near ? Secrets.Broken : '\n').Append(near ? all[i].TrimStart(' ', '│', '┃') : all[i]);
+        }
+        return string.Join('\n', Secrets.Hide(text.ToString()).Split('\n').Where(l => l.Trim().Length > 0).TakeLast(lines));
     }
+
+    [GeneratedRegex(@"-----END [A-Z ]*PRIVATE KEY")] private static partial Regex KeyEnd();
+    [GeneratedRegex(@"^[A-Za-z0-9+/]{40,}={0,2}$")] private static partial Regex Body();
+    [GeneratedRegex(@"^[A-Za-z0-9+/]+={0,2}$")] private static partial Regex Tail();
+    [GeneratedRegex(@"^[\s│┃]*[^\s│┃]{16,}")] private static partial Regex Rest();
 }

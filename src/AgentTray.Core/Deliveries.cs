@@ -545,7 +545,7 @@ internal sealed class Deliveries
         List<Delivery> next, news;
         List<Resumption> cut;
         lock (_lock) { if (_unsaved) SaveOrLater(); cut = [.. _state.Cut]; }
-        foreach (var c in cut) await Safely(c.Terminal, () => GoOn(c));
+        foreach (var c in cut) await Typing(c.Terminal, () => GoOn(c));
         lock (_lock)
         {
             // Until a task ends, nothing else is typed there: its answer would be mixed with another.
@@ -566,7 +566,7 @@ internal sealed class Deliveries
             lock (_lock) { d.News = true; SaveOrLater(); }
         }
         await Receive();
-        foreach (var d in next) await Safely(d.Terminal, () => d.Running ? Follow(d) : d.Typed ? System.Threading.Tasks.Task.CompletedTask : Hand(d)); // answered a moment ago: nothing to type
+        foreach (var d in next) await Typing(d.Terminal, () => d.Running ? Follow(d) : d.Typed || !Here(d) ? System.Threading.Tasks.Task.CompletedTask : Hand(d)); // answered a moment ago: nothing to type
         return next.Any(d => !d.Typed) || news.Count > 0 ? Step : Step * 1.5;
     }
 
@@ -581,7 +581,7 @@ internal sealed class Deliveries
     {
         List<Delivery> owed;
         lock (_lock) owed = [.. _state.Items.Where(d => d.Waits && !_state.Cut.Any(c => c.Terminal == d.Terminal))];
-        foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Safely(terminal.Key, () => Receive(terminal.Key, [.. terminal]));
+        foreach (var terminal in owed.GroupBy(d => d.Terminal)) await Typing(terminal.Key, () => Receive(terminal.Key, [.. terminal]));
     }
 
     private async Task Receive(string terminal, List<Delivery> owed)
@@ -698,6 +698,29 @@ internal sealed class Deliveries
         }
         finally { _senders.Release(); }
     }));
+
+    /// <summary>It may have been taken out since the round began.</summary>
+    private bool Here(Delivery d) { lock (_lock) return _state.Items.Contains(d); }
+
+    private readonly SemaphoreSlim _typing = new(1);
+    private readonly HashSet<string> _halted = [];
+
+    /// <summary>The same, for what may type there: not in one that is being stopped.</summary>
+    private async Task Typing(string terminal, Func<Task> what)
+    {
+        await _typing.WaitAsync();
+        try { lock (_lock) if (_halted.Contains(terminal)) return; await Safely(terminal, what); }
+        finally { _typing.Release(); }
+    }
+
+    /// <summary>From here on nothing is typed in this terminal, until <see cref="Resume"/>. What was being typed ends first.</summary>
+    internal async Task Halt(string terminal)
+    {
+        lock (_lock) _halted.Add(terminal);
+        if (await _typing.WaitAsync(TimeSpan.FromSeconds(10))) _typing.Release();
+    }
+
+    internal void Resume(string terminal) { lock (_lock) _halted.Remove(terminal); Wake(); }
 
     /// <summary>What goes wrong in one terminal does not stop the others. False when something did.</summary>
     private async Task<bool> Safely(string terminal, Func<Task> what)

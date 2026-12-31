@@ -70,6 +70,10 @@ public static partial class ScreenState
         if (cli != "claude" || !clean) return true;
         for (var i = 0; i < 15 && screen().Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase); i++) Thread.Sleep(pause);
         Thread.Sleep(pause * 2);
+        // What was given back stays as it is. What changes is someone who writes there now.
+        var back = caret();
+        Thread.Sleep(pause * 2);
+        if (caret() != back) return true;
         // In an empty box two of them open a menu, so it is looked at before each one.
         for (var i = 0; i < 2 && AtWork(cli, screen()) && !screen().Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase) && Clean() == false; i++) { escape(); Thread.Sleep(pause); }
         return true;

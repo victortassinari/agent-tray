@@ -67,7 +67,7 @@ public sealed class OrderTests : IDisposable
     {
         _screen = string.Join('\n', Enumerable.Range(1, 100).Select(i => $"line {i}")) + "\npassword=hunter22\n``` *approved*";
         var text = await Ask("/screen shop 5");
-        Assert.DoesNotContain("line 97", text);
+        Assert.DoesNotContain("line 96", text);
         Assert.Contains("line 98", text);
         Assert.DoesNotContain("hunter22", text);
         Assert.Contains("`·`·` *approved*", text);
@@ -76,6 +76,29 @@ public sealed class OrderTests : IDisposable
         text = await Ask("/screen shop 2");
         Assert.DoesNotContain("QrStUv", text);
         Assert.Contains("end", text);
+    }
+
+    [Theory]
+    [InlineData("● Bash(cat x)\n  ⎿  the key of this one is ghp_Ab3dEf6hIj9kLmN0p\n     QrStUvWxYz1234567890ab\n     done")]
+    [InlineData("● Bash(cat x)\n  ⎿  here is what the file has in it, password=\n     QrStUvWxYz\n     done")]
+    [InlineData("────────────────────────────────────────────────────────────────────────────────\n  │ the key of this one is ghp_Ab3dEf6hIj9kLmN0p │\n  │ QrStUvWxYz1234567890ab                       │\ndone")]
+    [InlineData("QrStUvWxYz1234567890ab rest\ndone")]
+    [InlineData("MIIEpAIBAAKCAQEAqW/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQrS\nMIIEpAIBAAKCAQEAqW/abcdefghijklmnopqrstuvwxyzABCDEFGHQrStUvWxYz+\nQrStUvWxYz==\n-----END RSA PRIVATE KEY-----\ndone")]
+    [InlineData("MIIEpAIBAAKCAQEAqW/abcdefghijklmnopqrstuvwxyzABCDEFGHQrStUvWxYz+\nMIIEpAIBAAKCAQEAqW/abcdefghijklmnopqrstuvwxyzABCDEFGHQrStUvWxYz+\n$ done")]
+    public void What_the_edge_or_the_top_of_the_screen_cut_is_hidden_too(string screen)
+    {
+        var text = Orders.Joined(screen, 80);
+        Assert.DoesNotContain("QrStUv", text);
+        Assert.DoesNotContain("MIIE", text);
+        Assert.Contains("done", text);
+    }
+
+    [Fact]
+    public void An_ordinary_screen_stays_as_it_is()
+    {
+        var screen = "● Bash(git status)\n  ⎿  On branch main\n     nothing to commit, working tree clean\n\n● All done: 3 files changed\n    src/One.cs\n    src/Two.cs";
+        static string Plain(string text) => string.Join('\n', text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)); // the margin of a line may go
+        Assert.Equal(Plain(screen), Plain(Orders.Joined(screen, 80)));
     }
 
     [Fact]
@@ -95,11 +118,14 @@ public sealed class OrderTests : IDisposable
     [Fact]
     public async Task Only_the_owner_and_only_in_the_conversation_of_the_approvals()
     {
-        Assert.DoesNotContain("Shop", await Ask("/panel", talk: "team"));
-        Assert.DoesNotContain("one", await Ask("/screen shop", talk: "team"));
-        await Ask("/stop shop", talk: "team");
-        Assert.Empty(_stopped);
         var o = New();
+        // In another conversation, or for another program, it goes on to whoever answers there. One that a terminal answers is no different: nothing stops.
+        foreach (var talk in new[] { "team", "shop" })
+            foreach (var words in new[] { "/panel", "/painel", "/screen", "/tela", "/screen shop", "/stop shop" }) Assert.False(o.Take(From(words, talk: talk)));
+        Assert.False(o.Take(From("/stop shop") with { For = "Codex" }));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Empty(_stopped);
+        Assert.Empty(_said);
         foreach (var authority in new[] { "execute", "read", "guest", null })
             foreach (var words in new[] { "/panel", "/screen shop", "/stop shop" }) Assert.False(o.Take(From(words, authority)));
         _where = null;
@@ -113,7 +139,7 @@ public sealed class OrderTests : IDisposable
         Assert.Contains("⚙️ working for 12 min", await Ask("/status", "execute", "shop"));
         Assert.Contains("Only the owner", await Ask("/stop", "execute", "shop"));
         Assert.Empty(_stopped);
-        Assert.Equal("stopped", await Ask("/parar", talk: "shop"));
+        Assert.Equal("stopped", await Ask("/parar@some_bot", talk: "shop"));
         Assert.Equal(["a1b2c3 phone/shop"], _stopped);
         // Of an agent, or of nobody here: it goes on.
         var o = New();
@@ -146,6 +172,41 @@ public sealed class OrderTests : IDisposable
         for (var i = 0; i < 300 && typed.Count == 0; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
         Assert.Contains("a task", Assert.Single(typed));
         Assert.Equal(2, _store.Trail.Last(null, 20).Count(s => s.What == "failed"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_typed_in_a_terminal_that_is_being_stopped()
+    {
+        var typed = new List<string>();
+        var d = new Deliveries(_store)
+        {
+            Look = _ => new() { Cli = "claude", Folder = "/", Args = [], Status = "idle", Ready = true }, Open = _ => Task.CompletedTask, Type = (l, line) => typed.Add(line),
+            Send = (_, _, _) => Task.FromResult(true), Step = TimeSpan.FromMilliseconds(10),
+        };
+        await d.Halt("a1b2c3");
+        d.Add("a1b2c3", new() { Id = "m1", Text = "<one>", From = "phone/shop", At = DateTimeOffset.Now });
+        d.Add("ffffff", new() { Id = "m2", Text = "<two>", From = "phone/team", At = DateTimeOffset.Now });
+        for (var i = 0; i < 300 && typed.Count == 0; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Contains("<two>", Assert.Single(typed));
+        Assert.Equal(1, d.Stopped("a1b2c3", "phone/shop"));
+        d.Add("a1b2c3", new() { Id = "m3", Text = "<three>", From = "phone/shop", At = DateTimeOffset.Now });
+        d.Resume("a1b2c3");
+        for (var i = 0; i < 300 && typed.Count == 1; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.Contains("<three>", typed[1]);
+        Assert.DoesNotContain("<one>", typed[1]);
+    }
+
+    [Fact]
+    public void An_emoji_is_not_cut_in_two() => Assert.Equal("abc…", Agent.Short("abc😀def", 4));
+
+    [Fact]
+    public void Someone_who_writes_right_after_it_stopped_keeps_what_they_wrote()
+    {
+        var (box, working, pressed) = ("", true, 0);
+        Assert.True(ScreenState.Stop("claude", () => working ? "✻ Thinking…\n❯ \n  esc to interrupt" : "❯ \n  auto mode on",
+            () => { if (!working) box += "x"; return (2 + box.Length, new string('─', 60), "❯ " + box); }, () => { pressed++; working = false; }, 1));
+        Assert.Equal(1, pressed);
     }
 
     [Fact]
