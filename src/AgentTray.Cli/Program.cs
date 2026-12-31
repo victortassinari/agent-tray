@@ -11,6 +11,7 @@ const string help = """
       atray status                                 what is open, and the accounts, computers and CLIs that can be used
       atray settings                               shows them
       atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, theme, language, startup
+                                               written-questions on | off: Claude Code writes its questions, without a box that waits on the screen
                                                received on | off | <seconds>: "I got it", said to who waits in a conversation
                                                    hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
       atray settings approvals <account> <conversation>
@@ -25,6 +26,7 @@ const string help = """
                  [--account <claude-swap account>] [--host <SSH name; the folder is there>]
       atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
       atray wait <task or terminal> [--timeout 90] waits, in seconds, for it to end, and prints its last answer
+      atray question <text>                        run inside a terminal: asks the owner by message, and the answer is typed there (- reads it from standard input)
       atray result <task or terminal>              the last answer, without waiting
       atray peek <id>                              what its screen shows now
       atray recent                                 past conversations, to use with --resume
@@ -290,7 +292,7 @@ try
             return 0;
         }
         case "caret": return OperatingSystem.IsWindows() ? PrintText(Native.Caret(int.Parse(Needs(1)))) : 1;
-        case "answer": return OperatingSystem.IsWindows() && Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes") ? 0 : 1;
+        case "answer": return OperatingSystem.IsWindows() && (int.TryParse(Needs(3), out var option) ? Native.Choose(int.Parse(Needs(1)), Needs(2), option) : Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes")) ? 0 : 1;
         case "models":
         {
             var clis = args.Length > 1 ? [args[1]] : (await State()).Clis;
@@ -302,6 +304,7 @@ try
             }
             return Print(new() { Models = all }, () => { foreach (var m in all) Console.WriteLine(m); });
         }
+        case "question": { var r = await Ask(new() { Command = "question", Text = Words(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "ask": return Print(await Ask(new() { Command = "ask", Id = Needs(1), Text = Words(2) }));
         case "stop": return Print(await Ask(new() { Command = "stop", Id = Needs(1) }));
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
@@ -365,6 +368,7 @@ try
                 case "hibernate": s.HibernateAfter = value == "off" ? 0 : value == "on" ? new Settings().HibernateAfter : int.TryParse(value, out var minutes) ? minutes : throw new ArgumentException("Use on, off or a number of minutes."); break;
                 case "open-hidden": s.OpenHidden = OnOff(value); break;
                 case "trust-folders": s.TrustFolders = OnOff(value); break;
+                case "written-questions": s.WrittenQuestions = OnOff(value); break;
                 case "approvals": s.Approvals = value == "off" ? null : new() { Account = value, Conversation = Needs(3) }; break;
                 case "received": s.ReceivedAfter = value == "off" ? 0 : value == "on" ? new Settings().ReceivedAfter : int.TryParse(value, out var seconds) ? seconds : throw new ArgumentException("Use on, off or a number of seconds."); break;
                 case "model":

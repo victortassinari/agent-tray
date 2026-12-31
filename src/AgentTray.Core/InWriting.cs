@@ -1,0 +1,98 @@
+using System.Text.RegularExpressions;
+
+namespace AgentTray.Core;
+
+/// <summary>A question that a terminal wrote to the owner.</summary>
+public sealed class WrittenQuestion
+{
+    public string Id { get; set; } = "";
+    public string Terminal { get; set; } = "";
+    public string Text { get; set; } = "";
+    public DateTimeOffset At { get; set; }
+}
+
+/// <summary>
+/// Nobody is in front of a hidden terminal, so Claude Code opens without its box of questions, and writes them: `atray question` takes one to the conversation
+/// of the approvals, and what the owner answers there is typed in the terminal that asked, whenever it comes, also after a restart.
+/// </summary>
+internal sealed partial class InWriting(Store store)
+{
+    internal required Func<ApprovalConfig?> Where { get; init; }
+    /// <summary>What signs it, and the text. It throws when it did not go out.</summary>
+    internal required Func<string, string, Task<Handover>> Send { get; init; }
+    /// <summary>A message for a terminal. On disk before this returns, or it throws.</summary>
+    internal required Action<string, QueuedMessage> Deliver { get; init; }
+    /// <summary>A name that no request has.</summary>
+    internal required Func<string> Name { get; init; }
+    internal const int Longest = 3000;
+    private const int Kept = 100;
+
+    private readonly Lock _lock = new();
+    private readonly string _file = store.PathOf("questions.json");
+    private List<WrittenQuestion>? _all;
+    private List<WrittenQuestion> All => _all ??= Store.Read(_file, FileJson.Default.ListWrittenQuestion);
+
+    [GeneratedRegex(@"^(?:question|pergunta) (?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])$")] private static partial Regex Quoted();
+    [GeneratedRegex(@"^\W*(?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])\b", RegexOptions.IgnoreCase)] private static partial Regex Called();
+
+    // ---------------------------------------------------------------- how Claude Code opens
+
+    private const string Mark = "[Agent Tray] ", Off = "AskUserQuestion,EnterPlanMode";
+    /// <summary>Only letters that go through every command line as they are.</summary>
+    internal const string Rule = Mark + "Nobody watches this screen, so there is no box of questions and no plan mode here. When you need an answer or a decision of the owner, write the whole question as text, "
+        + "with the options and the one you recommend. If you are on a task or a message that came from [Agent Tray], write it in your answer to that. Otherwise run this command - atray question YOUR TEXT - (or with a single hyphen "
+        + "as the text, to read it from standard input). Then end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once.";
+
+    /// <summary>What is added to the command line. The person may have words of their own for the system prompt, and those stay.</summary>
+    internal static List<string> Arguments(IReadOnlyList<string> args) =>
+        ["--disallowedTools=" + Off, .. args.Any(a => a.StartsWith("--append-system-prompt")) ? Array.Empty<string>() : ["--append-system-prompt=" + Rule]];
+
+    /// <summary>Written here at each opening, so it is not an option that the person chose.</summary>
+    internal static bool Ours(string name, IReadOnlyList<string> values) => name == "--disallowedTools" && values is [Off] || name == "--append-system-prompt" && values is [var v] && v.StartsWith(Mark);
+
+    // ---------------------------------------------------------------- the question
+
+    internal async Task<string> Ask(string terminal, string name, string text)
+    {
+        text = text.ReplaceLineEndings("\n").Trim();
+        if (text.Length == 0) throw new ArgumentException("The question is empty.");
+        if (text.Length > Longest) throw new ArgumentException($"The question is too long: {text.Length} characters, and up to {Longest} fit.");
+        if (Where() is null) throw new InvalidOperationException("No conversation was chosen for this. Write the question as the last thing you say, and end your turn. The owner chooses one with: atray settings approvals");
+        if (Secrets.Hide(text) != text) throw new ArgumentException("The question has something that looks like a password or personal data. Write it without that.");
+        string id;
+        lock (_lock)
+        {
+            do id = Name(); while (All.Any(q => q.Id == id));
+            var before = All;
+            // On disk before it goes: an answer may come at once, or after a restart.
+            _all = [.. before.TakeLast(Kept - 1), new() { Id = id, Terminal = terminal, Text = text, At = DateTimeOffset.Now }];
+            try { Store.Write(_file, _all, FileJson.Default.ListWrittenQuestion); } catch { _all = before; throw; }
+        }
+        var parts = Courier.Split(text, 1100);
+        var late = false;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var head = Texts.T($"❓ *{name}* asks", $"❓ *{name}* pergunta") + (parts.Count > 1 ? $" ({i + 1}/{parts.Count})" : "") + ":\n";
+            var foot = i < parts.Count - 1 ? "" : Texts.T($"\n\nTo answer, quote this message, or begin with *{id}*.", $"\n\nPara responder, cite esta mensagem ou comece com *{id}*.");
+            var how = await Send(Texts.T($"question {id}", $"pergunta {id}"), head + parts[i] + foot);
+            if (how == Handover.Refused) throw new InvalidOperationException("The courier refused the question: it seems to have a password or personal data. Write it in another way.");
+            late |= how == Handover.Later;
+        }
+        store.Log($"question {id} of terminal {terminal}");
+        return late ? "ok, the courier has it and sends it when it can. End your turn: the answer is typed here when it comes." : "ok. End your turn: the answer is typed here when it comes.";
+    }
+
+    /// <summary>True when the message answers one of these. It goes to the terminal as any message of a conversation: closed, it opens, and what it says goes back there.</summary>
+    internal bool Take(Incoming m)
+    {
+        if (Where() is not { } w || m.Conversation != w.Conversation || m.Account != w.Account || m.Authority != "owner" || m.Command is not null) return false;
+        var id = m.For == Approvals.Signature && Quoted().Match(m.Project ?? "") is { Success: true } q ? q.Groups["id"].Value : Called().Match(m.Words) is { Success: true } c ? c.Groups["id"].Value.ToLowerInvariant() : null;
+        WrittenQuestion? asked;
+        lock (_lock) asked = id is null ? null : All.LastOrDefault(x => x.Id == id);
+        if (asked is null) return false;
+        m.Message.From = $"{m.Account}/{m.Conversation}";
+        m.Message.Text = $"[Agent Tray: this is the answer of the owner to what you asked with atray question ({asked.Id}): {Deliveries.Quoted(Agent.Short(asked.Text, 400))}.] {m.Message.Text}";
+        Deliver(asked.Terminal, m.Message);
+        return true;
+    }
+}

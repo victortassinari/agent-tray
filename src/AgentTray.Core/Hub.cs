@@ -10,6 +10,7 @@ public sealed partial class Hub : IDisposable
     private readonly Terminals _terminals;
     private readonly Browsers _browsers;
     private readonly Said _said;
+    private readonly InWriting _inWriting;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _opening = new(1);
     private readonly CancellationTokenSource _end = new();
@@ -92,8 +93,18 @@ public sealed partial class Hub : IDisposable
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,
             Press = (l, print, yes) => Desktop.Current.Answer(_terminals.Find(l.TrayId ?? ""), l.Pid, print, yes),
+            Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option),
+        };
+        _inWriting = new(store)
+        {
+            Where = () => _settings.Approvals, Name = _approvals.Reserve,
+            Send = async (project, text) => await new Courier(_settings.CourierFolder, _store).Hand(project, _settings.Approvals!.Conversation, null, text, false),
+            Deliver = (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); },
         };
     }
+
+    /// <summary>What the owner wrote decides something, or answers a question: no agent gets it.</summary>
+    private bool Decides(Incoming m) => _inWriting.Take(m) || _approvals.Take(m);
 
     private LiveSession? Again(LiveSession l) { lock (_lock) return (_live = _terminals.Scan()).FirstOrDefault(x => x.Pid == l.Pid && x.Started == l.Started); }
 
@@ -406,6 +417,7 @@ public sealed partial class Hub : IDisposable
                 if (left.Count > 0) lock (_lock) { s.Omitted = [.. (s.Omitted ?? []).Union(left)]; if (_saved.Contains(s)) SaveSaved(); }
                 if (s.Omitted is { Count: > 0 } missing) _store.Log($"terminal {s.Id} opens without {string.Join(", ", missing)}: a secret, an option that is not known, or one that cannot be written here");
                 if (fresh && s.Cli == "claude" && s.Name.Length > 0 && s.Name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_')) args.AddRange(["--name", s.Name]);
+                if (s.Cli == "claude" && _settings.WrittenQuestions) args.AddRange(InWriting.Arguments(args));
                 Dictionary<string, string> environment = [];
                 if (s.OpenedBy is not null) { (var exactly, environment) = Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)); args.AddRange(exactly); }
                 await _terminals.Open(s, args, visible, environment);
@@ -521,7 +533,7 @@ public sealed partial class Hub : IDisposable
                 (_routers[account] = new Router(account, courier, _store, () => { lock (_lock) return [.. _settings.Routes]; }, id => { lock (_lock) return _agents.GetValueOrDefault(id); }, TerminalOf,
                     (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); })
                 {
-                    Approval = _approvals.Take, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why), Before = _said.Before,
+                    Approval = Decides, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why), Before = _said.Before,
                     Own = talk => { lock (_lock) return _agents.Values.Where(a => a.Config.Inbox is { Project.Length: > 0 } box && box.Conversation == talk).OrderByDescending(a => a.Config.Enabled).FirstOrDefault(); },
                 }).Start();
             foreach (var a in found.Values)
@@ -538,7 +550,7 @@ public sealed partial class Hub : IDisposable
                     : a.Config.Inbox is { } box ? courier.Say(a.Config.Name, box.Project, null, m.Answers ?? m.Id, text, voice, () => m.Held = true) : Task.FromResult(false);
                 if (Listens(a) && !_inboxes.ContainsKey(a.Id)) (_inboxes[a.Id] = new Inbox(a, courier, _store)
                 {
-                    Approval = _approvals.Take,
+                    Approval = Decides,
                     // When the conversation has a route, that one takes care of it.
                     Warn = (m, text, why) => { lock (_lock) if (_settings.Routes.Any(r => r.Conversation == m.Conversation && _routers.ContainsKey(r.Account))) return; _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why); },
                 }).Start();
@@ -710,6 +722,11 @@ public sealed partial class Hub : IDisposable
                 var (s, l) = Target(r.Id!);
                 if (r.Flag) throw new ArgumentException("Nothing was sent to this terminal.");
                 return new() { Task = new() { Terminal = r.Id!, State = "done", Answer = _answers.Last(s.Cli, l?.SessionId ?? s.SessionId, null, l?.ConfigFolder) ?? throw new ArgumentException("What it said last could not be read. See its screen with: atray peek " + r.Id) } };
+            }
+            case "question":
+            {
+                if (by is null || !by.Who.StartsWith("terminal:")) throw new ArgumentException(by is null ? "This is for a terminal of Agent Tray to ask the owner." : "An agent asks in its own answer: write the question there.");
+                return new() { Text = await _inWriting.Ask(by.Who[9..], by.Name, r.Text ?? "") };
             }
             case "peek":
             {

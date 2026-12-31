@@ -126,6 +126,7 @@ public static partial class Flags
             if (k.Takes == '*' && values.Count == 0) continue;
             // Written here at each opening.
             if (cli == "codex" && k.Kind == Kind.Keep && values is ["check_for_update_on_startup=false"]) continue;
+            if (cli == "claude" && InWriting.Ours(name, values)) continue;
             r.Add(new(name, k.Kind, words, values));
         }
         return (r, loose);

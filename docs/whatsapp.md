@@ -148,8 +148,10 @@ person and the conversation, the agent or terminal that asked, or someone at the
 What asks:
 
 - **Claude Code terminals**, for permissions and "Trust this folder?", 30 seconds after they stop, so that you can answer at the computer first. Before pressing
-  Enter, Agent Tray reads the screen again: if the question changed or was already answered, nothing is pressed and you are told. Other questions (a choice, a
-  plan) only send a warning.
+  Enter, Agent Tray reads the screen again: if the question changed or was already answered, nothing is pressed and you are told.
+- **Any other list of Claude Code**: whether to import files from outside the folder, a new MCP server, a choice, a plan. It arrives with its options numbered: answer
+  `kfm7 2`, or quote it with the number; `0` leaves it, as Esc does. A yes or a no is not an answer there, and an option where you have to write is only for
+  the computer. A question with more than one answer cannot be answered from the phone: you get what the screen shows.
 - **Claude Code agents** with permission `safe` or `auto`. Without this, whatever needs approval is refused at once; with it, the agent waits for you for up to 30
   minutes, within its own time limit. What the `auto` reviewer blocks by itself stays blocked. An agent that is only talking (`read`, or a customer service agent)
   never asks.
@@ -165,6 +167,20 @@ A request with a hidden part, even if it is really a password, or one that does 
 - **From a terminal**, the phone can only deny it. To approve, see it on the computer.
 - **From an agent**, there is no screen to see it on, so it is refused at once. The message only tells you, with nothing to answer, and the agent is told why: it
   can ask again without the password in the command.
+
+### Questions in writing
+
+The Claude Code terminals that Agent Tray opens on this computer have no box of questions (`AskUserQuestion`) and do not enter plan mode by themselves. They are told to write what
+they need to know, and to end the turn:
+
+- In a task or a message of a conversation, the question goes in the answer, to who asked.
+- Otherwise, the terminal runs `atray question "..."`. It arrives in the conversation of the approvals as `❓ *Shop* asks`, with a short name. Quote it, or begin with
+  the name (`kfm7 the second one`), and what you write is typed in that terminal, opened again if it was closed, also after a restart. Only `owner` answers, and
+  text that looks like a password is not sent.
+
+Allow the command once, as `atray reply`, so that a `safe` terminal does not stop to ask for it: `"allow": ["Bash(atray question:*)"]`. It is on from the next time that each terminal
+opens; `atray settings written-questions off`, or the option in Settings, brings the box back. A terminal with an `--append-system-prompt` of its own keeps it, and
+only loses the box. Permissions, and the questions of Claude Code itself when it starts, are not affected: they arrive as above.
 
 When the courier says that it will never send a request, as when the conversation no longer exists, the terminal is not asked about again: the window and `atray status` say
 that it waits, and why. Choosing another conversation asks again.
