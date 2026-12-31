@@ -16,7 +16,9 @@ public static partial class Secrets
     [GeneratedRegex(@"\b(bearer|basic)\s+[^\s""'`]{6,}", RegexOptions.IgnoreCase)] private static partial Regex Bearer();
     [GeneratedRegex(@"([a-z][a-z0-9+.-]*://)[^\s/@""']+@", RegexOptions.IgnoreCase)] private static partial Regex Address();
     [GeneratedRegex(@"([\w.-]*" + Names + @"[\w-]*)[\\""'`]*\s*[:=]\s*(?:""(?:\\.|[^""\\])*""|'[^']*'|[\\""'`]*[^\s""'`&;|,)}\\]+)", RegexOptions.IgnoreCase)] private static partial Regex Named();
-    [GeneratedRegex(@"(?<![\w-])(--?(?:[\w-]*" + Names + @"|pass|auth)[\w-]*|-u|--user|sshpass\s+-p)(?:\s+|=)(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)] private static partial Regex Option();
+    [GeneratedRegex(@"(?<![\w-])(--?(?:[\w-]*" + Names + @"|pass|auth)[\w-]*|sshpass\s+-p)(?:\s+|=)(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)] private static partial Regex Option();
+    /// <summary>Only with a password after the name: "git push -u origin" and "python -u file" say something else.</summary>
+    [GeneratedRegex(@"(?<![\w-])(-u|--user)(?:\s+|=)(?:""[^""]*:[^""]*""|'[^']*:[^']*'|[^\s""':]+:\S+)", RegexOptions.IgnoreCase)] private static partial Regex User();
     [GeneratedRegex(@"(?<![A-Za-z0-9])(?:sk-|gh[pousr]_|github_pat_|xox[a-z]-|AIza|glpat-|npm_|hf_|[sr]k_(?:live|test)_|AKIA|ASIA|eyJ)[A-Za-z0-9_.\-\uE000]{8,}")] private static partial Regex Known();
     [GeneratedRegex(@"(?<![0-9])[0-9]{8,10}:[A-Za-z0-9_\-\uE000]{30,}")] private static partial Regex Bot();
     [GeneratedRegex(@"[A-Za-z0-9+_=\-\uE000]{32,}|(?<![A-Za-z0-9/+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])")] private static partial Regex Long();
@@ -46,6 +48,7 @@ public static partial class Secrets
         // Without the equal sign: the courier takes a name followed by one for a password, whatever comes next.
         text = Named().Replace(text, x => Put(x.Groups[1].Value + " "));
         text = Option().Replace(text, x => Put(x.Groups[1].Value + " "));
+        text = User().Replace(text, x => Put(x.Groups[1].Value + " "));
         text = Known().Replace(text, _ => Put());
         text = Bot().Replace(text, _ => Put());
         text = Long().Replace(text, x => x.Value.Any(char.IsAsciiDigit) && (x.Value.Any(char.IsAsciiLetterUpper) && x.Value.Any(char.IsAsciiLetterLower) || x.Value.All(c => char.IsAsciiHexDigit(c) || c == Broken)) ? Put() : x.Value);

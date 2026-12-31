@@ -139,6 +139,7 @@ public sealed class ApprovalTests : IDisposable
     [InlineData("export DB_PASSWORD=hunter22 && run", "hunter22")]
     [InlineData("curl -H \"Authorization: Bearer abc.def-123\" https://x.dev", "abc.def")]
     [InlineData("curl -u admin:hunter22 https://x.dev", "hunter22")]
+    [InlineData("curl --user=\"admin:hunter 22\" https://x.dev", "hunter")]
     [InlineData("psql postgres://bob:hunter22@db/x", "hunter22")]
     [InlineData("login --token hunter22", "hunter22")]
     [InlineData("""echo "{\"password\": \"hunter 22\"}" """, "hunter")]
@@ -157,7 +158,7 @@ public sealed class ApprovalTests : IDisposable
         Assert.True(hidden);
     }
 
-    [Theory, InlineData("git push origin main"), InlineData(@"rm -rf C:\code\shop\node_modules"), InlineData("dotnet test --filter Name=ApprovalTests -m:2"), InlineData("echo (hidden)")]
+    [Theory, InlineData("git push origin main"), InlineData(@"rm -rf C:\code\shop\node_modules"), InlineData("dotnet test --filter Name=ApprovalTests -m:2"), InlineData("echo (hidden)"), InlineData("git push -u origin fix/cart"), InlineData("python -u job.py --user ana")]
     public void Ordinary_commands_stay_whole(string text)
     {
         Assert.Equal(text, Secrets.Hide(text, out var hidden));
