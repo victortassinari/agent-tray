@@ -509,7 +509,9 @@ public sealed partial class Hub : IDisposable
                     (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); }) { Approval = _approvals.Take, Warn = (m, text, why) => _notices.Add(m.Message.Id, $"{m.Account}/{m.Conversation}", text, why) }).Start();
             foreach (var a in found.Values)
             {
-                a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, from, end) => _approvals.Ask(a.Config.Name, what, end, from);
+                a.Resembles(Namesake(a.Config.Name, a));
+                // With the id, which is of nobody else, when the name is not enough.
+                a.Approve = _settings.Approvals is null || !courier.Installed ? null : (what, from, end) => _approvals.Ask(a.Alike is null ? a.Config.Name : $"{Agent.Short(a.Config.Name, 35)} ({a.Id})", what, end, from);
                 a.ReceivedAfter = () => TimeSpan.FromSeconds(_settings.ReceivedAfter);
                 a.Mark = _marks.Put;
                 a.Pending = _deliveries.Pending;
@@ -552,7 +554,7 @@ public sealed partial class Hub : IDisposable
                 {
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
-                    Detail = a.Problem ?? box?.Problem ?? a.Wants ?? (a.Working ? a.Doing : a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
+                    Detail = a.Problem ?? box?.Problem ?? a.Warning ?? (a.Working ? a.Doing : a.Alike ?? a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
                     HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
@@ -715,11 +717,12 @@ public sealed partial class Hub : IDisposable
                 return new();
             case "stop": AgentOf(r.Id!).Stop(); return new();
             case "new-conversation": AgentOf(r.Id!).NewConversation(); return new();
-            case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Asked, Activity = a.Activity, Id = a.Folder, Text = a.Wants };
+            case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Asked, Activity = a.Activity, Id = a.Folder, Text = a.AllWanted };
             case "create-agent":
             {
                 var c = Checked(r.Agent);
                 var id = Store.Slug(c.Name);
+                Free(c.Name, null);
                 if (r.Text is { Length: > 0 } group)
                 {
                     if (File.Exists(Path.Combine(_settings.AgentsFolder, id, "agent.json"))) throw new InvalidOperationException("There is already an agent with this name.");
@@ -728,7 +731,9 @@ public sealed partial class Hub : IDisposable
                 }
                 var made = Path.GetFileName(Agent.Create(_settings.AgentsFolder, c)).ToLowerInvariant();
                 LoadAgents();
-                lock (_lock) if (_agents.GetValueOrDefault(made) is { Wants: not null } again) again.Give(c); // one with this name was here before, with less
+                lock (_lock)
+                    if (_agents.GetValueOrDefault(made) is { Wants: not null } again) // one with this name was here before, with less
+                        if (NotTheirs(by, again, c).Count == 0) again.Give(c); else return new() { Id = made, Text = again.AllWanted };
                 return new() { Id = made };
             }
             case "conversations":
@@ -782,16 +787,22 @@ public sealed partial class Hub : IDisposable
             }
             case "save-agent":
                 var saved = Checked(r.Agent);
+                List<string> given;
                 lock (_lock)
                 {
                     var its = AgentOf(r.Id!);
-                    // The permission was already compared with the one of who calls. The rest has no level to compare.
-                    if (by is not null && by.Permission != Permissions.Full && its.Beyond(saved).Where(x => !x.StartsWith("permission ")).ToList() is { Count: > 0 } more)
-                        throw new UnauthorizedAccessException($"Only the owner, or an agent with full permission, gives this to an agent: {string.Join(", ", more)}.");
+                    if (r.Grant is { } seal)
+                    {
+                        its.Reload(); // the file as it is now, and not some seconds ago
+                        if (its.Seal != seal) throw new InvalidOperationException($"What this agent asks for is not what was shown with that code, so nothing was granted. See what it is now with: atray edit-agent {its.Id} --grant");
+                    }
+                    if (saved.Name != its.Config.Name) Free(saved.Name, its);
+                    if (NotTheirs(by, its, saved) is { Count: > 0 } more) throw new UnauthorizedAccessException($"Only the owner, or an agent with full permission, gives this to an agent: {Grants.Brief(more)}.");
+                    given = its.Beyond(saved);
                     its.Give(saved);
                 }
                 LoadAgents();
-                return new();
+                return new() { Text = given.Count > 0 ? Texts.T("Granted:", "Concedido:") + "\n" + Grants.All(given, saved) : null };
             case "browser": await Browser(r.Id!, r.Flag); return new();
             case "close-browser": if (!await _browsers.Close(BrowserOf(r.Id!).Key)) throw new InvalidOperationException("The browser is still open: a page or a download may be asking something."); return new();
             case "settings":
@@ -815,7 +826,7 @@ public sealed partial class Hub : IDisposable
                     {
                         foreach (var s in _saved.Where(s => s.Group == old)) s.Group = now;
                         SaveSaved();
-                        foreach (var x in _agents.Values.Where(x => x.Asked.Group == old)) { x.Asked.Group = now; Store.Write(Path.Combine(x.Folder, "agent.json"), x.Asked, FileJson.Default.AgentConfig); }
+                        foreach (var x in _agents.Values.Where(x => x.Problem is null && x.Asked.Group == old)) { x.Asked.Group = now; Store.Write(Path.Combine(x.Folder, "agent.json"), x.Asked, FileJson.Default.AgentConfig); }
                     }
                 }
                 LoadAgents();
@@ -842,6 +853,24 @@ public sealed partial class Hub : IDisposable
             (s.MessagesPerDay, s.TokensPerDay, c.Permission) = (Math.Clamp(s.MessagesPerDay, 1, 10_000), Math.Max(s.TokensPerDay, 1000), Permissions.Safe);
         }
         return c;
+    }
+
+    /// <summary>What these settings give to an agent, and who calls may not give. The permission is not here: it was already compared with the one of who calls, and the rest has no level to compare.</summary>
+    private static List<string> NotTheirs(Caller? by, Agent its, AgentConfig c) => by is null || by.Permission == Permissions.Full ? [] : [.. its.Beyond(c).Where(x => !x.StartsWith("permission "))];
+
+    /// <summary>Whose name, or id, reads the same as this one. Null when nobody's.</summary>
+    private string? Namesake(string name, Agent? its)
+    {
+        var key = Grants.Alike(name);
+        if (key.Length == 0) return null;
+        if (key == Grants.Alike(Approvals.Signature)) return Approvals.Signature;
+        lock (_lock) return _agents.Values.FirstOrDefault(a => a != its && (key == Grants.Alike(a.Config.Name) || key == Grants.Alike(a.Id)))?.Id;
+    }
+
+    /// <summary>It is by the name that the owner knows who asks for an approval, so a new one is of nobody else.</summary>
+    private void Free(string name, Agent? its)
+    {
+        if (Namesake(name, its) is { } other) throw new ArgumentException($"This name reads the same as {other}, and it is by the name that you know who asks for something. Choose another one.");
     }
 
     private Agent AgentOf(string id)

@@ -62,14 +62,14 @@ public sealed class GrantTests : IDisposable
         Rewrite(a.Folder, c => (c.Permission, c.Inbox, c.Browser) = (Permissions.Auto, Usual().Inbox, Usual().Browser));
         a.Reload();
         Assert.Equal((Permissions.Safe, null, null), (a.Config.Permission, a.Config.Inbox, a.Config.Browser));
-        Assert.Equal("permission (auto), inbox (home), browser", a.Wants!.Split("granted: ")[1].Split(". The agent")[0]);
+        Assert.Equal("permission (auto), inbox (home, project home), browser (port 9341)", a.Wants!.Split("granted: ")[1].Split(". The agent")[0]);
     }
 
     public static TheoryData<string, string> Doors() => new()
     {
         { """{"extraArgs":["--dangerously-skip-permissions"]}""", "extraArgs" }, { """{"extraArgs":["--add-dir","/"]}""", "extraArgs" }, { """{"extraArgs":[]}""", "extraArgs" },
         { """{"cli":"codex"}""", "cli (codex)" }, { """{"mcpConfig":"other.json"}""", "mcpConfig (other.json)" }, { """{"mcpConfig":null}""", "mcpConfig (none)" },
-        { """{"account":"work"}""", "account (work)" }, { """{"enabled":true}""", "enabled" }, { """{"inbox":{"conversation":"team","project":"x"}}""", "inbox (team)" },
+        { """{"account":"work"}""", "account (work)" }, { """{"enabled":true}""", "enabled" }, { """{"inbox":{"conversation":"team","project":"x"}}""", "inbox (team, project x)" }, { """{"name":"Boss"}""", "name (Boss)" },
         { """{"browser":{"enabled":true,"port":9999}}""", "browser.port (9999)" },
     };
 
@@ -116,9 +116,9 @@ public sealed class GrantTests : IDisposable
     public void What_gives_no_power_changes_as_always()
     {
         var a = new Agent(_store, Agent.Create(Agents, Usual()));
-        Rewrite(a.Folder, c => (c.Name, c.Description, c.Group, c.Model, c.Effort, c.TimeoutMinutes, c.Browser!.StartPage) = ("Other", "x", "Shop", "opus", "high", 5, "https://example.com"));
+        Rewrite(a.Folder, c => (c.Description, c.Group, c.Model, c.Effort, c.TimeoutMinutes, c.Browser!.StartPage) = ("x", "Shop", "opus", "high", 5, "https://example.com"));
         a.Reload();
-        Assert.Equal((null, "Other", "Shop", "opus", 5, "https://example.com"), (a.Wants, a.Config.Name, a.Config.Group, a.Config.Model, a.Config.TimeoutMinutes, a.Config.Browser!.StartPage));
+        Assert.Equal((null, "x", "Shop", "opus", 5, "https://example.com"), (a.Wants, a.Config.Description, a.Config.Group, a.Config.Model, a.Config.TimeoutMinutes, a.Config.Browser!.StartPage));
     }
 
     [Fact]
@@ -155,6 +155,52 @@ public sealed class GrantTests : IDisposable
         var a = new Agent(_store, folder);
         Assert.Equal((Permissions.Safe, 0), (a.Config.Permission, a.Config.ExtraArgs.Count));
         Assert.Contains("permission (auto), extraArgs", a.Wants);
+        // Everything else is as agent.json says, and the owner hears which.
+        Assert.Contains("taken from agent.json as it is: name (Helper), mcpConfig (mcp.json), inbox (home, project home), browser (port 9341).", a.Warning);
+        Assert.Single(a.Activity, e => e.Text.Contains("could not be read"));
+        a.Reload();
+        Assert.Contains("could not be read", a.Warning);
+        a.Give(Usual());
+        Assert.Null(a.Warning);
+    }
+
+    [Fact]
+    public void A_grant_that_cannot_be_written_is_said_until_it_is()
+    {
+        var folder = Agent.Create(Agents, Usual());
+        Directory.CreateDirectory(GrantFile()); // something in its place
+        var a = new Agent(_store, folder);
+        Assert.Contains("could not be written down", a.Warning);
+        Assert.Equal(Permissions.Auto, a.Config.Permission);
+        Directory.Delete(GrantFile());
+        a.Reload();
+        Assert.Null(a.Warning);
+        Assert.Equal(Permissions.Auto, Granted().Permission);
+    }
+
+    [Fact]
+    public void All_that_is_asked_for_is_shown_and_told_apart()
+    {
+        var a = new Agent(_store, Agent.Create(Agents, Usual()));
+        var many = Enumerable.Range(0, 60).Select(i => $"--add-dir=/code/number-{i}").ToList();
+        Rewrite(a.Folder, c => c.ExtraArgs = [.. many, "a\u200Bb", "two words", "--yolo"]);
+        a.Reload();
+        Assert.DoesNotContain("--yolo", a.Wants); // a line of the window is short
+        Assert.Contains("--add-dir=/code/number-59 a<U+200B>b \"two words\" --yolo)", a.AllWanted);
+        Assert.Contains("These options give it the permission full", a.AllWanted);
+        Assert.EndsWith("--grant " + a.Seal, a.AllWanted);
+        // The same beginning, and another end.
+        var (seal, told) = (a.Seal, Told(a));
+        Rewrite(a.Folder, c => c.ExtraArgs = [.. many, "ab", "two words", "--yolo"]);
+        a.Reload();
+        Assert.NotEqual(seal, a.Seal);
+        Assert.Equal(told + 1, Told(a));
+        Rewrite(a.Folder, c => c.ExtraArgs = ["-c", "sandbox_mode=x"]);
+        a.Reload();
+        Assert.Contains("looks like one that changes what it may do without asking: sandbox_mode=x", a.AllWanted);
+        Rewrite(a.Folder, c => c.ExtraArgs = ["--add-dir", "/other"]);
+        a.Reload();
+        Assert.Contains("None of these options is one that Agent Tray knows", a.AllWanted);
     }
 
     // ---------------------------------------------------------------- who grants
@@ -184,10 +230,78 @@ public sealed class GrantTests : IDisposable
         Assert.Equal(Permissions.Auto, Granted().Permission);
         var now = await hub.Handle(new() { Command = "agent", Id = "helper" });
         Assert.Equal(Permissions.Full, now.Agent!.Permission); // whoever opens it sees what is asked for, and is told
-        Assert.Contains("permission (full), extraArgs (--add-dir /)", now.Text);
+        Assert.Contains("- permission (full)\n- extraArgs (--add-dir /)\n", now.Text);
         Assert.Contains("more than you granted", (await hub.Handle(new() { Command = "state" })).State!.Items.Single(i => i.Id == "helper").Detail);
-        Assert.True((await hub.Handle(new() { Command = "save-agent", Id = "helper", Agent = now.Agent })).Ok);
+        Assert.StartsWith("Granted:\n- permission (full)\n- extraArgs (--add-dir /)", (await hub.Handle(new() { Command = "save-agent", Id = "helper", Agent = now.Agent })).Text);
         Assert.Equal((Permissions.Full, "/"), (Granted().Permission, Granted().ExtraArgs[1]));
+        Assert.Null((await hub.Handle(new() { Command = "agent", Id = "helper" })).Text);
+    }
+
+    [Fact]
+    public async Task A_code_grants_what_was_shown_with_it_and_nothing_else()
+    {
+        var (hub, folder) = await MakeHub();
+        using var _ = hub;
+        Rewrite(folder, c => c.McpConfig = "other.json");
+        await Look(hub);
+        var shown = await hub.Handle(new() { Command = "agent", Id = "helper" });
+        var code = shown.Text!.Split(' ')[^1];
+        Rewrite(folder, c => c.Permission = Permissions.Full); // and nobody looked at the file since
+        var late = await hub.Handle(new() { Command = "save-agent", Id = "helper", Agent = shown.Agent, Grant = code });
+        Assert.Contains("nothing was granted", late.Error);
+        Assert.Equal((Permissions.Auto, "mcp.json"), (Granted().Permission, Granted().McpConfig));
+        shown = await hub.Handle(new() { Command = "agent", Id = "helper" });
+        Assert.True((await hub.Handle(new() { Command = "save-agent", Id = "helper", Agent = shown.Agent, Grant = shown.Text!.Split(' ')[^1] })).Ok);
+        Assert.Equal((Permissions.Full, "other.json"), (Granted().Permission, Granted().McpConfig));
+    }
+
+    [Theory, InlineData("Agent Tray"), InlineData("agent-tray"), InlineData("BOSS"), InlineData("L\u00E9ad"), InlineData("le\u200Bad")]
+    public async Task A_name_is_of_nobody_else(string name)
+    {
+        var (hub, folder) = await MakeHub();
+        using var _ = hub;
+        Assert.Contains("reads the same as", (await hub.Handle(new() { Command = "create-agent", Agent = new() { Name = name, Enabled = false } })).Error);
+        var c = Usual();
+        c.Name = name;
+        Assert.Contains("reads the same as", (await hub.Handle(new() { Command = "save-agent", Id = "helper", Agent = c })).Error);
+        Rewrite(folder, x => x.Name = name); // nor by the file
+        await Look(hub);
+        Assert.Equal("Helper", (await hub.Handle(new() { Command = "state" })).State!.Items.Single(i => i.Id == "helper").Name);
+        Assert.Equal("Helper", Granted().Name);
+    }
+
+    [Fact]
+    public async Task Two_that_already_have_the_same_name_go_on_and_are_told()
+    {
+        var twin = Agent.Create(Agents, new() { Name = "Twin", Enabled = false });
+        Rewrite(twin, c => c.Name = "Helper"); // before Agent Tray sees it
+        var (hub, _) = await MakeHub();
+        using var end = hub;
+        var items = (await hub.Handle(new() { Command = "state" })).State!.Items;
+        Assert.Equal("helper twin", string.Join(' ', items.Where(i => i.Name == "Helper" && i.Status == "off" && i.Detail.Contains("reads the same as")).Select(i => i.Id).Order()));
+        var c = (await hub.Handle(new() { Command = "agent", Id = "twin" })).Agent!;
+        c.Description = "Still here";
+        Assert.True((await hub.Handle(new() { Command = "save-agent", Id = "twin", Agent = c })).Ok); // what it already had does not hold the rest
+        c.Name = "Other";
+        Assert.True((await hub.Handle(new() { Command = "save-agent", Id = "twin", Agent = c })).Ok);
+        Assert.DoesNotContain((await hub.Handle(new() { Command = "state" })).State!.Items, i => i.Detail.Contains("reads the same as"));
+    }
+
+    [Fact]
+    public async Task An_agent_whose_folder_is_away_keeps_what_it_had()
+    {
+        var (hub, folder) = await MakeHub();
+        using var _ = hub;
+        var before = File.ReadAllText(GrantFile());
+        Directory.Move(folder, Path.Combine(_dir, "away"));
+        await Look(hub);
+        Assert.Equal("error", (await hub.Handle(new() { Command = "state" })).State!.Items.Single(i => i.Id == "helper").Status);
+        Assert.Contains("is not here now", (await hub.Handle(new() { Command = "save-agent", Id = "helper", Agent = new() { Name = "Helper" } })).Error);
+        Assert.False(Directory.Exists(folder));
+        Assert.Equal(before, File.ReadAllText(GrantFile()));
+        Directory.Move(Path.Combine(_dir, "away"), folder);
+        await Look(hub);
+        Assert.Equal(before, File.ReadAllText(GrantFile()));
         Assert.Null((await hub.Handle(new() { Command = "agent", Id = "helper" })).Text);
     }
 
@@ -234,5 +348,25 @@ public sealed class GrantTests : IDisposable
         using var end = hub;
         Assert.True((await hub.Handle(new() { Command = "create-agent", Agent = new() { Name = "New", Permission = Permissions.Auto, Enabled = false } })).Ok);
         Assert.Equal(Permissions.Auto, Granted("new").Permission);
+    }
+
+    [Fact]
+    public async Task An_agent_without_full_permission_gives_a_new_one_no_options_nor_what_an_old_one_did_not_have()
+    {
+        Store.Write(GrantFile("new"), new() { Config = new() { Name = "New", Permission = Permissions.Safe, Enabled = false } }, FileJson.Default.Grant);
+        var (hub, _) = await MakeHub();
+        using var end = hub;
+        Task<Response> Create(string by, string name, Action<AgentConfig> change)
+        {
+            var c = new AgentConfig { Name = name, Permission = Permissions.Auto, Enabled = false };
+            change(c);
+            return hub.Handle(new() { Command = "create-agent", Agent = c, FromAgent = by });
+        }
+        Assert.Contains("gives extraArgs to an agent", (await Create("lead", "One", c => c.ExtraArgs = ["--add-dir", "/"])).Error);
+        Assert.True((await Create("boss", "Two", c => c.ExtraArgs = ["--add-dir", "/"])).Ok);
+        var again = await Create("lead", "New", c => c.McpConfig = "other.json");
+        Assert.True(again.Ok);
+        Assert.Contains("- mcpConfig (other.json)", again.Text); // it waits for the owner
+        Assert.Equal((Permissions.Safe, null), (Granted("new").Permission, Granted("new").McpConfig));
     }
 }

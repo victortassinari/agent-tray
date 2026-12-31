@@ -363,6 +363,8 @@ public sealed class Request
     public AgentConfig? Agent { get; set; }
     public Settings? Settings { get; set; }
     public RouteConfig? Route { get; set; }
+    /// <summary>The code that came with what an agent asks for beyond what it has: only that is granted.</summary>
+    public string? Grant { get; set; }
     /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
     public string? FromAgent { get; set; }
     public string? FromTerminal { get; set; }

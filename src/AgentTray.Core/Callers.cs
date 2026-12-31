@@ -114,7 +114,11 @@ public sealed partial class Hub
                 if (!own) Terminal(its);
                 break;
             case "save": Terminal(r.Id ?? ""); if (r.Session?.Permission is { Length: > 0 } p) Needs(p, "This terminal"); break;
-            case "create-agent": Agent(r.Agent); break;
+            case "create-agent":
+                Agent(r.Agent);
+                // Most options have no level to compare: the ones that are known are not all that open a door.
+                if (by.Permission != Permissions.Full && r.Agent is { ExtraArgs.Count: > 0 }) throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, gives extraArgs to an agent.");
+                break;
             case "save-agent": Needs(AgentOf(r.Id ?? "").Reach, "This agent"); Agent(r.Agent); break;
             case "route" when r.Route is { Agent.Length: > 0 } route:
                 if (route.Agent.StartsWith(Deliveries.Prefix)) Terminal(route.Agent[Deliveries.Prefix.Length..]); else Needs(AgentOf(route.Agent).Reach, "This agent");
