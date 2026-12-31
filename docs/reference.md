@@ -12,7 +12,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | `deliveries.json` | messages and tasks for terminals, including their text and the last answers |
 | `messages/` | the whole text of the messages that were too long to be typed in a terminal, as `atray message <id>` prints it. They are deleted with their messages: the last hundred that are over stay |
 | `open.json` | what is open now, to bring back after a restart |
-| `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages |
+| `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages, and in `granted.json` [what you granted to it](creating-agents.md#what-you-granted) |
 | `*.json.bak` | the version before, used by itself when a power cut breaks a file |
 | `browsers/` | browser profiles, with their logins |
 | `agent-tray.log` | errors |

@@ -143,6 +143,16 @@ public sealed class WindowTests
     });
 
     [Fact]
+    public Task What_an_agent_asks_for_by_itself_is_said_before_saving() => On("dark", "en", async (w, s) =>
+    {
+        var d = new AgentDialog(s, new() { Name = "X", Cli = "claude" }, null, "x", "agent.json asks for more than you granted: permission (full).");
+        _ = w.Dialog(d);
+        await Settle();
+        Assert.Contains(d.GetVisualDescendants().OfType<TextBlock>(), t => t.IsVisible && t.Text?.Contains("more than you granted: permission (full)") == true);
+        d.Done("");
+    });
+
+    [Fact]
     public Task Where_to_ask_for_approval_is_chosen_with_the_conversations() => On("dark", "en", async (w, s) =>
     {
         var d = new RoutesDialog(s, Talks());

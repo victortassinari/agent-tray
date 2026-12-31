@@ -551,7 +551,7 @@ public sealed partial class Hub : IDisposable
                 {
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
-                    Detail = a.Problem ?? box?.Problem ?? (a.Working ? a.Doing : a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
+                    Detail = a.Problem ?? box?.Problem ?? a.Wants ?? (a.Working ? a.Doing : a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
                     HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
@@ -714,7 +714,7 @@ public sealed partial class Hub : IDisposable
                 return new();
             case "stop": AgentOf(r.Id!).Stop(); return new();
             case "new-conversation": AgentOf(r.Id!).NewConversation(); return new();
-            case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Config, Activity = a.Activity, Id = a.Folder };
+            case "agent": Look(); var a = AgentOf(r.Id!); return new() { Agent = a.Asked, Activity = a.Activity, Id = a.Folder, Text = a.Wants };
             case "create-agent":
             {
                 var c = Checked(r.Agent);
@@ -725,9 +725,10 @@ public sealed partial class Hub : IDisposable
                     await new Courier(_settings.CourierFolder, _store).CreateGroup(id, id, group);
                     c.Inbox = new() { Conversation = id, Project = id };
                 }
-                var folder = Agent.Create(_settings.AgentsFolder, c);
+                var made = Path.GetFileName(Agent.Create(_settings.AgentsFolder, c)).ToLowerInvariant();
                 LoadAgents();
-                return new() { Id = Path.GetFileName(folder).ToLowerInvariant() };
+                lock (_lock) if (_agents.GetValueOrDefault(made) is { Wants: not null } again) again.Give(c); // one with this name was here before, with less
+                return new() { Id = made };
             }
             case "conversations":
             {
@@ -778,7 +779,18 @@ public sealed partial class Hub : IDisposable
                 LoadAgents();
                 return new() { Text = n.Agent.StartsWith(Deliveries.Prefix) ? Shares(n.Agent) : null };
             }
-            case "save-agent": Store.Write(Path.Combine(AgentOf(r.Id!).Folder, "agent.json"), Checked(r.Agent), FileJson.Default.AgentConfig); LoadAgents(); return new();
+            case "save-agent":
+                var saved = Checked(r.Agent);
+                lock (_lock)
+                {
+                    var its = AgentOf(r.Id!);
+                    // The permission was already compared with the one of who calls. The rest has no level to compare.
+                    if (by is not null && by.Permission != Permissions.Full && its.Beyond(saved).Where(x => !x.StartsWith("permission ")).ToList() is { Count: > 0 } more)
+                        throw new UnauthorizedAccessException($"Only the owner, or an agent with full permission, gives this to an agent: {string.Join(", ", more)}.");
+                    its.Give(saved);
+                }
+                LoadAgents();
+                return new();
             case "browser": await Browser(r.Id!, r.Flag); return new();
             case "close-browser": if (!await _browsers.Close(BrowserOf(r.Id!).Key)) throw new InvalidOperationException("The browser is still open: a page or a download may be asking something."); return new();
             case "settings":
@@ -802,7 +814,7 @@ public sealed partial class Hub : IDisposable
                     {
                         foreach (var s in _saved.Where(s => s.Group == old)) s.Group = now;
                         SaveSaved();
-                        foreach (var x in _agents.Values.Where(x => x.Config.Group == old)) { x.Config.Group = now; Store.Write(Path.Combine(x.Folder, "agent.json"), x.Config, FileJson.Default.AgentConfig); }
+                        foreach (var x in _agents.Values.Where(x => x.Asked.Group == old)) { x.Asked.Group = now; Store.Write(Path.Combine(x.Folder, "agent.json"), x.Asked, FileJson.Default.AgentConfig); }
                     }
                 }
                 LoadAgents();

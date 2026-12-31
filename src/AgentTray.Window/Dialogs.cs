@@ -247,9 +247,10 @@ public sealed class AgentDialog : FormDialog
     private readonly ComboBox _cli, _model, _effort, _permission, _group, _account;
     private readonly CheckBox _enabled, _browser, _service;
 
-    public AgentDialog(StateView? s, AgentConfig? a, string? group, string? id = null) : base(s, a is null ? Texts.T("New agent", "Novo agente") : Texts.T("Edit agent", "Editar agente"), a is null ? Texts.T("Create", "Criar") : Texts.T("Save", "Salvar"), 520)
+    public AgentDialog(StateView? s, AgentConfig? a, string? group, string? id = null, string? wants = null) : base(s, a is null ? Texts.T("New agent", "Novo agente") : Texts.T("Edit agent", "Editar agente"), a is null ? Texts.T("Create", "Criar") : Texts.T("Save", "Salvar"), 520)
     {
         (_id, _a) = (id, a ?? new() { Permission = Permissions.Auto });
+        if (wants is not null) Note("⚠️ " + wants);
         _name = Text(Texts.T("Name", "Nome"), _a.Name);
         _description = Text(Texts.T("What it does", "O que ele faz"), _a.Description, null, true);
         _cli = CliPick(a?.Cli);

@@ -53,8 +53,16 @@ public sealed class Agent
 
     public string Folder { get; }
     public string Id { get; }
+    /// <summary>What it runs with: agent.json, within what the owner granted.</summary>
     public AgentConfig Config { get; private set; } = new();
+    /// <summary>What agent.json says, granted or not.</summary>
+    internal AgentConfig Asked { get; private set; } = new();
     public string? Problem { get; private set; }
+    /// <summary>That agent.json asks for more than was granted, in words for the owner. The agent goes on with what it had.</summary>
+    public string? Wants { get; private set; }
+    private readonly string _grantFile;
+    private readonly bool _seen;
+    private Grant _grant;
     public string Doing { get { lock (_lock) return string.Join(" · ", _lanes.Values.Where(l => l.Process is not null).Select(l => l.Doing).Where(d => d.Length > 0).Distinct()); } }
     /// <summary>Sends one message back to where the request came from. False: refused for good. It throws when it is worth trying again.</summary>
     public Func<QueuedMessage, string, bool, Task<bool>>? Reply { get; set; }
@@ -84,6 +92,9 @@ public sealed class Agent
         (_store, Folder, Id) = (store, folder, Path.GetFileName(folder).ToLowerInvariant());
         _stateFile = store.PathOf("agents", Id, "state.json");
         _state = Store.Read(_stateFile, FileJson.Default.AgentState);
+        _grantFile = store.PathOf("agents", Id, "granted.json");
+        _seen = File.Exists(_grantFile);
+        _grant = Store.Read(_grantFile, FileJson.Default.Grant);
         LoadActivity();
         Reload();
         foreach (var (key, m) in _state.Behind)
@@ -119,15 +130,53 @@ public sealed class Agent
     {
         try
         {
-            Config = JsonSerializer.Deserialize(Store.ReadShared(Path.Combine(Folder, "agent.json")), FileJson.Default.AgentConfig) ?? new();
-            if (Config.Name.Length == 0) Config.Name = Path.GetFileName(Folder);
-            Config.Permission = Permissions.Clean(Config.Permission);
-            _ = Cli.Get(Config.Cli);
+            var asked = JsonSerializer.Deserialize(Store.ReadShared(Path.Combine(Folder, "agent.json")), FileJson.Default.AgentConfig) ?? new();
+            if (asked.Name.Length == 0) asked.Name = Path.GetFileName(Folder);
+            asked.Permission = Permissions.Clean(asked.Permission);
+            _ = Cli.Get(asked.Cli);
+            Weigh(asked);
             Problem = null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
         lock (_lock)
             if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
+    }
+
+    /// <summary>Takes from agent.json what the owner granted. What it no longer asks for is no longer granted either: to have it back, it asks again.</summary>
+    private void Weigh(AgentConfig asked)
+    {
+        // The first time that it is seen, as after the update that brought this, what is there is what the owner gave it.
+        var (config, wider) = Grants.Weigh(asked, _grant.Config ?? (_seen ? Grants.Least(asked) : asked));
+        var more = string.Join(", ", wider);
+        var told = _grant.Told == more;
+        Wants = more.Length == 0 ? null : Texts.T($"agent.json asks for more than you granted: {more}. The agent goes on with what it had. To grant it, open Edit, check it and save, or run: atray edit-agent {Id} --grant",
+            $"O agent.json pede mais do que você concedeu: {more}. O agente continua com o que tinha. Para conceder, abra Editar, confira e salve, ou rode: atray edit-agent {Id} --grant");
+        (Asked, Config) = (asked, config);
+        Keep(new() { Config = Grants.Clone(config), Told = more });
+        if (Wants is null || told) return;
+        Note("error", Wants);
+        _store.Log($"agent {Id}: {Wants}");
+    }
+
+    private void Keep(Grant now)
+    {
+        static string Text(Grant g) => JsonSerializer.Serialize(g, FileJson.Default.Grant);
+        var same = Text(now) == Text(_grant) && File.Exists(_grantFile);
+        _grant = now;
+        if (same) return;
+        try { Store.Write(_grantFile, now, FileJson.Default.Grant); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.Log($"agent {Id}: what was granted could not be written down: {e.Message}"); } // it still counts until Agent Tray ends
+    }
+
+    /// <summary>What these settings have beyond what was granted.</summary>
+    internal List<string> Beyond(AgentConfig c) => Grants.Weigh(c, _grant.Config ?? Grants.Least(c)).Wider;
+
+    /// <summary>Someone who may do it gives the agent all that is in these settings.</summary>
+    internal void Give(AgentConfig c)
+    {
+        Keep(new() { Config = Grants.Clone(c) }); // first: if the file does not go, it only has less
+        Store.Write(Path.Combine(Folder, "agent.json"), c, FileJson.Default.AgentConfig);
+        Reload();
     }
 
     /// <summary>Queues a request. The queue is on disk before this returns, so a crash loses nothing; if it cannot be, this throws and it can be asked again. Returns false for a repeated id.</summary>

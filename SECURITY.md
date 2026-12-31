@@ -5,6 +5,8 @@ Report problems through **Security, Report a vulnerability** on GitHub, not in a
 What to know before using it:
 
 - An agent runs with your user. `permission` is enforced by its CLI, not by Agent Tray.
+- An agent can write in its own folder. What it asks for in `agent.json` beyond what you granted [waits for you](docs/creating-agents.md#what-you-granted). Its rules, skills and
+  MCP file have no such check, and neither has a new agent folder that a program writes by hand: it is granted as it is first seen.
 - Whoever can write to an agent on WhatsApp can ask it for things. Keep the group small and the permission below `full`.
 - A customer service agent runs without tools, and the run is stopped if one shows up. It still runs on your computer, with your subscription, and
   whoever writes to it may get it to repeat its own rules.

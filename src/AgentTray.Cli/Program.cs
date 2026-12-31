@@ -44,6 +44,7 @@ const string help = """
                        [--conversation <courier conversation> --project <courier project>]
                        [--service on|off] [--messages-per-day 40] [--tokens-per-day 500000] [--limit-text text]
                                                    --service: for customers. It only talks: no files, commands or your settings
+                       [--grant]                   accepts what its agent.json asks for beyond what you gave it
       atray agent <agent>                          its settings and folder
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop | new <agent>                     stops what it is doing; starts another conversation
@@ -128,7 +129,7 @@ void List(StateView s)
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
 }
 
-string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group"];
+string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--limit-text", "--new-group", "--grant"];
 
 void Change(AgentConfig c)
 {
@@ -235,11 +236,18 @@ try
             }));
         }
         case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); return Print(await Ask(new() { Command = "create-agent", Agent = c, Text = Clear(Option("--new-group")) })); }
-        case "edit-agent": { var c = (await Ask(new() { Command = "agent", Id = Needs(1) })).Agent!; Change(c); return Print(await Ask(new() { Command = "save-agent", Id = args[1], Agent = c })); }
+        case "edit-agent":
+        {
+            var r = await Ask(new() { Command = "agent", Id = Needs(1) });
+            Change(r.Agent!);
+            // Saving gives the agent all that is there, also what somebody else wrote in the file.
+            if (r.Text is { } wants && !args.Contains("--grant")) throw new ArgumentException(wants);
+            return Print(await Ask(new() { Command = "save-agent", Id = args[1], Agent = r.Agent }));
+        }
         case "agent":
         {
             var r = await Ask(new() { Command = "agent", Id = Needs(1) });
-            return Print(r, () => Console.WriteLine($"{r.Id}\n{JsonSerializer.Serialize(r.Agent!, FileJson.Default.AgentConfig)}"));
+            return Print(r, () => Console.WriteLine($"{r.Id}\n{JsonSerializer.Serialize(r.Agent!, FileJson.Default.AgentConfig)}{(r.Text is { } wants ? "\n" + wants : "")}"));
         }
         case "activity":
         {

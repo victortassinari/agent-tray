@@ -33,7 +33,7 @@ You can use the same commands. What you send is typed as you wrote it, without t
 ## Permission
 
 - An agent never opens, commands, sees, changes or closes a terminal that may do more than itself, nor creates or changes an agent like that. When a message
-  of a conversation limited it, that limit counts.
+  of a conversation limited it, that limit counts. What an agent writes by itself in an `agent.json` [waits for you](creating-agents.md#what-you-granted).
 - A terminal may do what it was opened with. One that you opened without choosing a permission counts as `auto`, since your settings may start the CLI in
   an automatic mode, and an opencode one as `full`, since it runs almost everything without asking. What an agent opens gets an explicit permission, that your
   settings do not change:
