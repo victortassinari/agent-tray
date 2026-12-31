@@ -42,8 +42,11 @@ internal sealed class Notices
     internal Func<string, Task<int?>> Readers { get; init; } = _ => Task.FromResult<int?>(null);
     /// <summary>How long another program has to take a message.</summary>
     internal TimeSpan Grace { get; init; } = TimeSpan.FromMinutes(2);
-    /// <summary>The same thing is not said again to the same conversation for this long.</summary>
-    internal TimeSpan Again { get; init; } = TimeSpan.FromMinutes(10);
+    /// <summary>
+    /// The same thing is not said again to the same conversation for this long: enough for what is sent all at once. Longer than that, the reaction of the courier would be
+    /// alone on the message, and look like somebody has it.
+    /// </summary>
+    internal TimeSpan Again { get; init; } = TimeSpan.FromMinutes(1);
     internal TimeSpan Retry { get; init; } = TimeSpan.FromSeconds(10);
     /// <summary>For how long the courier may not know a conversation before that is for good.</summary>
     internal TimeSpan UnknownFor { get; init; } = Courier.Starting;
@@ -58,19 +61,22 @@ internal sealed class Notices
     /// On disk before this returns, or it throws and nothing of it stays here. With <paramref name="anyway"/>, for whoever will not say it again, it goes
     /// out even if it cannot be written now.
     /// </summary>
-    internal void Add(string id, string from, string text, string? unlessRead = null, bool anyway = false)
+    internal void Add(string id, string from, string text, string? unlessRead = null, bool anyway = false, TimeSpan after = default)
     {
         lock (_lock)
         {
             if (_items.Any(n => n.Id == id && n.Text == text)) return;
             var now = DateTime.UtcNow;
-            var n = new Notice { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now };
+            var n = new Notice { Id = id, From = from, Text = text, UnlessRead = unlessRead is not null, Why = unlessRead, Since = now, Due = unlessRead is not null ? now + Grace : now + after };
             _items.Add(n);
             if (anyway) SaveOrLater();
             else try { Save(); } catch { _items.Remove(n); throw; }
         }
         Wake();
     }
+
+    /// <summary>What was still to be said about these is no longer true.</summary>
+    internal void Drop(IEnumerable<string> ids) { lock (_lock) if (_items.RemoveAll(n => ids.Contains(n.Id)) > 0) SaveOrLater(); }
 
     internal void Wake() { lock (_lock) if (_loop.IsCompleted && (_items.Count > 0 || _unsaved is not null)) _loop = Task.Run(Work); }
 
@@ -142,8 +148,12 @@ internal sealed class Notices
 
     // ---------------------------------------------------------------- what it says
 
-    internal static string Forwarded => Texts.T("⚠️ No agent acts on forwarded messages, nor on one whose author I could not confirm. If you want something done with it, write it in a message of yours.",
-        "⚠️ Nenhum agente age por mensagem encaminhada nem por uma cujo autor eu não confirmei. Se quer algo com ela, escreva o pedido numa mensagem sua.");
+    internal static string Held => Texts.T("📎 I kept what you forwarded, but nobody acts on it alone: the words are of someone else. Write or record here what you want done with it, and it goes along with your message.",
+        "📎 Guardei o que você encaminhou, mas ninguém age só com isso: as palavras são de outra pessoa. Escreva ou grave aqui o que você quer, e o que foi encaminhado vai junto com a sua mensagem.");
+    internal static string Forwarded => Texts.T("⚠️ No agent read this: only the owner can forward a message to an agent. Write what you need in a message of yours.",
+        "⚠️ Nenhum agente leu isto: só o dono pode encaminhar mensagem para um agente. Escreva o que você precisa numa mensagem sua.");
+    internal static string Uncertain => Texts.T("⚠️ No agent read this: I could not confirm who wrote it, which happens with an edited message. Send it again as a new message.",
+        "⚠️ Nenhum agente leu isto: não consegui confirmar quem escreveu, o que acontece com mensagem editada. Mande de novo, como mensagem nova.");
     internal static string Unreadable => Texts.T("⚠️ This message could not be opened here, so no agent read it. Please send it again.", "⚠️ Não consegui abrir esta mensagem aqui, então nenhum agente leu. Mande de novo, por favor.");
     internal static string Nobody => Texts.T("⚠️ No agent read this message: no agent is connected to this conversation. The owner can connect one in Agent Tray, in Conversations.",
         "⚠️ Nenhum agente leu esta mensagem: não há agente ligado a esta conversa. O dono pode ligar um no Agent Tray, em Conversas.");
