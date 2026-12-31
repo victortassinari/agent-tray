@@ -208,6 +208,13 @@ public sealed partial class LinuxDesktop : Desktop
         return ScreenQuestion.Answer(() => Screen(h, pid), down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"), print, yes);
     }
 
+    public override bool Choose(nint h, int pid, string print, int option)
+    {
+        if (h <= 0) return false;
+        void Key(string key) => Tmux("send-keys", "-t", $"={IdOf(h)}:", key);
+        return ScreenChoice.Answer(() => Screen(h, pid), down => Key(down ? "Down" : "Up"), () => Key("Enter"), () => Key("Escape"), print, option);
+    }
+
     private static string[] Attach(string id) => ["-L", Socket, "attach-session", "-t", "=" + id];
 
     public override (string Exe, List<string> Args)? AttachCommand(string id) => Open(true).ContainsKey(id) ? (TmuxExe, [.. Attach(id)]) : null;

@@ -21,6 +21,8 @@ public sealed class Settings
     public bool OpenHidden { get; set; } = true;
     /// <summary>Claude Code asks whether to trust a new folder. On: Agent Tray answers yes in the terminals it opens.</summary>
     public bool TrustFolders { get; set; }
+    /// <summary>The Claude Code terminals that Agent Tray opens write their questions, instead of a box that waits on a screen nobody sees.</summary>
+    public bool WrittenQuestions { get; set; } = true;
     public string Theme { get; set; } = "system";
     public string Language { get; set; } = "system";
     public List<GroupConfig> Groups { get; set; } = [];
@@ -401,6 +403,7 @@ public sealed class Response
 [JsonSerializable(typeof(DeliveryState))]
 [JsonSerializable(typeof(List<Notice>))]
 [JsonSerializable(typeof(List<SaidNotice>))]
+[JsonSerializable(typeof(List<WrittenQuestion>))]
 public sealed partial class FileJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

@@ -46,6 +46,8 @@ public abstract class Desktop
     public virtual (int Column, string Above, string Line)? Caret(nint window, int pid) => null;
     /// <summary>Answers the question with this print, if it is still the one on the screen. True when it went away.</summary>
     public virtual bool Answer(nint window, int pid, string print, bool yes) => false;
+    /// <summary>Chooses in the question with this print, from 1; 0 leaves it. False when it is not there anymore.</summary>
+    public virtual bool Choose(nint window, int pid, string print, int option) => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
     public abstract nint FindTerminal(string mark);
     /// <summary>The terminal window where this process runs, or 0.</summary>
@@ -212,9 +214,12 @@ public sealed class WindowsDesktop : Desktop
         return p.ExitCode == 0 && text.Result.Split('\n') is [var column, var above, var line, ..] && int.TryParse(column, out var x) ? (x, above, line) : null;
     }
 
-    public override bool Answer(nint window, int pid, string print, bool yes)
+    public override bool Answer(nint window, int pid, string print, bool yes) => Pressed(pid, print, yes ? "yes" : "no");
+    public override bool Choose(nint window, int pid, string print, int option) => Pressed(pid, print, option.ToString());
+
+    private static bool Pressed(int pid, string print, string what)
     {
-        using var p = Helper("answer", pid, print, yes ? "yes" : "no");
+        using var p = Helper("answer", pid, print, what);
         if (p.WaitForExit(20_000)) return p.ExitCode == 0;
         p.Kill();
         return false;
