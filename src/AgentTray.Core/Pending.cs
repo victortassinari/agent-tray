@@ -5,9 +5,10 @@ using System.Text.RegularExpressions;
 namespace AgentTray.Core;
 
 /// <summary>Something that Claude Code asked to do and that has no result yet.</summary>
-internal sealed record PendingCall(string Tool, JsonElement Input)
+internal sealed record PendingCall(string Tool, JsonElement Input, string Id = "")
 {
-    public string Say(string name) => Input.ValueKind == JsonValueKind.Object && Input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    /// <summary>Half of an emoji is not a text that can be read: then nothing is known.</summary>
+    public string Say(string name) { try { return Input.ValueKind == JsonValueKind.Object && Input.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : ""; } catch (InvalidOperationException) { return ""; } }
 }
 
 /// <summary>
@@ -49,11 +50,11 @@ internal static partial class Pending
                 foreach (var b in c.EnumerateArray().Where(b => b.ValueKind == JsonValueKind.Object))
                 {
                     string? Str(string n) => b.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-                    if (Str("type") == "tool_use" && Str("id") is { } id && Str("name") is { } tool) open[id] = new(tool, b.TryGetProperty("input", out var i) ? i.Clone() : default);
+                    if (Str("type") == "tool_use" && Str("id") is { } id && Str("name") is { } tool) open[id] = new(tool, b.TryGetProperty("input", out var i) ? i.Clone() : default, id);
                     else if (Str("type") == "tool_result" && Str("tool_use_id") is { } done) open.Remove(done);
                 }
             }
-            catch (JsonException) { /* cut in the middle */ }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { /* cut in the middle, or not a text */ }
         }
         return [.. open.Values];
     }
@@ -69,29 +70,43 @@ internal static partial class Pending
         if (q.File is { } name)
         {
             var end = Bare(name).Replace('\\', '/');
-            var lines = q.Seen.Select(l => Written().Match(l)).Where(m => m.Success).Select(m => Bare(m.Groups[1].Success ? m.Groups[1].Value : q.Whole ? "" : m.Groups[2].Value)).Where(l => l.Length > 0).ToList();
+            var lines = q.Seen.Select(l => Written().Match(l)).Where(m => m.Success).Select(m => (New: m.Groups[1].Success, Text: Bare(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value))).Where(l => l.Text.Length > 0).ToList();
+            // A command may be shown as a change in the file that it changes.
+            if (all.Any(p => p.Tool is "Bash" or "PowerShell" && Bare(p.Say("command")).Contains(end[(end.LastIndexOf('/') + 1)..]))) return null;
             return Only(all.Where(p => p.Tool is "Write" or "Edit" or "MultiEdit" or "NotebookEdit")
                 .Where(p => Bare(p.Say("file_path") + p.Say("notebook_path")).Replace('\\', '/') is var path && (path == end || path.EndsWith("/" + end.TrimStart('/'))))
-                // The lines around a change are not in it, so only the new ones are looked for. A whole file has them all.
-                .Where(p => p.Tool != "Write" || Bare(p.Say("content")) is var content && lines.All(content.Contains)));
+                // The lines around a change are not in it, so only the new ones are looked for. A whole file has them all. Without any, nothing says that it is this one.
+                .Where(p => (p.Tool == "Write" ? lines : [.. lines.Where(l => l.New)]) is { Count: > 0 } seen && Bare(p.Tool switch { "Write" => p.Say("content"), "Edit" => p.Say("new_string"), "NotebookEdit" => p.Say("new_source"), _ => "" }) is var written && seen.All(l => written.Contains(l.Text))));
         }
         var rule = q.Seen.FindLastIndex(l => l.Length >= 20 && l.All(c => c == '╌'));
         if (rule < 0) return null;
         var from = rule == 0 ? -1 : q.Seen.FindLastIndex(rule - 1, l => l.Length >= 20 && l.All(c => c == '╌'));
         var shown = Bare(string.Concat(q.Seen[(from + 1)..rule].Select(l => l.StartsWith(" │ ") ? l[3..] : l)));
-        var commands = all.Where(p => p.Tool is "Bash" or "PowerShell").ToList();
-        if (commands.Count > 0 && Only(commands.Where(p => Bare(p.Say("command")) is var c && (from >= 0 ? c == shown : shown.Length >= 20 && c.EndsWith(shown)))) is { } command) return command;
-        // With only one thing waiting, that is what it asks about.
-        return all is [var only] && only.Tool is not ("Bash" or "PowerShell" or "AskUserQuestion" or "ExitPlanMode") ? only : null;
+        return Only(all.Where(p => p.Tool is "Bash" or "PowerShell" && Bare(p.Say("command")) is var c && (from >= 0 ? c == shown : shown.Length >= 20 && c.EndsWith(shown))));
     }
 
-    /// <summary>What a list asks, in full: every question with every option, or the plan.</summary>
-    internal static string? Of(ScreenChoice c, IReadOnlyList<PendingCall> all)
+    private static string Letters(string text) => string.Concat(text.Where(char.IsLetterOrDigit));
+
+    /// <summary>What a list asks, in full, and which call it is: every question with every option, or the plan. What is on the screen has to be in it.</summary>
+    internal static (string Text, string Id)? Of(ScreenChoice c, IReadOnlyList<PendingCall> all)
+    {
+        try { return Full(c, all) is { Length: > 0 } text ? (text, all.First(p => p.Tool == (c.Kind == ChoiceKind.Plan ? "ExitPlanMode" : "AskUserQuestion")).Id) : null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static string? Full(ScreenChoice c, IReadOnlyList<PendingCall> all)
     {
         if (c.Kind == ChoiceKind.Other || all.Where(p => p.Tool == (c.Kind == ChoiceKind.Plan ? "ExitPlanMode" : "AskUserQuestion")).ToList() is not [var one]) return null;
-        if (c.Kind == ChoiceKind.Plan) return one.Say("plan") is { Length: > 0 } plan ? Secrets.Unmarked(plan) : null;
+        if (c.Kind == ChoiceKind.Plan)
+        {
+            var plan = one.Say("plan");
+            var shown = c.Text.Split('\n', Secrets.Broken).Where(l => l.Trim() is not ("Ready to code?" or "Here is Claude's plan:" or "Would you like to proceed?")).Select(Letters).Where(l => l.Length > 0).ToList();
+            return shown.Count > 0 && Letters(plan) is var whole && shown.All(whole.Contains) ? Secrets.Unmarked(plan) : null;
+        }
         if (!one.Input.TryGetProperty("questions", out var questions) || questions.ValueKind != JsonValueKind.Array) return null;
         var text = new StringBuilder();
+        var screen = Letters(c.Text);
+        if (!questions.EnumerateArray().Any(q => q.ValueKind == JsonValueKind.Object && q.TryGetProperty("question", out var v) && v.ValueKind == JsonValueKind.String && Letters(v.GetString()!) is { Length: > 0 } asked && screen.Contains(asked))) return null;
         foreach (var q in questions.EnumerateArray())
         {
             string Str(JsonElement e, string n) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";

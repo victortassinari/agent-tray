@@ -19,7 +19,7 @@ public sealed class EverythingTests : IDisposable
     private static string Row(string type, object content, bool side = false) => JsonSerializer.Serialize(new { type, isSidechain = side, message = new { role = type, content } });
     private static object Use(string id, string name, object input) => new { type = "tool_use", id, name, input };
     private string Record(params string[] rows) { var f = Path.Combine(_dir, "talk.jsonl"); File.WriteAllLines(f, rows); return f; }
-    private static List<PendingCall> Calls(params (string Tool, object Input)[] all) => [.. all.Select(x => new PendingCall(x.Tool, JsonSerializer.SerializeToElement(x.Input)))];
+    private static List<PendingCall> Calls(params (string Tool, object Input)[] all) => [.. all.Select(x => new PendingCall(x.Tool, JsonSerializer.SerializeToElement(x.Input), "t" + x.Tool))];
 
     [Fact]
     public void What_has_no_result_yet_is_waiting()
@@ -58,6 +58,23 @@ public sealed class EverythingTests : IDisposable
         Assert.Equal(content, Pending.Of(q, Calls(("Write", new { file_path = @"C:\code\big.txt", content }), ("Write", new { file_path = @"C:\code\other.txt", content })))!.Say("content"));
         Assert.Null(Pending.Of(q, Calls(("Write", new { file_path = @"C:\code\big.txt", content = "something else" }))));
         Assert.Null(Pending.Of(q, Calls(("Write", new { file_path = @"C:\code\verybig.txt", content }))));
+    }
+
+    [Fact]
+    public void What_is_not_proved_by_the_screen_is_not_known()
+    {
+        var q = ScreenQuestion.Read(CutCommand("python step.py --number 69 &&", "python step.py --number 70"))!;
+        Assert.Null(Pending.Of(q, Calls(("Agent", new { prompt = "help" })))); // the helper that asks is waited for
+        Assert.Null(Pending.Of(q, Calls(("WebFetch", new { url = "https://example.com" }))));
+        var e = ScreenQuestion.Read($"  59 +new line\n  60  around\n{Dashes}\n Do you want to make this edit to a.txt?\n ❯ 1. Yes\n   2. No\n ↑ 43 more lines\n tab to amend · esc to cancel")!;
+        Assert.NotNull(Pending.Of(e, Calls(("Edit", new { file_path = "/c/a.txt", old_string = "x", new_string = "new line\nand more" }))));
+        Assert.Null(Pending.Of(e, Calls(("Edit", new { file_path = "/c/a.txt", old_string = "x", new_string = "harmless" }))));
+        Assert.Null(Pending.Of(e, Calls(("Edit", new { file_path = "/c/a.txt", old_string = "x", new_string = "new line" }), ("Bash", new { command = "sed -i s/x/y/ a.txt" }))));
+        var p = ScreenChoice.Read(LongPlan)!;
+        Assert.Null(Pending.Of(p, Calls(("ExitPlanMode", new { plan = "Another plan" }))));
+        Assert.Null(Pending.Of(ScreenChoice.Read(Several)!, Calls(("AskUserQuestion", new { questions = new[] { new { question = "Which city?" } } }))));
+        using var half = JsonDocument.Parse("""{"command":"\ud83d"}""");
+        Assert.Null(Pending.Of(q, [new("Bash", half.RootElement.Clone())]));
     }
 
     // ---------------------------------------------------------------- the lists of the other CLIs
@@ -141,6 +158,7 @@ public sealed class EverythingTests : IDisposable
     private string Id => Last.Project.Split(' ')[^1];
     private static async Task Until(Func<bool> done) { for (var i = 0; i < 500 && !done(); i++) await Task.Delay(10, TestContext.Current.CancellationToken); Assert.True(done()); }
 
+    private bool _broken;
     private Approvals Make(string screen, List<PendingCall>? calls = null, Handover file = Handover.Sent) => new(_store)
     {
         Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Screen = _ => screen, Look = l => l, Calls = _ => calls ?? [],
@@ -148,7 +166,7 @@ public sealed class EverythingTests : IDisposable
         SendFile = (_, path, _, _) => { _files.Add(File.ReadAllText(path)); return Task.FromResult(file); },
         Reply = (_, text) => { lock (_elsewhere) _elsewhere.Add(text); return Task.CompletedTask; },
         Press = (_, _, yes) => { _pressed.Add(yes); return true; }, Choose = (_, _, option) => { _chosen.Add(option); return true; },
-        Deliver = (l, m) => _given.Add((l.TrayId, m)),
+        Deliver = (l, m) => { if (_broken) throw new IOException("full"); Assert.Empty(_chosen); _given.Add((l.TrayId, m)); }, // kept before the question is left
     };
 
     private static LiveSession Stopped(string cli = "claude") => new() { Pid = 7, TrayId = "abc123", Cli = cli, Name = "Shop", Status = "waiting", Folder = "/", Args = [], StatusAt = 5 };
@@ -251,7 +269,7 @@ public sealed class EverythingTests : IDisposable
     [Theory, InlineData("2", 2), InlineData("change step 3", 0), InlineData("1", -1), InlineData("yes", -1)]
     public async Task A_plan_is_shown_whole_and_approved_only_for_this_time(string answer, int chosen)
     {
-        var a = Make(LongPlan, Calls(("ExitPlanMode", new { plan = string.Join('\n', Enumerable.Range(1, 50).Select(i => $"{i}. Step {i}")) })));
+        var a = Make(LongPlan, Calls(("ExitPlanMode", new { plan = "# Plan\n" + string.Join('\n', Enumerable.Range(1, 50).Select(i => $"{i}. Step {i}")) })));
         await a.Watch([Stopped()]);
         Assert.Contains("50. Step 50", string.Concat(_said.Select(s => s.Text)));
         Assert.Contains("auto mode (only on the computer: it is not only for this time)", Last.Text);
@@ -262,6 +280,66 @@ public sealed class EverythingTests : IDisposable
         if (chosen < 0) Assert.Contains("not one of the options", Last.Text);
         Assert.Equal(chosen == 0 ? 1 : 0, _given.Count);
         if (chosen == 0) Assert.Contains("The plan is not approved", _given[0].Message.Text);
+    }
+
+    [Fact]
+    public async Task A_part_of_a_plan_does_not_approve_it()
+    {
+        var a = Make(LongPlan, Calls(("ExitPlanMode", new { plan = "# Plan\n" + string.Join('\n', Enumerable.Range(1, 150).Select(i => $"{i}. Step {i}")) })));
+        await a.Watch([Stopped()]);
+        var (first, last, n) = (_said[0].Project, Id, _said.Count);
+        Assert.True(n > 1);
+        Assert.DoesNotContain(last, string.Concat(_said.SkipLast(1).Select(s => s.Project + s.Text)));
+        a.Take(Message("2", quotes: first));
+        await Until(() => _said.Count == n + 1);
+        Assert.Contains("only a part", Last.Text);
+        Assert.Empty(_chosen);
+        a.Take(Message("2", quotes: "request " + last));
+        await Until(() => _chosen.Count == 1);
+        Assert.Equal(0, a.Count);
+    }
+
+    [Fact]
+    public async Task What_was_shown_has_to_be_still_waiting()
+    {
+        var calls = Calls(("ExitPlanMode", new { plan = "# Plan\n1. Step 1\n2. Step 2\n3. Step 3" }));
+        var a = Make(LongPlan, calls);
+        await a.Watch([Stopped()]);
+        calls[0] = calls[0] with { Id = "another" };
+        a.Take(Message(Id + " 2"));
+        await Until(() => Last.Text.Contains("no longer open"));
+        Assert.Empty(_chosen);
+    }
+
+    [Fact]
+    public async Task Words_that_could_not_be_kept_leave_the_question_there()
+    {
+        _broken = true;
+        var a = Make(Several, Asked);
+        await a.Watch([Stopped()]);
+        a.Take(Message(Id + " Alpha"));
+        await Until(() => Last.Text.Contains("could not be kept"));
+        Assert.Empty(_chosen);
+    }
+
+    [Fact]
+    public async Task A_long_option_is_shown_to_its_end()
+    {
+        var a = Make($"{Line}\n  Ask · Way\n\n  Which way?\n\n  ❯ 1. Left\n       {string.Concat(Enumerable.Repeat("easy and calm ", 14))}\n       and it deletes all\n    2. Always right\n       ok\n\n  ↑/↓ to navigate · enter to select · esc to cancel");
+        await a.Watch([Stopped()]);
+        Assert.Contains("and it deletes all", string.Concat(_said.Select(s => s.Text)));
+        a.Take(Message(Id + " 2")); // "always" is only a word of who asks
+        await Until(() => _chosen.Count == 1);
+    }
+
+    [Fact]
+    public void An_option_that_lasts_is_known_when_it_breaks_and_in_any_language()
+    {
+        var c = ScreenChoice.Read($"{Line}\n  New server\n\n    Use this and all\n      future servers\n  ❯ Continue without it\n\n  enter to confirm · esc to reject")!;
+        Assert.Equal([true, false], c.Options.Select(o => o.Lasts));
+        Assert.Equal([true, true, false], ScreenChoice.Read(Qwen().Replace("Sim, permitir uma vez", "Oui, toujours"), "qwen")!.Options.Select(o => o.Lasts));
+        Assert.True(Secrets.IsFile("config/ .e nv"));
+        Assert.False(Secrets.IsFile("docs/environment.md"));
     }
 
     [Fact]

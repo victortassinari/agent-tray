@@ -96,6 +96,9 @@ internal sealed partial class Approvals(Store store)
     /// <summary>A name for something else that is asked in the same conversation.</summary>
     internal string Reserve() { lock (_lock) return NewName(); }
 
+    /// <summary>Under the lock. False when it was not open anymore.</summary>
+    private bool Drop(Approval a) { if (a.OnlyNo is { } no) _open.Remove(no); return _open.Remove(a.Id); }
+
     private void Remove(Approval? a)
     {
         if (a is null) return;
@@ -302,20 +305,32 @@ internal sealed partial class Approvals(Store store)
                     if (c is not null)
                     {
                         var (at, print) = (s.At, c.Print);
-                        if (c is { Whole: false } or { Kind: ChoiceKind.Ask } && Pending.Of(c, Waiting(l)) is { Length: > 0 } full) c = c with { Text = full, Whole = true };
+                        string? call = null;
+                        if (c is { Whole: false } or { Kind: ChoiceKind.Ask } && Pending.Of(c, Waiting(l)) is { } full) (c, call) = (c with { Text = full.Text, Whole = true }, full.Id);
+                        // What was shown from the record is still what waits.
+                        bool Same() => Look(l) is { Status: "waiting" } now && now.StatusAt == at && (call is null || Waiting(l).Any(p => p.Id == call));
                         s.Open = List(NameOf(l), c, option => Task.Run(() =>
                         {
-                            if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && Choose(l, print, option)) return null;
+                            if ((option == 0 ? Look(l) is { Status: "waiting" } now && now.StatusAt == at : Same()) && Choose(l, print, option)) return null;
                             (s.Told, s.Next) = (null, DateTime.UtcNow);
                             return Gone;
                         }), Deliver is null || c.Kind == ChoiceKind.Other || c.Esc is null || l is not { TrayId: not null, Remote: null, Cli: "claude" } ? null : (m, words) => Task.Run(() =>
                         {
-                            // Leaving the question gives the turn back, and then the words are typed.
-                            if (!(Look(l) is { Status: "waiting" } now && now.StatusAt == at && Choose(l, print, 0))) { (s.Told, s.Next) = (null, DateTime.UtcNow); return Gone; }
+                            if (!Same()) { (s.Told, s.Next) = (null, DateTime.UtcNow); return Gone; }
                             m.Text = $"[Agent Tray: the owner answered in words, from far, the {(c.Kind == ChoiceKind.Plan ? "plan" : "question")} that was on this screen, and that is why it was closed: {Deliveries.Quoted(Agent.Short(c.Text, 400))}. "
                                 + $"{(c.Kind == ChoiceKind.Plan ? "The plan is not approved: change it as they say, and show it again" : "This is the answer: go on with it")}.] {words}";
-                            Deliver(l, m);
-                            return null;
+                            // Kept on disk first, and not typed while the question is there. Leaving it gives the turn back, and then the words are typed.
+                            try { Deliver(l, m); }
+                            catch (Exception e)
+                            {
+                                store.Log($"an answer in words was not kept: {e.Message}");
+                                (s.Told, s.Next) = (null, DateTime.UtcNow);
+                                return Texts.T("Your answer could not be kept, and nothing was done. The question comes again: answer it then.", "Não deu para guardar a sua resposta, e nada foi feito. A pergunta chega de novo: responda nela.");
+                            }
+                            if (Choose(l, print, 0)) return null;
+                            (s.Told, s.Next) = (null, DateTime.UtcNow);
+                            return Texts.T("Your answer is kept, but the question could not be closed. It is typed as soon as the terminal is free. If the question comes again, answer it with 0.",
+                                "A sua resposta está guardada, mas não deu para fechar a pergunta. Ela é digitada assim que o terminal ficar livre. Se a pergunta chegar de novo, responda 0.");
                         }));
                         await Tell(s.Open, c);
                     }
@@ -324,14 +339,16 @@ internal sealed partial class Approvals(Store store)
                     {
                         var (at, print) = (s.At, q.Print);
                         var call = q.Whole ? null : Pending.Of(q, Waiting(l));
+                        string? whole = null;
+                        try { if (call is not null) whole = Questions.Describe(call.Tool, call.Input); } catch (InvalidOperationException) { call = null; }
                         s.Open = Add(NameOf(l), q.CanAllow || call is not null, true, yes => Task.Run(() =>
                         {
                             // The moment it stopped tells two equal questions apart.
-                            if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && Press(l, print, yes)) return null;
+                            if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && (!yes || call is null || Waiting(l).Any(p => p.Id == call.Id)) && Press(l, print, yes)) return null;
                             (s.Told, s.Next) = (null, DateTime.UtcNow); // if it still waits, it asks again, with another name
                             return Gone;
                         }));
-                        await Tell(s.Open, call is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : Questions.Describe(call.Tool, call.Input), false);
+                        await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, false);
                     }
                     s.Times++;
                     s.Unknown = null;
@@ -392,7 +409,8 @@ internal sealed partial class Approvals(Store store)
                 + (a.Words is null ? "" : Texts.T(" Or write your answer instead of the number.", " Ou escreva a sua resposta no lugar do número."))
             : a.Words is not null ? Texts.T($"Quote this message and write your answer, or begin it with *{a.Id}*.", $"Cite esta mensagem e escreva a sua resposta, ou comece com *{a.Id}*.")
             : (a.Options.Count > 0 ? Texts.T($"Not all of it can be shown here, so from here it can only be left: *{a.Id} 0*. ", $"Nem tudo pode aparecer aqui, então daqui só dá para sair dela: *{a.Id} 0*. ") : "") + Texts.T("To choose, use the computer.", "Para escolher, use o computador.");
-        var asked = Hidden(c.Text).Trim();
+        // An option that does not fit its line is whole before the list.
+        var asked = Hidden(c.Options.Any(o => o.About.Length > 160) ? $"{c.Text}\n\n{string.Join('\n', c.Options.Select((o, i) => $"{i + 1}. {o.Label}: {o.About}"))}" : c.Text).Trim();
         if (asked.Length > Longest)
         {
             if ((a.Options.Keys.Any(k => k > 0) || a.Words is not null ? await InFile(a.Id, asked, false) : null) is { } begins) asked = begins;
@@ -400,14 +418,21 @@ internal sealed partial class Approvals(Store store)
         }
         var parts = Courier.Split(Agent.Short(asked, Longest) is { Length: > 0 } text ? text : "…", Part);
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
+        // Only the last message has the name that chooses: the ones before it have another.
+        var before = project;
         string Last() => $"{list}\n{Foot()}";
         var together = parts[^1].Length + Last().Length + head.Length < 1350;
+        if (parts.Count > 1 || !together)
+        {
+            lock (_lock) if (_open.ContainsKey(a.Id)) _open[a.OnlyNo = NewName()] = a;
+            before = $"{Texts.T("request", "pedido")} {a.OnlyNo ?? a.Id}";
+        }
         for (var i = 0; i <= parts.Count; i++)
         {
             var end = i == parts.Count;
             if (end && together) break;
             var body = end ? $"{head}\n{Last()}" : $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}{(i == parts.Count - 1 && together ? "\n" + Last() : "")}";
-            var how = await Send(project, null, body, false);
+            var how = await Send(end || together && i == parts.Count - 1 ? project : before, null, body, false);
             // What was not seen cannot be chosen there: a part that waits for its time may come after the list.
             if (how == Handover.Later && !end && !(together && i == parts.Count - 1)) NoChoice();
             if (how != Handover.Refused) continue;
@@ -478,22 +503,24 @@ internal sealed partial class Approvals(Store store)
         if (m.Authority is null) return true;
         _ = Task.Run(async () =>
         {
-            try { await Back(m, here, await Pick(m, a, number, said.Groups["id"].Success ? Called().Replace(m.Words, "").Trim() : m.Words.Trim(), here)); }
+            try { await Back(m, here, await Pick(m, a, id, number, said.Groups["id"].Success ? Called().Replace(m.Words, "").Trim() : m.Words.Trim(), here)); }
             catch (Exception e) { store.Log($"approval: {e.Message}"); }
         });
         return true;
     }
 
-    private async Task<string> Pick(Incoming m, Approval? a, int number, string words, bool here)
+    private async Task<string> Pick(Incoming m, Approval? a, string id, int number, string words, bool here)
     {
         if (m.Authority != "owner") return Texts.T("Only the owner answers this. The question is still waiting.", "Só o dono responde isso. A pergunta continua esperando.");
         if (a is null) return Gone;
+        if (id == a.OnlyNo && number != 0) return Texts.T("That was only a part of the question, so nothing was done. Read it to the end, and answer its last message.",
+            "Essa era só uma parte da pergunta, então nada foi feito. Leia até o fim e responda à última mensagem dela.");
         var who = here ? a.Who : a.Id; // in another conversation there may be other people
         // Only a yes or a no says nothing about a question with a list.
         if (number < 0 && words.Any(char.IsLetterOrDigit) && !Yes.Contains(Plain(words)) && !No.Contains(Plain(words)) && !words.All(c => char.IsAsciiDigit(c) || char.IsWhiteSpace(c)))
         {
             Func<QueuedMessage, string, Task<string?>>? say;
-            lock (_lock) if ((say = a.Words) is not null && !_open.Remove(a.Id)) return Gone;
+            lock (_lock) if ((say = a.Words) is not null && !Drop(a)) return Gone;
             if (say is not null)
             {
                 m.Message.From = $"{m.Account}/{m.Conversation}";
@@ -508,7 +535,7 @@ internal sealed partial class Approvals(Store store)
             if (!a.Options.TryGetValue(number, out option))
                 return Texts.T($"That is not one of the options, and nothing was done. Answer with one of these: {string.Join(", ", a.Options.Keys.Order().Select(k => $"*{a.Id} {k}*"))}.",
                     $"Essa não é uma das opções, e nada foi feito. Responda com uma destas: {string.Join(", ", a.Options.Keys.Order().Select(k => $"*{a.Id} {k}*"))}.");
-            if (!_open.Remove(a.Id)) return Gone; // one answer, even if two arrive together
+            if (!Drop(a)) return Gone; // one answer, even if two arrive together
         }
         if (await a.Pick!(number) is { } why) return why;
         store.Log($"question {a.Id}: option {number}");

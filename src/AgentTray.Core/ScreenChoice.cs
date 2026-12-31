@@ -7,9 +7,14 @@ namespace AgentTray.Core;
 /// <param name="Types">It opens a box to write in, so choosing it does not end the question.</param>
 public sealed partial record ChoiceOption(string Label, string About, bool Types)
 {
-    [GeneratedRegex(@"\b(don.t ask again|always|all future|for (this|the rest of the) session|from now on|switch to|auto mode|accept edits|bypass|sempre|n[ãa]o perguntar|siempre)\b", RegexOptions.IgnoreCase)] private static partial Regex Lasting();
+    [GeneratedRegex(@"\b(don.t ask (?:me )?again|always|in the future|all future|for (this|the rest of the) session|from now on|switch to|auto mode|accept edits|bypass|sempre|n[ãa]o perguntar|siempre)\b", RegexOptions.IgnoreCase)] private static partial Regex Lasting();
     /// <summary>It also decides what was not asked yet. An answer from far is only for this time.</summary>
-    public bool Lasts => Lasting().IsMatch(Label);
+    public bool Lasts { get; init; }
+    /// <summary>A long option goes on in the next line.</summary>
+    internal ChoiceOption Marked() => this with { Lasts = Lasting().IsMatch($"{Label} {About}") };
+    [GeneratedRegex(@"^(?:Yes, proceed|Yes, allow once|Yes, continue|Sim, permitir uma vez|No\b|N[ãa]o\b)", RegexOptions.IgnoreCase)] private static partial Regex Once();
+    /// <summary>For a CLI that speaks many languages: only what is known to be for one time.</summary>
+    internal ChoiceOption Known() => this with { Lasts = !Once().IsMatch(Label) || Lasting().IsMatch(Label) };
 }
 
 /// <summary>Of the first two, an answer in words is as good: leaving the question gives the turn back, and the words are typed then.</summary>
@@ -74,7 +79,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
             last = i;
         }
         if (starts.Count < 2) return null;
-        var options = starts.Select((s, n) => new ChoiceOption(string.Join(' ', lines[s..(n + 1 < starts.Count ? starts[n + 1] : last + 1)].Select((l, i) => i == 0 ? One(s)!.Value.Label : l.Trim())), "", false)).ToList();
+        var options = starts.Select((s, n) => new ChoiceOption(string.Join(' ', lines[s..(n + 1 < starts.Count ? starts[n + 1] : last + 1)].Select((l, i) => i == 0 ? One(s)!.Value.Label : l.Trim())), "", false).Known()).ToList();
         // The first one that looks like it: a command may have a line like that, and what comes before it would not be seen.
         var top = lines.FindIndex(l => (cli == "codex" ? CodexAsks() : QwenAsks()).IsMatch(l));
         if (top > starts[0]) top = -1;
@@ -153,8 +158,9 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
         foreach (var l in body[..starts[0]].Where(l => !Rule(l, '─', '╌', '▔'))) text.Append(Secrets.Unmarked((l.StartsWith(" │ ") ? l[3..] : l).Trim())).Append(l.Length >= width - 2 ? Secrets.Broken : '\n');
         var asked = Blank().Replace(text.ToString(), "\n\n").Trim();
         var print = string.Join('\n', options.Select(o => $"{o.Label}\n{o.About}").Prepend(asked)) + (whole ? "" : "\ncut");
-        return new(asked, options, whole, starts.IndexOf(at), leave.Groups[1].Value.Trim(), PrintOf(print))
-            { Kind = lines[end].Contains("to navigate", StringComparison.OrdinalIgnoreCase) ? ChoiceKind.Ask : body.Any(l => l.Trim() == "Would you like to proceed?") ? ChoiceKind.Plan : ChoiceKind.Other };
+        var kind = lines[end].Contains("to navigate", StringComparison.OrdinalIgnoreCase) ? ChoiceKind.Ask : body.Any(l => l.Trim() == "Would you like to proceed?") ? ChoiceKind.Plan : ChoiceKind.Other;
+        // What an agent asks may say "always" about anything.
+        return new(asked, kind == ChoiceKind.Ask ? options : [.. options.Select(o => o.Marked())], whole, starts.IndexOf(at), leave.Groups[1].Value.Trim(), PrintOf(print)) { Kind = kind };
     }
 
     /// <summary>

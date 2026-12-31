@@ -209,6 +209,7 @@ public sealed partial class Hub : IDisposable
         {
             foreach (var (l, status, _) in _terminals.OnScreens([.. live.Where(l => l.TrayId is not null && (l.Cli != "claude" || l.Remote is not null))]))
             {
+                if (l.Seen.Length == 0) continue; // it could not be read now
                 var waiting = l.Cli == "claude" ? ScreenQuestion.Read(l.Seen) is not null || ScreenChoice.Read(l.Seen) is not null : status == "waiting";
                 if (waiting && (l.Status != "waiting" || l.StatusAt == 0)) (l.Status, l.StatusAt) = ("waiting", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 else if (!waiting && l.Status == "waiting") (l.Status, l.StatusAt) = ("idle", 0);

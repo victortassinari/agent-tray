@@ -136,6 +136,7 @@ public sealed class Terminals(Store store)
         if (l.Cli == "claude" || l.Remote is not null) return l;
         var (status, background, _) = OnScreen(l);
         (l.Status, l.Ready, l.Background) = (status ?? "idle", status is not null, background);
+        if (l.Status != "waiting") l.StatusAt = 0; // the next question is another one
         return l;
     }
 

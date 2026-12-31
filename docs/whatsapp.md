@@ -148,7 +148,7 @@ person and the conversation, the agent or terminal that asked, or someone at the
   them approves nothing, and you are told. Above 4000 characters it goes whole in a text file, right before the message that has the name. If a part, or the file, does not
   go out or waits for the end of the quiet hours, there is no yes to that request from the phone.
 - **Nothing is approved without all of it being shown.** When the screen cuts a command, a file or a plan, the whole of it comes from the record of the conversation. If it is
-  not certain which one it is, there is no yes.
+  not certain which one it is, there is no yes. Quoting a part that is not the last one approves nothing.
 
 What asks:
 
