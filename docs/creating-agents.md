@@ -170,5 +170,10 @@ the agent can drive it. In `mcp.json`:
 and in its rules: "before using the browser, run `atray browser home`". While that browser is open, **any program on this computer can use the port**,
 with everything the browser is signed in to. Leave the port out if the agent does not need it.
 
+**Passwords.** The snapshot that the Playwright MCP takes of a page has the value of each field, also of a password that the browser filled in, and by default it
+takes one after each click or navigation. So it ends in the history of the agent and in the output folder of the MCP. Sign in yourself, in the window, and tell the
+agent not to read a sign in page (new agents get this in their `AGENTS.md`). `--snapshot-mode none` stops the automatic ones; `--secrets` hides only the values
+that you write in its file.
+
 `atray browser home --close` ends it, and the logins stay. It also closes by itself after 30 minutes when the agent rests, no program drives it, you do not have it
 in front and no page changed (on Windows; the time is the one of `atray settings hibernate`). To keep it open: `atray edit-agent home --browser-keep-open on`.
