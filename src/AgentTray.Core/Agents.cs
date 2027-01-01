@@ -139,6 +139,9 @@ public sealed class Agent
     internal DateTimeOffset? Since { get { lock (_lock) return _lanes.Values.Where(l => l.Process is not null).Select(l => (DateTimeOffset?)l.Since).Min(); } }
     public int Queued { get { lock (_lock) return _state.Queue.Count; } }
     /// <summary>The conversation a person sees when opening it: its own or, if it only answers one route, that one.</summary>
+    /// <summary>Where its conversations are: another CLI, or another account of Codex, does not have them.</summary>
+    private string Kept => Config.Cli == "codex" ? CodexAccounts.Key(Config.Account) : Config.Cli;
+
     public string? SessionId { get { lock (_lock) return _state.SessionId ?? (_state.Sessions.Count == 1 ? _state.Sessions.Values.First() : null); } }
     public bool Serves => Config.Service is { Enabled: true };
     public DateTimeOffset? LastRun { get { lock (_lock) return _state.LastRun; } }
@@ -157,7 +160,7 @@ public sealed class Agent
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { Problem = $"agent.json: {e.Message}"; }
         lock (_lock)
-            if (_state.SessionCli is not null && _state.SessionCli != Config.Cli) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
+            if (_state.SessionCli is not null && _state.SessionCli != Kept) { _state.SessionId = null; _state.SessionCli = null; _state.Sessions.Clear(); Save(); }
     }
 
     /// <summary>Takes from agent.json what the owner granted. What it no longer asks for is no longer granted either: to have it back, it asks again.</summary>
@@ -785,7 +788,7 @@ public sealed class Agent
         if (string.IsNullOrWhiteSpace(config.Model) && DefaultModel(config.Cli) is { Length: > 0 } model) (config = config.Copy()).Model = model;
         if (Config.McpConfig is { Length: > 0 } mcp && Serves && !Path.IsPathFullyQualified(mcp)) (config = config.Copy()).McpConfig = Path.Combine(Folder, mcp);
         if (permission is not null && Permissions.Rank(permission) < Permissions.Rank(Config.Permission)) (config = config.Copy()).Permission = permission;
-        if (OnlyTalks(permission) && cli.PersonalRules is { } file) throw new InvalidOperationException(Personal(cli, file));
+        if (OnlyTalks(permission) && cli.PersonalRules(Config.Account) is { } file) throw new InvalidOperationException(Personal(cli, file));
         // The tools of an agent for other people were chosen for them. The ones of any other agent are of its owner.
         if (!Serves && OnlyTalks(permission)) (config = config.Copy()).McpConfig = null;
         var c = !OnlyTalks(permission) ? cli.Run(config, prompt, session)
@@ -799,6 +802,17 @@ public sealed class Agent
             _small = small;
         }
         if (Approve is not null && !OnlyTalks(permission) && config.Permission != Permissions.Full) c = cli.Asking(c) ?? c;
+        return InAccount(c);
+    }
+
+    /// <summary>The same command, in the account of this agent.</summary>
+    internal RunCommand InAccount(RunCommand c)
+    {
+        if (Config.Cli == "codex")
+        {
+            var own = CodexAccounts.Variables(Config.Account);
+            return own.Count == 0 ? c : c with { Environment = new(own.Concat(c.Environment ?? [])) };
+        }
         return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
     }
 
@@ -1011,7 +1025,7 @@ public sealed class Agent
         {
             if ((from.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(from)) == session) return;
             if (from.Length == 0) _state.SessionId = session; else _state.Sessions[from] = session;
-            _state.SessionCli = Config.Cli;
+            _state.SessionCli = Kept;
             Save();
         }
     }

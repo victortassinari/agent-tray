@@ -78,7 +78,7 @@ public abstract class Cli
     /// <summary>A message for a run that <see cref="Streaming"/> made.</summary>
     internal static string Line(string text) => new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }.ToJsonString() + "\n";
     /// <summary>A file with instructions of the person that this CLI always reads, and that would show in what it says to others. Null when there is none.</summary>
-    public virtual string? PersonalRules => null;
+    public virtual string? PersonalRules(string? account) => null;
     protected static string? Written(string folder, params string[] names) => names.Select(n => Path.Combine(folder, n)).FirstOrDefault(f => File.Exists(f) && Store.ReadShared(f).Trim().Length > 0);
     protected static string Home(params string[] parts) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. parts]);
 
@@ -287,7 +287,7 @@ public abstract class Cli
             return r;
         }
 
-        public override string? PersonalRules => Written(Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } h ? h : Home(".codex"), "AGENTS.override.md", "AGENTS.md");
+        public override string? PersonalRules(string? account) => Written(!string.IsNullOrEmpty(account) ? CodexAccounts.HomeOf(account) : Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } h ? h : Home(".codex"), "AGENTS.override.md", "AGENTS.md");
 
         private static readonly string[] Off =
         [
@@ -364,7 +364,7 @@ public abstract class Cli
             return new(Exe, r, prompt, new() { ["OPENCODE_CONFIG_CONTENT"] = """{"permission":{"*":"deny"}}""", ["OPENCODE_DISABLE_CLAUDE_CODE"] = "1" });
         }
 
-        public override string? PersonalRules => Written(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } h ? Path.Combine(h, "opencode") : Home(".config", "opencode"), "AGENTS.md");
+        public override string? PersonalRules(string? account) => Written(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } h ? Path.Combine(h, "opencode") : Home(".config", "opencode"), "AGENTS.md");
 
         /// <summary>It may ask for a tool that does not exist, and hear no. One that worked is another matter.</summary>
         public override bool Escaped(JsonElement e) => Str(e, "type") == "tool_use" && Str(e, "part", "state", "status") == "completed";

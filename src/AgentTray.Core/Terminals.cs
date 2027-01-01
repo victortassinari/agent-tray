@@ -100,7 +100,8 @@ public sealed class Terminals(Store store)
         // What an agent of ours runs is shown as the agent, not as a terminal.
         if (Desktop.Ancestors(p.Pid, all).Contains(Environment.ProcessId)) return null;
         var parents = cli.Id != "claude" ? [] : Desktop.Ancestors(p.Pid, all).Take(6).Where(all.ContainsKey).Select(Desktop.Current.Details).OfType<ProcDetails>().Select(x => x.Args);
-        return new() { Pid = p.Pid, Cli = cli.Id, Folder = Flags.Of(cli.Id, args).Folder is { } own ? Path.GetFullPath(own, d.Folder) : d.Folder, Args = args, SessionId = cli.Id == "claude" ? Conversations.IdIn(args) : null, TrayId = d.TrayId, Started = d.Started, ConfigFolder = d.ConfigFolder, Account = cli.Id == "claude" ? Accounts.Of(d.ConfigFolder, parents) : null };
+        return new() { Pid = p.Pid, Cli = cli.Id, Folder = Flags.Of(cli.Id, args).Folder is { } own ? Path.GetFullPath(own, d.Folder) : d.Folder, Args = args, SessionId = cli.Id == "claude" ? Conversations.IdIn(args) : null, TrayId = d.TrayId, Started = d.Started, ConfigFolder = cli.Id == "codex" ? d.CodexHome : d.ConfigFolder,
+            Account = cli.Id switch { "claude" => Accounts.Of(d.ConfigFolder, parents), "codex" => CodexAccounts.Of(d.CodexHome), _ => null } };
     }
 
     /// <summary>Claude Code writes the name, id and status of each session in a small file.</summary>
@@ -164,7 +165,7 @@ public sealed class Terminals(Store store)
     }
 
     private readonly Answers _answers = new();
-    internal void Settle(List<LiveSession> live) { lock (_known) _conversations.Settle(live, (cli, id) => _answers.Last(cli, id, null)); }
+    internal void Settle(List<LiveSession> live) { lock (_known) _conversations.Settle(live, (cli, id, home) => _answers.Last(cli, id, null, home)); }
 
     // ---------------------------------------------------------------- opening
 
@@ -177,6 +178,7 @@ public sealed class Terminals(Store store)
         if (!remote && !Directory.Exists(s.Folder)) throw new InvalidOperationException($"The folder does not exist: {s.Folder}");
         var (exe, args) = remote ? Remote.Prepare(store, s, [.. cliArgs])
             : Accounts.Through(s.Cli == "claude" ? s.Account : null, s.Cli, Cli.Get(s.Cli).Find() ?? throw new InvalidOperationException($"{Cli.Get(s.Cli).Label} was not found in PATH."), cliArgs);
+        if (!remote && s.Cli == "codex") foreach (var (k, v) in CodexAccounts.Variables(s.Account)) (environment ??= [])[k] = v;
         await Clear(s.Id);
         Desktop.Current.OpenTerminal(store, s.Id, $"{TitleOf(s.Name)} {Mark(s.Id)}", remote ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : s.Folder, exe, args, environment);
         for (var i = 0; i < 300; i++)

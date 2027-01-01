@@ -81,13 +81,21 @@ public static partial class Accounts
             : [.. all.EnumerateArray().Where(a => Get(a, "usageStatus") == "relogin_required").Select(a => Get(a, "alias") ?? Get(a, "email")).OfType<string>()];
     }
 
+    /// <summary>Whether this CLI can be asked for this account. The ones of Codex are only on this computer.</summary>
+    internal static bool Fits(string cli, string account, string? host) => cli switch
+    {
+        "claude" => Valid(account),
+        "codex" => host is null && CodexAccounts.Names().Contains(account),
+        _ => false,
+    };
+
     public static bool Valid(string name) => name == OfFolder || Name().IsMatch(name);
 
     /// <summary>The same program, started through cswap when there is an account.</summary>
     public static (string Exe, List<string> Args) Through(string? account, string cli, string exe, IEnumerable<string> args)
     {
         if (string.IsNullOrEmpty(account)) return (exe, [.. args]);
-        if (cli != "claude") throw new InvalidOperationException("Only Claude Code has accounts.");
+        if (cli != "claude") throw new InvalidOperationException("Only the accounts of Claude Code go through cswap.");
         if (!Valid(account)) throw new InvalidOperationException($"This account name is not valid: {account}");
         var swap = Programs.Find("cswap") ?? throw new InvalidOperationException("cswap was not found in PATH, and this terminal belongs to one of its accounts.");
         return (swap, [.. Before(account), .. args]);

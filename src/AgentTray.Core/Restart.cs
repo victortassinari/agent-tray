@@ -125,7 +125,7 @@ public sealed partial class Hub
         try
         {
             List<string> expired = [];
-            await Stage("the accounts", async () => { if (all.Any(s => s.Account is not null)) expired = await Accounts.Expired(); });
+            await Stage("the accounts", async () => { if (all.Any(s => s is { Cli: "claude", Account: not null })) expired = await Accounts.Expired(); });
             await Until(() => Task.FromResult(_deliveries.StillCut(told).Count == 0), TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(3), _end.Token);
             var back = all.Where(IsBack).ToList();
             Dictionary<string, string> why;
@@ -184,8 +184,8 @@ public sealed partial class Hub
         foreach (var s in back.Where(s => s.Omitted is { Count: > 0 })) lines.Add(Texts.T($"⚙️ {Name(s)} came back without {string.Join(", ", s.Omitted!)}: open it by hand if you need that.", $"⚙️ {Name(s)} voltou sem {string.Join(", ", s.Omitted!)}: abra à mão se precisar disso."));
         foreach (var s in missing) lines.Add(Texts.T($"❌ Not back: {Name(s)}. ", $"❌ Não voltou: {Name(s)}. ") + failed.GetValueOrDefault(s.Id, Texts.T("It opened and closed by itself.", "Abriu e fechou sozinho.")));
         // An e-mail does not go to a conversation.
-        foreach (var a in expired.Where(a => all.Any(s => s.Account == a)))
-            lines.Add(Texts.T($"🔑 The account {(a.Contains('@') ? "of" : a + ", of")} {Names(all.Where(s => s.Account == a))}, needs you to sign in again on the computer.", $"🔑 A conta {(a.Contains('@') ? "de" : a + ", de")} {Names(all.Where(s => s.Account == a))}, precisa que você entre de novo no computador."));
+        foreach (var a in expired.Where(a => all.Any(s => s.Cli == "claude" && s.Account == a)))
+            lines.Add(Texts.T($"🔑 The account {(a.Contains('@') ? "of" : a + ", of")} {Names(all.Where(s => s.Cli == "claude" && s.Account == a))}, needs you to sign in again on the computer.", $"🔑 A conta {(a.Contains('@') ? "de" : a + ", de")} {Names(all.Where(s => s.Cli == "claude" && s.Account == a))}, precisa que você entre de novo no computador."));
         return string.Join("\n", lines);
     }
 }

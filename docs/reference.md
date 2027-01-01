@@ -107,10 +107,26 @@ of a disk. Any other question waits for you, in the window or [on the phone](wha
 
 ## Accounts
 
-Optional: without claude-swap, everything runs with the account each CLI is signed in to, and nothing here appears.
+Optional: without this, everything runs with the account each CLI is signed in to, and nothing here appears.
 
 With [claude-swap](https://github.com/realiti4/claude-swap) installed, New terminal and New agent offer its accounts. A terminal you opened yourself
 with `cswap run` is recognized, and comes back in the same account.
+
+Codex needs no other program. Each account has a folder of its own, and all of them may work at the same time:
+
+```
+atray codex-account work --current     a name for the account that Codex already uses; optional
+atray codex-account home --login       another one: makes its folder, and signs in to it in the browser
+atray open . --cli codex --account home
+```
+
+The folders are in `~/.codex-accounts`. The settings, rules, skills, prompts and plugins are links to the ones in `~/.codex`, so what you change in one
+account is changed in all. The login and the conversations belong to each account, and so do the logins of MCP servers: `codex mcp login` has to be done
+in each one that uses them, with `CODEX_HOME` set to its folder. Run `atray codex-account <name>` again to link what you created later. On Windows, links
+need Developer Mode. Do not copy `auth.json` from one folder to another: when one copy is renewed, the other may stop working.
+
+A terminal you opened yourself with `CODEX_HOME` set to one of these folders is recognized. An account that is not there any more is an error, and never
+another account. On another computer, by SSH, Codex uses the account that is there.
 
 ## Models
 

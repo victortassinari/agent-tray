@@ -21,6 +21,9 @@ public sealed partial class Conversations(string? home = null)
     private readonly string _home = home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private readonly Dictionary<string, (long Stamp, List<Conversation> Found)> _cache = [];
 
+    /// <summary>Where Codex keeps the conversations of a terminal: each account has its own. Null in the others, that have one place.</summary>
+    private string? HomeOf(LiveSession s) => s.Cli != "codex" ? null : s.ConfigFolder is { Length: > 0 } own ? Path.TrimEndingDirectorySeparator(own) : Path.Combine(_home, ".codex");
+
     public void Fill(List<LiveSession> live, Dictionary<int, ProcInfo> all)
     {
         foreach (var cli in live.Where(s => s.Cli != "claude" && s.Remote is null).GroupBy(s => s.Cli))
@@ -40,9 +43,9 @@ public sealed partial class Conversations(string? home = null)
                 }
                 continue;
             }
-            foreach (var folder in cli.GroupBy(s => Plain(s.Folder)))
+            foreach (var folder in cli.GroupBy(s => (Path: Plain(s.Folder), Home: HomeOf(s))))
             {
-                var recorded = Recorded(cli.Key, folder.Key, out var readable);
+                var recorded = Recorded(cli.Key, folder.Key.Path, out var readable, folder.Key.Home);
                 foreach (var s in folder)
                 {
                     var (id, silent) = Logged(s, all, recorded);
@@ -81,7 +84,7 @@ public sealed partial class Conversations(string? home = null)
             var pids = all.Keys.Where(p => Desktop.Ancestors(p, all).Contains(s.Pid)).Prepend(s.Pid).ToList();
             var since = s.Started.ToUniversalTime().AddSeconds(-5);
             // A helper of the conversation has one of its own, that is not in the list.
-            if (s.Cli == "codex" && Newest(Path.Combine(_home, ".codex"), "logs_*.sqlite") is { } db)
+            if (s.Cli == "codex" && Newest(HomeOf(s)!, "logs_*.sqlite") is { } db)
             {
                 var from = new DateTimeOffset(since).ToUnixTimeSeconds();
                 var who = string.Join(" or ", pids.Select(p => $"process_uuid >= 'pid:{p}:' and process_uuid < 'pid:{p};'"));
@@ -142,9 +145,9 @@ public sealed partial class Conversations(string? home = null)
 
     /// <summary>
     /// With several terminals of a CLI in one folder, <see cref="Assign"/> only guesses. What is on the screen of each one tells: the last words of its
-    /// conversation, or its title. Two that were swapped change places. <paramref name="last"/> gives the last answer of a conversation.
+    /// conversation, or its title. Two that were swapped change places. <paramref name="last"/> gives the last answer of a conversation, by its CLI, its id and <see cref="HomeOf"/>.
     /// </summary>
-    internal void Settle(List<LiveSession> live, Func<string, string, string?> last)
+    internal void Settle(List<LiveSession> live, Func<string, string, string?, string?> last)
     {
         foreach (var s in live.Where(s => s.Cli == "opencode" && s.Remote is null && s.Seen.Length > 0))
         {
@@ -152,16 +155,16 @@ public sealed partial class Conversations(string? home = null)
             s.Sure = AtHome(s.Seen) && (IdIn(s.Args) is null || DateTime.Now - s.Started > TimeSpan.FromMinutes(1));
             if (s.Sure) (s.SessionId, s.Blank) = (null, true);
         }
-        foreach (var group in live.Where(s => s.Cli is "codex" or "opencode" or "agy" && s.Remote is null).GroupBy(s => (s.Cli, Folder: Plain(s.Folder))).Where(g => g.Any(s => !s.Sure) && (g.Count() > 1 || g.Any(s => s.SessionId is null))))
+        foreach (var group in live.Where(s => s.Cli is "codex" or "opencode" or "agy" && s.Remote is null).GroupBy(s => (s.Cli, Folder: Plain(s.Folder), Home: HomeOf(s))).Where(g => g.Any(s => !s.Sure) && (g.Count() > 1 || g.Any(s => s.SessionId is null))))
         {
             var since = group.Min(s => s.Started).ToUniversalTime().AddSeconds(-2);
             var mine = group.Select(s => s.SessionId).ToHashSet();
             var sure = group.Where(s => s.Sure).Select(s => s.SessionId).ToHashSet();
             // One that was picked from the list of the CLI, and where nothing was said yet, is an old one.
-            var talks = Recorded(group.Key.Cli, group.Key.Folder, out _).OrderByDescending(c => c.Updated).Where((c, i) => c.Updated >= since || mine.Contains(c.Id) || i < 20 && mine.Contains(null)).Where(c => !sure.Contains(c.Id)).ToList();
+            var talks = Recorded(group.Key.Cli, group.Key.Folder, out _, group.Key.Home).OrderByDescending(c => c.Updated).Where((c, i) => c.Updated >= since || mine.Contains(c.Id) || i < 20 && mine.Contains(null)).Where(c => !sure.Contains(c.Id)).ToList();
             Match([.. group.Where(s => !s.Sure)], talks.ToDictionary(c => c.Id, c =>
             {
-                if (!_words.TryGetValue(c.Id, out var w) || w.Updated != c.Updated) _words[c.Id] = w = (c.Updated, [.. c.Names, last(group.Key.Cli, c.Id) ?? "", group.Key.Cli == "opencode" ? Asked(c.Id) : ""]);
+                if (!_words.TryGetValue(c.Id, out var w) || w.Updated != c.Updated) _words[c.Id] = w = (c.Updated, [.. c.Names, last(group.Key.Cli, c.Id, group.Key.Home) ?? "", group.Key.Cli == "opencode" ? Asked(c.Id) : ""]);
                 return w.Words;
             }), [.. talks.Where(c => c.Updated >= since).Select(c => c.Id)]);
         }
@@ -226,7 +229,7 @@ public sealed partial class Conversations(string? home = null)
     internal static bool IsId(string id) => Id().IsMatch(id);
 
     /// <summary>The conversations of a folder that changed since a moment, the last one first.</summary>
-    internal IEnumerable<string> Since(string cli, string folder, DateTime when) => Recorded(cli, Plain(folder), out _).Where(c => c.Updated >= when.AddSeconds(-2)).OrderByDescending(c => c.Updated).Select(c => c.Id);
+    internal IEnumerable<string> Since(string cli, string folder, DateTime when, string? home = null) => Recorded(cli, Plain(folder), out _, home).Where(c => c.Updated >= when.AddSeconds(-2)).OrderByDescending(c => c.Updated).Select(c => c.Id);
 
     private List<(int Pid, string Id, DateTime At)> ByProcess(string cli)
     {
@@ -263,12 +266,12 @@ public sealed partial class Conversations(string? home = null)
     }
 
     /// <param name="readable">False when it is not known whether there is one.</param>
-    private List<Conversation> Recorded(string cli, string folder, out bool readable)
+    private List<Conversation> Recorded(string cli, string folder, out bool readable, string? home)
     {
         readable = false;
         var (file, queries) = cli switch
         {
-            "codex" => (Newest(Path.Combine(_home, ".codex"), "state_*.sqlite"), new[]
+            "codex" => (Newest(home is { Length: > 0 } ? home : Path.Combine(_home, ".codex"), "state_*.sqlite"), new[]
             {
                 "select id, cwd, created_at, updated_at, title, name from threads where source <> 'exec' and source not like '{%' order by updated_at desc limit 200",
                 "select id, cwd, created_at, updated_at from threads where source <> 'exec' and source not like '{%' order by updated_at desc limit 200",
@@ -286,7 +289,7 @@ public sealed partial class Conversations(string? home = null)
         if (file is null || !File.Exists(file)) return [];
         var wal = new FileInfo(file + "-wal");
         var stamp = File.GetLastWriteTimeUtc(file).Ticks ^ (wal.Exists ? wal.LastWriteTimeUtc.Ticks * 31 + wal.Length : 0);
-        var key = cli + folder;
+        var key = cli + file + folder;
         if (_cache.TryGetValue(key, out var known) && known.Stamp == stamp) { readable = true; return known.Found; }
         var rows = queries.Select(q => Sqlite.Read(file, q)).FirstOrDefault(r => r is { Count: > 0 });
         if (rows is null) return known.Found ?? [];

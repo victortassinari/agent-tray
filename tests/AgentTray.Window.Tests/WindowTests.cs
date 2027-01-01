@@ -37,7 +37,7 @@ public sealed class WindowTests
             Item("p42", "terminal", "Blog", "", "grok", null, "idle", "", "/code/blog", memory: 141, saved: false),
         ],
         Settings = new() { CourierFolder = "/code/courier", Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#7C4DFF" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
-        Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], Hosts = ["build-server"],
+        Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], CodexAccounts = ["work", "studio"], Hosts = ["build-server"],
     };
 
     private static async Task On(string theme, string language, Func<MainWindow, StateView, Task> test, double width = 1240, double height = 780) => await Session.Dispatch(async () =>
@@ -129,6 +129,26 @@ public sealed class WindowTests
         ana.SelectedIndex = 1;
         var r = (await d.Build()).Item1.Route!;
         Assert.Equal(("shop-bot", "ana", "home"), (r.Account, r.Conversation, r.Agent));
+        d.Done("");
+    });
+
+    [Fact]
+    public Task The_accounts_are_the_ones_of_the_CLI_that_was_chosen() => On("dark", "en", async (w, s) =>
+    {
+        var d = new AgentDialog(s, new() { Name = "X", Cli = "codex", Account = "studio" }, null, "x");
+        _ = w.Dialog(d);
+        await Settle();
+        Shot(w, "codex-account");
+        ComboBox Named(string name) => d.GetVisualDescendants().OfType<ComboBox>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
+        var (cli, account) = (Named("CLI"), Named("Account"));
+        List<string> Choices() => [.. account.ItemsSource!.Cast<object>().Select(x => x.ToString()!)];
+        Assert.Equal("studio", (await d.Build()).Item1.Agent!.Account);
+        Assert.Contains(Choices(), x => x.Contains("studio"));
+        cli.SelectedIndex = 0;
+        Assert.DoesNotContain(Choices(), x => x.Contains("studio"));
+        Assert.Null((await d.Build()).Item1.Agent!.Account); // "work" in one is not "work" in the other
+        cli.SelectedIndex = 1;
+        Assert.Equal("studio", (await d.Build()).Item1.Agent!.Account);
         d.Done("");
     });
 

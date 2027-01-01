@@ -23,8 +23,8 @@ public sealed class Answers(string? home = null)
         if (Last(l.Cli, l.SessionId, typed, l.ConfigFolder) is { } found) return found;
         if (l.Cli is not ("codex" or "opencode")) return null;
         List<string> others;
-        lock (_lock) others = [.. _conversations.Since(l.Cli, l.Folder, when).Where(id => id != l.SessionId).Take(10)];
-        return others.Select(id => Last(l.Cli, id, typed)).FirstOrDefault(a => a is not null);
+        lock (_lock) others = [.. _conversations.Since(l.Cli, l.Folder, when, l.ConfigFolder).Where(id => id != l.SessionId).Take(10)];
+        return others.Select(id => Last(l.Cli, id, typed, l.ConfigFolder)).FirstOrDefault(a => a is not null);
     }
 
     /// <summary>
@@ -75,7 +75,7 @@ public sealed class Answers(string? home = null)
             case "grok":
                 return In(Path.Combine(_home, ".grok", "agent-host", "projects"), "agent-transcripts", session, session + ".jsonl") ?? In(Path.Combine(_home, ".grok", "projects"), "agent-transcripts", session, session + ".jsonl");
             case "codex":
-                return Conversations.Newest(Path.Combine(_home, ".codex"), "state_*.sqlite") is { } db && Sqlite.Read(db, $"select rollout_path from threads where id = '{session}'") is [[{ Length: > 0 } path]] && File.Exists(path) ? path : null;
+                return Conversations.Newest(configFolder is { Length: > 0 } ? configFolder : Path.Combine(_home, ".codex"), "state_*.sqlite") is { } db && Sqlite.Read(db, $"select rollout_path from threads where id = '{session}'") is [[{ Length: > 0 } path]] && File.Exists(path) ? path : null;
             default: return null;
         }
     }
