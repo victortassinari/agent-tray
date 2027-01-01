@@ -25,7 +25,8 @@ public sealed class UsageTests : IDisposable
         File.AppendAllText(file, string.Concat(lines.Select(l => l + "\n")));
         return file;
     }
-    private List<Spent> Lines() => [.. Directory.Exists(_store.PathOf("usage")) ? Directory.EnumerateFiles(_store.PathOf("usage"), "*.jsonl").Order().SelectMany(File.ReadAllLines).Select(l => JsonSerializer.Deserialize(l, WireJson.Default.Spent)!) : []];
+    /// <summary>Also while they are written: the last one may be half there.</summary>
+    private List<Spent> Lines() => [.. Directory.Exists(_store.PathOf("usage")) ? Directory.EnumerateFiles(_store.PathOf("usage"), "*.jsonl").Order().SelectMany(f => Store.ReadShared(f).Split('\n')[..^1]).Select(l => JsonSerializer.Deserialize(l, WireJson.Default.Spent)!) : []];
 
     private static string Claude(string id, double at, int output, string more = "") =>
         $$$$$"""{"type":"assistant",{{{{{At(at)}}}}},"effort":"high",{{{{{more}}}}}"message":{"id":"{{{{{id}}}}}","model":"big-model","content":[{"type":"text","text":"a secret"}],"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":300,"output_tokens":{{{{{output}}}}},"output_tokens_details":{"thinking_tokens":5}}}}""";
