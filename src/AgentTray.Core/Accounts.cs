@@ -33,6 +33,29 @@ public static partial class Accounts
     /// <summary>Names to choose from: the alias of each account, or its e-mail. Empty without cswap.</summary>
     public static List<string> Names(string? home = null) => Programs.Find("cswap") is null ? [] : Read(home).Select(a => a.Name).ToList();
 
+    /// <summary>The name used here for an account that may be said by its place, its e-mail or its alias. Null for the one that cswap maps to a folder: it is not known here.</summary>
+    internal static string? NameOf(string account, string? home = null) => account == OfFolder ? null : Read(home).FirstOrDefault(a => a.Slot == account || a.Email == account || a.Alias == account)?.Name ?? account;
+
+    private static (string File, DateTime Written, List<(DateTime At, string From, string To)> List) _switches = ("", default, []);
+
+    /// <summary>The account that Claude Code used by itself at that moment, by the log of cswap. Null when the log does not go that far back, or there is none.</summary>
+    internal static string? InUse(DateTimeOffset at, string? home = null)
+    {
+        var file = Path.Combine(Root(home), "claude-swap.log");
+        try
+        {
+            if (!File.Exists(file)) return null;
+            var (known, written) = (_switches, File.GetLastWriteTimeUtc(file));
+            if (known.File != file || known.Written != written)
+                _switches = known = (file, written, [.. Switch().Matches(Store.ReadShared(file)).Select(m => (DateTime.ParseExact(m.Groups[1].Value, "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), m.Groups[2].Value, m.Groups[3].Value))]);
+            var slot = known.List.LastOrDefault(s => s.At <= at.LocalDateTime).To;
+            return slot is null ? null : Read(home).FirstOrDefault(a => a.Slot == slot)?.Name;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { return null; }
+    }
+
+    [GeneratedRegex(@"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* - \w+ - Switched from account (\d+) to (\d+)", RegexOptions.Multiline)] private static partial Regex Switch();
+
     /// <summary>
     /// The account a terminal was opened with, or null. On Windows cswap stays above Claude Code; on macOS it gives its place to it, and what is
     /// left is the folder of the account.

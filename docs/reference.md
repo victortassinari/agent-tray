@@ -146,6 +146,39 @@ anew.
 The numbers come from who keeps them, and nothing is spent to read them: claude-swap for Claude Code (without it, there is no quota to show), Codex itself
 for each of its accounts, `agy usage` and `grok usage`. opencode and Qwen Code have no way to say it.
 
+### What was spent, and how fast
+
+`atray stats` adds up the tokens of agents and terminals. `--by` takes one or several of `who`, `conversation`, `model`, `cli`, `account`, `effort`, `day` and
+`month`; `--days 30` or `--since 2027-01-31` says from when (the last 7 days, if nothing is said), and `--json` gives the exact numbers.
+
+```
+> atray stats --by cli,model
+cli       model         answers  input  cached  output  tokens/s
+claude    claude-opus      1823  16.4M  206.1M    1.2M     141.9
+opencode  provider/name     184  263k    40.6M   69.4k      53.2
+grok      composer           12  41.0k  310.2k    2.1k     >18.3
+```
+
+- `input` is what was sent without the cache (what was written to it is here), `cached` what came from it, and `output` all that the model wrote, its reasoning too.
+- `tokens/s` is the output divided by the time from each request to the end of its answer, so the wait for the first word is in it, and short answers look slower.
+- It is counted every minute, and for an agent when a run ends, from the record that the CLI keeps of the conversation, with its subagents. The first time, all the
+  record of the conversations that are open or saved here is read, so the history begins before this existed.
+- It is kept in `usage/<year>-<month>.jsonl`, in the data folder, one line of JSON for each hour, conversation, model and account. Only numbers and names, never what was said. Nothing erases it.
+
+| CLI | Agents | Terminals | Time |
+| --- | --- | --- | --- |
+| Claude Code, Codex, Qwen Code | yes | yes | between the lines of the record |
+| opencode | yes | yes | said by it for each answer |
+| Antigravity | yes, since this exists | no: its record has no numbers that can be read | said by it for each answer |
+| Grok | yes, since this exists | no: its record has no numbers | only of the whole turn, tools too: `>` |
+
+What is not known is a `-`, and never a guess:
+
+- The account of a Claude Code that did not choose one is the one that claude-swap had in use at that moment, by its log. The other CLIs have one login, or the provider in the name of the model.
+- The conversation of an agent is the one where the message was written; `another agent`, `schedule` and `this computer` are for what came from none. What is from before this existed goes to the
+  conversation of the agent. A terminal counts all to the conversation that it answers, also what was typed in it.
+- A terminal on another computer is not counted, nor what a CLI spends without writing it in the conversation.
+
 ## Models
 
 Each agent and each new terminal may choose a model. The others use the default you set for that CLI, in Settings or with

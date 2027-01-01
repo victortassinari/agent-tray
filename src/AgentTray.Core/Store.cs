@@ -10,6 +10,8 @@ public sealed class Store
     public string Folder { get; }
     /// <summary>What happened to each message.</summary>
     public Trail Trail { get; }
+    /// <summary>What was spent.</summary>
+    public Usage Usage { get; }
 
     public Store(string? folder = null)
     {
@@ -17,6 +19,7 @@ public sealed class Store
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentTray");
         Directory.CreateDirectory(Folder);
         Trail = new(this);
+        Usage = new(this);
     }
 
     public string PathOf(params string[] parts) => Path.Combine([Folder, .. parts]);

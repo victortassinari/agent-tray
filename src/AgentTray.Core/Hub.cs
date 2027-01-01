@@ -34,6 +34,8 @@ public sealed partial class Hub : IDisposable
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
     private Task<List<QuotaView>>? _quotas;
     private DateTime _quotasAt;
+    private Task? _counting;
+    private DateTime _countedAt;
     private bool _restoring = true;
     private bool _closing;
 
@@ -284,11 +286,35 @@ public sealed partial class Hub : IDisposable
                     });
                 foreach (var a in agents) { a.Neglected(TimeSpan.FromMinutes(2)); a.Overdue(DateTimeOffset.Now); }
                 AskAboutNew(DateTime.UtcNow);
+                if (DateTime.UtcNow - _countedAt > TimeSpan.FromMinutes(1)) _ = CountSpent();
                 var now = AgentsStamp();
                 if (now != agentsSeen || Doubtful) { agentsSeen = now; LoadAgents(); }
             }
             catch (OperationCanceledException) { return; }
             catch (Exception e) { _store.Log($"watch: {e}"); }
+        }
+    }
+
+    /// <summary>Reads what the agents and the terminals spent since the last time. One at a time: who asks meanwhile waits for the same.</summary>
+    private Task CountSpent()
+    {
+        lock (_lock)
+        {
+            if (_counting is { IsCompleted: false }) return _counting;
+            _countedAt = DateTime.UtcNow;
+            var all = Spending();
+            return _counting = Task.Run(() => { try { _store.Usage.Sweep(all); } catch (Exception e) { _store.LogOnce("usage", e); } });
+        }
+    }
+
+    internal List<UsageSource> Spending()
+    {
+        lock (_lock)
+        {
+            UsageSource? Of(SavedSession s, LiveSession? l) => s.Host is not null || (l?.SessionId ?? s.SessionId) is not { } session ? null
+                : new("terminal:" + s.Id, s.Name.Length > 0 ? s.Name : Path.GetFileName(s.Folder.TrimEnd('/', '\\')), _settings.Routes.FirstOrDefault(r => r.Agent == Deliveries.Prefix + s.Id && r.Conversation.Length > 0)?.Conversation, s.Cli, session, l?.Account ?? s.Account,
+                    l?.ConfigFolder ?? (s.Cli == "codex" && s.Account is { Length: > 0 } account && CodexAccounts.Names().Contains(account) ? CodexAccounts.HomeOf(account) : null));
+            return [.. _agents.Values.SelectMany(a => a.Spending()), .. _saved.Select(s => Of(s, LiveOf(s))).OfType<UsageSource>(), .. _live.Where(l => l.Remote is null).Select(l => Of(AsSaved(l), l)).OfType<UsageSource>()];
         }
     }
 
@@ -908,7 +934,7 @@ public sealed partial class Hub : IDisposable
             var by = CallerOf(r, caller);
             if (by is not null) Allow(by, r);
             var response = await Do(r, by);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "task" or "peek" or "message")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "task" or "peek" or "message")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -1027,6 +1053,13 @@ public sealed partial class Hub : IDisposable
                     reading = _quotas;
                 }
                 return new() { Quotas = await reading };
+            }
+            case "stats":
+            {
+                var reading = CountSpent();
+                // The first time there may be years to read.
+                await Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds(10)));
+                return new() { Usage = await Task.Run(() => _store.Usage.Of(Usage.By(r.Text), Usage.Since(r.Id))), Text = reading.IsCompleted ? null : "Still reading what there is from before: there will be more in a moment." };
             }
             case "ask":
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");

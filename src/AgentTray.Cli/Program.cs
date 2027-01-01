@@ -19,6 +19,9 @@ const string help = """
       atray settings model <cli> <model>           the model of whatever does not choose one
       atray models [cli]                           the ones each CLI says it has
       atray quotas [--fresh]                       what is left of each account of each CLI, and when it starts again; the one with more room comes first
+      atray stats [--by who,model] [--days 7 | --since 2027-01-31]
+                                                   the tokens of agents and terminals, and how fast each model wrote. By who, conversation, model, cli,
+                                                   account, effort, day or month, one or several together
       atray codex-account <name> [--login | --current]
                                                    makes an account of Codex, with the same settings and a login of its own; --login signs in to it
                                                    --current gives this name to the one that Codex already uses
@@ -138,6 +141,18 @@ void Known(int from, params string[] names)
 void List(StateView s)
 {
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
+}
+
+static void Spent(Response r, string[] by)
+{
+    if (r.Usage!.Count == 0) { Console.WriteLine("Nothing was spent in these days, by what is written."); return; }
+    static string Short(long n) => FormattableString.Invariant(n switch { >= 999_950_000 => $"{n / 1e9:0.0}G", >= 999_950 => (FormattableString)$"{n / 1e6:0.0}M", >= 1000 => $"{n / 1e3:0.0}k", _ => $"{n}" });
+    string[][] rows = [[.. by, "answers", "input", "cached", "output", "tokens/s"],
+        .. r.Usage.Select(u => (string[])[.. u.Of.Select(o => o ?? "-"), $"{u.Answers}", Short(u.Input + u.CacheWrite), Short(u.CacheRead), Short(u.Output), u.Speed is { } s ? (u.AtLeast ? ">" : "") + s.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) : "-"])];
+    var wide = Enumerable.Range(0, rows[0].Length).Select(i => rows.Max(x => x[i].Length)).ToList();
+    foreach (var row in rows) Console.WriteLine(string.Join("  ", row.Select((c, i) => i < by.Length ? c.PadRight(wide[i]) : c.PadLeft(wide[i]))).TrimEnd());
+    if (r.Usage.Any(u => u.AtLeast)) Console.WriteLine("> the time of the tools is together, so the model is faster than that.");
+    if (r.Text is { } more) Console.WriteLine(more);
 }
 
 static void Left(List<QuotaView> all)
@@ -365,6 +380,15 @@ try
             try { r = await Ask(new() { Command = "quotas", Flag = args.Contains("--fresh") }); }
             catch (TimeoutException) { r = new() { Quotas = await Quotas.Read() }; } // it does not need Agent Tray to be open
             return Print(r, () => Left(r.Quotas!));
+        }
+        case "stats":
+        {
+            Known(1, "--by", "--days", "--since");
+            var (by, since) = (Option("--by") ?? "who", Option("--since") ?? Option("--days"));
+            Response r;
+            try { r = await Ask(new() { Command = "stats", Text = by, Id = since }); }
+            catch (TimeoutException) { r = new() { Usage = new Store().Usage.Of(Usage.By(by), Usage.Since(since)) }; }
+            return Print(r, () => Spent(r, Usage.By(by)));
         }
         // Claude Code runs it before a box of questions. It says nothing to Agent Tray, and what it reads is only of who runs it.
         case "question-box": { using var given = new StreamReader(Console.OpenStandardInput()); Console.Write(LastSpoke.Hook(given.ReadToEnd())); return 0; }

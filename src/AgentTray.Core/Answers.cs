@@ -134,10 +134,16 @@ public sealed class Answers(string? home = null)
 
     private static bool Thought(JsonElement part) => part.TryGetProperty("thought", out var t) && t.ValueKind == JsonValueKind.True;
 
+    internal string OpenCodeFile => Path.Combine(home is null && Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(_home, ".local", "share"), "opencode", "opencode.db");
+
+    /// <summary>The conversations that one of Codex started, to help it.</summary>
+    internal IEnumerable<string> StartedByCodex(string session, string? configFolder) =>
+        Conversations.Newest(configFolder is { Length: > 0 } ? configFolder : Path.Combine(_home, ".codex"), "state_*.sqlite") is { } db
+            ? (Sqlite.Read(db, $"select child_thread_id from thread_spawn_edges where parent_thread_id = '{session}'") ?? []).Select(r => r[0]).Where(Conversations.IsId) : [];
+
     private string? OpenCode(string session, string? after)
     {
-        var data = home is null && Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(_home, ".local", "share");
-        var file = Path.Combine(data, "opencode", "opencode.db");
+        var file = OpenCodeFile;
         if (!File.Exists(file) || Sqlite.Read(file, $"select id, type, data from session_message where session_id = '{session}' and type in ('user', 'assistant') order by seq desc limit 400") is not { } rows) return null;
         string? last = null;
         foreach (var r in rows) // the newest first

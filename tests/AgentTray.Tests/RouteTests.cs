@@ -308,7 +308,7 @@ public sealed class RouteTests : IDisposable
         };
         New().Add("m1", "phone/team", "nobody");
         await Task.Delay(100, TestContext.Current.CancellationToken);
-        Assert.Contains("m1", File.ReadAllText(_store.PathOf("notices.json")));
+        Assert.Contains("m1", Store.ReadShared(_store.PathOf("notices.json")));
         var again = New();
         again.Wake();
         off = false;

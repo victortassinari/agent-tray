@@ -42,6 +42,10 @@ public readonly record struct RunEvent(string? SessionId = null, string? Text = 
 {
     /// <summary>It answered, and only stays for a command that it left in the background.</summary>
     public bool Waits { get; init; }
+    /// <summary>The model that it says it uses.</summary>
+    public string? Model { get; init; }
+    /// <summary>What an answer spent, for the CLIs that do not write it in the record of the conversation.</summary>
+    public ModelAnswer? Answer { get; init; }
 }
 
 public sealed record RunCommand(string Exe, List<string> Args, string? Stdin, Dictionary<string, string>? Environment = null)
@@ -174,7 +178,7 @@ public abstract class Cli
                 var tokens = e.TryGetProperty("usage", out var u) ? Sum(u, "input_tokens", "output_tokens", "cache_creation_input_tokens") : 0;
                 return failed ? new(session, Error: result ?? Str(e, "error", "message") ?? Str(e, "subtype") ?? "error", Tokens: tokens) : new(session, Final: result ?? "", Tokens: tokens);
             default:
-                return new(session);
+                return new(session) { Model = Str(e, "subtype") == "init" ? Str(e, "model") : null };
         }
     }
 
@@ -418,7 +422,17 @@ public abstract class Cli
             else if (headless) Add(r, "--permission-mode", "dontAsk");
         }
 
-        public override RunEvent Read(JsonElement e) => ReadStreamJson(e);
+        public override RunEvent Read(JsonElement e)
+        {
+            var r = ReadStreamJson(e);
+            if (Str(e, "type") != "result" || !e.TryGetProperty("usage", out var u)) return r;
+            return r with
+            {
+                Tokens = Sum(u, "inputTokens", "outputTokens", "cacheWriteTokens"),
+                // The time it calls of the API is the same of the whole turn.
+                Answer = new(DateTimeOffset.Now, null, null, Sum(u, "inputTokens"), Sum(u, "cacheReadTokens"), Sum(u, "cacheWriteTokens"), Sum(u, "outputTokens"), Usage.Number(u, "reasoningTokens"), Usage.Number(e, "duration_api_ms") is > 0 and var ms ? ms / 1000.0 : null, true),
+            };
+        }
     }
 
     private sealed class Qwen : Cli
@@ -460,7 +474,12 @@ public abstract class Cli
             else if (p == Permissions.Auto) Add(r, "--approval-mode", "auto");
         }
 
-        public override RunEvent Read(JsonElement e) => ReadStreamJson(e);
+        public override RunEvent Read(JsonElement e)
+        {
+            var r = ReadStreamJson(e);
+            // Here what came from the cache is in the input.
+            return Str(e, "type") == "result" && e.TryGetProperty("usage", out var u) ? r with { Tokens = Math.Max(0, r.Tokens - Sum(u, "cache_read_input_tokens")) } : r;
+        }
     }
 
     private sealed class Antigravity : Cli
@@ -507,6 +526,11 @@ public abstract class Cli
                 ? new(Str(e, "result", "conversation_id"), Final: Str(e, "result", "response") ?? "")
                 : new(Str(e, "result", "conversation_id"), Error: Str(e, "result", "error") ?? Str(e, "result", "status") ?? "error"),
             "step_update" when Str(e, "step_update", "state") == "ACTIVE" && Str(e, "step_update", "step_type") is { } t and not ("agent_response" or "user_input" or "system_message") => new(Tool: t),
+            "step_update" when e.GetProperty("step_update") is var step && step.TryGetProperty("usage", out var u) && Str(step, "state") == "DONE" => new(Tokens: Sum(u, "input_tokens", "output_tokens"))
+            {
+                // The ones of "result" are of all the conversation until now.
+                Answer = new(DateTimeOffset.Now, null, null, Sum(u, "input_tokens"), Sum(u, "cache_read_tokens"), 0, Sum(u, "output_tokens"), Usage.Number(u, "thinking_tokens"), step.TryGetProperty("duration_seconds", out var t) && t.TryGetDouble(out var x) && x > 0 ? x : null),
+            },
             _ => default,
         };
     }
