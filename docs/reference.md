@@ -128,6 +128,24 @@ need Developer Mode. Do not copy `auth.json` from one folder to another: when on
 A terminal you opened yourself with `CODEX_HOME` set to one of these folders is recognized. An account that is not there any more is an error, and never
 another account. On another computer, by SSH, Codex uses the account that is there.
 
+### What is left of each one
+
+`atray quotas`, **Quotas** in the window, or the menu of the icon, show how much of each account was used, when each limit starts again, which one is in use
+and which one needs you to sign in. In each CLI, the account with more room comes first.
+
+```
+claude      personal  92% free  5h 0%  |  7d 8%, resets 2027-01-02 06:00 (in 16h 38m)  |  Fable 7d 0%
+claude    * work      FULL      7d 100%, resets 2027-01-02 11:00 (in 21h 38m)  |  Fable 7d 15%
+claude      old       SIGN IN
+```
+
+`--json` gives the same to a program: `status` is `ok`, `full`, `login`, `unavailable` or `unsupported`, `free` is what the tightest limit leaves, and `backAt`
+is when one that is full can be used again. A limit of one model does not make the account full. What was read in the last minute is given again; `--fresh` asks
+anew.
+
+The numbers come from who keeps them, and nothing is spent to read them: claude-swap for Claude Code (without it, there is no quota to show), Codex itself
+for each of its accounts, `agy usage` and `grok usage`. opencode and Qwen Code have no way to say it.
+
 ## Models
 
 Each agent and each new terminal may choose a model. The others use the default you set for that CLI, in Settings or with

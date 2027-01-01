@@ -64,6 +64,7 @@ agents and settings stay.
 | create an agent | Add, New agent | `atray new-agent Home` |
 | create an agent and its WhatsApp group | the same, with the group name | `atray new-agent Home --new-group "Home"` |
 | choose who answers a conversation | Conversations | `atray route <account> <conversation> <agent>` |
+| see what is left of each account | Quotas | `atray quotas` |
 | choose the default model of a CLI | Settings | `atray settings model <cli> <model>` |
 
 `atray help` lists the rest, and `--json` makes the answers easy to read for a program or an agent.

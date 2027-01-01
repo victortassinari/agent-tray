@@ -89,7 +89,7 @@ public sealed class WindowTests
         }
     }, width, height);
 
-    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
 
     [Theory, MemberData(nameof(Dialogs))]
     public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
@@ -98,6 +98,7 @@ public sealed class WindowTests
         {
             "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
             "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
+            "quotas" => new QuotasDialog(s),
             "routes" => new RoutesDialog(s, Talks()), "service" => new AgentDialog(s, new() { Name = "Front desk", Cli = "claude", Service = new() { Enabled = true } }, "Shop", "front"),
             _ => new SettingsDialog(s),
         };
@@ -190,6 +191,42 @@ public sealed class WindowTests
         s.Settings.Approvals = null;
         d.Done("");
     });
+
+    private static List<QuotaView> Left()
+    {
+        var now = DateTimeOffset.Now;
+        return
+        [
+            new() { Cli = "claude", Account = "personal", Plan = "Max", Free = 92, LoginEndsAt = now.AddDays(1), Limits = [new() { Window = "5h" }, new() { Window = "7d", Used = 8, ResetsAt = now.AddHours(16) }, new() { Window = "7d", Scope = "Fable", Used = 85, ResetsAt = now.AddHours(16) }] },
+            new() { Cli = "claude", Account = "work", Plan = "Team", Active = true, Status = QuotaView.Full, Free = 0, BackAt = now.AddHours(21), Limits = [new() { Window = "7d", Used = 100, ResetsAt = now.AddHours(21) }] },
+            new() { Cli = "claude", Account = "old", Plan = "Team", Status = QuotaView.Login },
+            new() { Cli = "codex", Account = "studio", Status = QuotaView.Unavailable, Detail = "it did not answer in time" },
+            new() { Cli = "agy", Free = 94, Limits = [new() { Window = "7d", Scope = "Gemini", Used = 6, ResetsAt = now.AddDays(3) }] },
+            new() { Cli = "opencode", Status = QuotaView.Unsupported },
+        ];
+    }
+
+    [Theory, InlineData("dark", "en", 1240, 780), InlineData("light", "pt", 1240, 780), InlineData("dark", "pt", 390, 700)]
+    public Task The_quotas_stay_open_and_are_read_again(string theme, string language, double width, double height) => On(theme, language, async (w, s) =>
+    {
+        var asked = new List<bool>();
+        var d = new QuotasDialog(s);
+        var ended = w.Dialog(d);
+        d.Send = r => { asked.Add(r.Flag); return Task.FromResult(new Response { Quotas = Left() }); };
+        await Settle();
+        Shot(w, $"quotas-full-{theme}-{width}");
+        var texts = d.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
+        Assert.Contains(texts, t => t.Contains("92%"));
+        Assert.Contains(language == "pt" ? "Esgotada" : "Full", texts);
+        Assert.Contains(texts, t => t.StartsWith(language == "pt" ? "volta " : "back "));
+        Assert.Contains(language == "pt" ? "Entrar de novo" : "Sign in again", texts);
+        Assert.Contains(texts, t => t.EndsWith(": opencode"));
+        w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await Settle();
+        Assert.Equal([false, true], asked); // only the second one has to be new
+        Assert.False(ended.IsCompleted);
+        d.Done("");
+    }, width, height);
 
     private static T Named<T>(FormDialog d, string name) where T : Control => d.GetVisualDescendants().OfType<T>().First(c => Avalonia.Automation.AutomationProperties.GetName(c) == name);
 
