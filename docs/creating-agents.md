@@ -41,7 +41,7 @@ Create one with **Add, New agent**, or write the folder by hand: it shows up in 
 | `permission` | see below |
 | `mcpConfig` | Claude Code only: loads just the servers in this file, which saves tokens |
 | `extraArgs` | more options for the CLI |
-| `account` | a claude-swap account, `folder` for the one mapped to the folder, or empty for the active one |
+| `account` | Claude Code: a claude-swap account, `folder` for the one mapped to the folder, or empty for the active one. Codex: [one of its accounts](reference.md#accounts) |
 | `inbox` | its own WhatsApp conversation: [whatsapp.md](whatsapp.md) |
 | `service` | [customer service](#customer-service) |
 | `browser.port` | lets a program control this browser, for example the Playwright MCP |

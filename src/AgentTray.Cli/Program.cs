@@ -18,12 +18,15 @@ const string help = """
                                                    where you are asked to approve what stopped, and answer; off turns it off
       atray settings model <cli> <model>           the model of whatever does not choose one
       atray models [cli]                           the ones each CLI says it has
+      atray codex-account <name> [--login | --current]
+                                                   makes an account of Codex, with the same settings and a login of its own; --login signs in to it
+                                                   --current gives this name to the one that Codex already uses
 
     Terminals
       atray list                                   agents and terminals, with their status
       atray open [folder] [--cli claude] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
-                 [--account <claude-swap account>] [--host <SSH name; the folder is there>]
+                 [--account <of claude-swap, or of Codex>] [--host <SSH name; the folder is there>]
       atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
       atray wait <task or terminal> [--timeout 90] waits, in seconds, for it to end, and prints its last answer
       atray question <text>                        run inside a terminal: asks the owner by message, and the answer is typed there (- reads it from standard input)
@@ -144,7 +147,7 @@ void Change(AgentConfig c)
     c.Name = Option("--name") ?? c.Name;
     c.Description = Option("--about") ?? c.Description;
     c.Group = Option("--group") ?? c.Group;
-    c.Cli = Option("--cli") ?? c.Cli;
+    if (Option("--cli") is { } cli && cli != c.Cli) (c.Cli, c.Account) = (cli, null); // the accounts of one are not the ones of the other
     if (Option("--model") is { } model) c.Model = Clear(model);
     if (Option("--effort") is { } effort) c.Effort = Clear(effort);
     if (Option("--account") is { } account) c.Account = Clear(account);
@@ -188,7 +191,7 @@ try
             return Print(new() { State = s }, () =>
             {
                 Console.WriteLine(TrayMenu.Summary(s).Tip.Replace("\n", " · "));
-                Console.WriteLine($"CLIs: {string.Join(", ", s.Clis)}\nAccounts: {string.Join(", ", s.Accounts)}\nComputers: {string.Join(", ", s.Hosts)}");
+                Console.WriteLine($"CLIs: {string.Join(", ", s.Clis)}\nAccounts: {string.Join(", ", s.Accounts)}\nCodex accounts: {string.Join(", ", s.CodexAccounts)}\nComputers: {string.Join(", ", s.Hosts)}");
                 if (s.InboxProblem.Length > 0) Console.WriteLine($"Inbox: {s.InboxProblem}");
                 List(s);
             });
@@ -204,6 +207,22 @@ try
                     Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? "", SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"), Hibernates = !args.Contains("--keep-open"),
                 },
             }));
+        case "codex-account":
+        {
+            Known(2, "--login", "--current");
+            var (name, current) = (Needs(1), args.Contains("--current"));
+            if (current && args.Contains("--login")) throw new ArgumentException("--current is the account that Codex already uses: it is signed in to already.");
+            var folder = CodexAccounts.Create(name, current);
+            if (args.Contains("--login"))
+            {
+                var start = new ProcessStartInfo(Cli.Get("codex").Find() ?? throw new ArgumentException("Codex was not found in PATH."), ["login"]) { UseShellExecute = false };
+                start.Environment["CODEX_HOME"] = folder;
+                using var login = Process.Start(start)!;
+                await login.WaitForExitAsync();
+                if (login.ExitCode != 0) throw new ArgumentException("Codex did not sign in.");
+            }
+            return Print(new(), () => Console.WriteLine(current || args.Contains("--login") || File.Exists(Path.Combine(folder, "auth.json")) ? $"{name}: {folder}" : $"{name}: {folder}\nSign in to it with: atray codex-account {name} --login"));
+        }
         case "send": return Print(await Ask(new() { Command = "send", Id = Needs(1), Text = Words(2) }));
         case "wait":
         {

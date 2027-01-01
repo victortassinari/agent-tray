@@ -200,13 +200,14 @@ public static partial class Native
             var line = Text(0x70);
             if (line.Length == 0) return null;
             nint environment, size;
-            string? id = null, config = null;
+            string? id = null, config = null, codex = null;
             if (ReadProcessMemory(h, parameters + 0x80, &environment, sizeof(nint), out _) && ReadProcessMemory(h, parameters + 0x3F0, &size, sizeof(nint), out _) && size is > 0 and < 1_000_000)
                 foreach (var v in Block(environment, size).Split('\0'))
                     if (v.StartsWith("AGENT_TRAY_ID=", StringComparison.OrdinalIgnoreCase)) id = v[14..].Trim();
                     else if (v.StartsWith("CLAUDE_CONFIG_DIR=", StringComparison.OrdinalIgnoreCase)) config = v[18..];
+                    else if (v.StartsWith("CODEX_HOME=", StringComparison.OrdinalIgnoreCase)) codex = v[11..];
             GetProcessTimes(h, out var created, out _, out _, out _);
-            return new(Split(line), folder, id, DateTime.FromFileTimeUtc(created), config);
+            return new(Split(line), folder, id, DateTime.FromFileTimeUtc(created), config, codex);
         }
         finally { CloseHandle(h); }
     }

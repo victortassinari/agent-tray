@@ -143,18 +143,29 @@ public abstract class FormDialog : UserControl
         m.Text = text;
     });
 
-    /// <summary>Only for who uses claude-swap, and only for Claude Code.</summary>
+    /// <summary>Only for who has accounts: of claude-swap in Claude Code, or the ones of Codex.</summary>
     protected ComboBox AccountPick(ComboBox cli, string? value)
     {
-        var c = Pick(Texts.T("Account (claude-swap)", "Conta (claude-swap)"), State.Accounts.Union(value is null or Accounts.OfFolder ? [] : [value]).Select(a => new Choice(a, a))
-            .Prepend(new(Accounts.OfFolder, Texts.T("The one mapped to the folder", "A que está ligada à pasta"))).Prepend(new("", Texts.T("The active one", "A que estiver ativa"))), value ?? "");
-        void Look() => ((Control)c.Parent!).IsVisible = ValueOf(cli) == "claude" && (State.Accounts.Count > 0 || value is not null);
-        cli.SelectionChanged += (_, _) => Look();
+        var first = ValueOf(cli);
+        List<Choice> Of(string cli)
+        {
+            var names = (cli == "codex" ? State.CodexAccounts : State.Accounts).Union(cli != first || value is null or Accounts.OfFolder ? [] : [value]).Select(a => new Choice(a, a));
+            return cli == "codex" ? [new("", Texts.T("The one Codex uses by itself", "A que o Codex já usa")), .. names]
+                : [new("", Texts.T("The active one", "A que estiver ativa")), new(Accounts.OfFolder, Texts.T("The one mapped to the folder", "A que está ligada à pasta")), .. names];
+        }
+        var c = Pick(Texts.T("Account", "Conta"), Of(first), value ?? "");
+        void Look() => ((Control)c.Parent!).IsVisible = ValueOf(cli) switch { "claude" => State.Accounts.Count > 0 || first == "claude" && value is not null, "codex" => State.CodexAccounts.Count > 0 || first == "codex" && value is not null, _ => false };
+        cli.SelectionChanged += (_, _) =>
+        {
+            var now = Of(ValueOf(cli)); // the same name in the other CLI is another account
+            (c.ItemsSource, c.SelectedItem) = (now, now.FirstOrDefault(x => x.Value == (ValueOf(cli) == first ? value ?? "" : "")) ?? now[0]);
+            Look();
+        };
         Look();
         return c;
     }
 
-    protected static string? AccountOf(ComboBox account, ComboBox cli) => ValueOf(cli) == "claude" ? OrNull(ValueOf(account)) : null;
+    protected static string? AccountOf(ComboBox account, ComboBox cli) => ValueOf(cli) is "claude" or "codex" ? OrNull(ValueOf(account)) : null;
 
     protected ComboBox PermissionPick(string? value) => Pick(Texts.T("Permission", "Permissão"), Levels, value ?? Permissions.Safe);
 

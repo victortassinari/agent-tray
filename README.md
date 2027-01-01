@@ -15,7 +15,7 @@ folder of personal agents that only spend tokens when someone talks to them.
 - **Survives a restart.** The terminals that were open come back, each in its own conversation, even with several in the same folder. The ones that had
   work going on are told to go on, and you hear how it went.
 - **Saves memory.** A terminal without use hibernates, and a message or a click brings it back where it was. Never with something running in it.
-- **Several accounts, if you want.** With [claude-swap](https://github.com/realiti4/claude-swap), each terminal or agent has its account and returns to it.
+- **Several accounts, if you want.** With [claude-swap](https://github.com/realiti4/claude-swap), each terminal or agent has its account and returns to it. Codex has [accounts](docs/reference.md#accounts) too.
 - **Other computers.** A terminal can run on a server through SSH, with the agent that is installed there.
 - **Agents.** Each agent is a folder with its own rules, skills, model and permissions. It has no process while it waits: a request wakes it up, it
   resumes its conversation, answers and goes back to sleep.

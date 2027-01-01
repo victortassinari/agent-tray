@@ -45,12 +45,12 @@ public sealed partial class MacDesktop : Desktop
         if (folder.Length == 0) return null;
         // A signed program may hide its environment; the script that started it, its parent, carries the id in its name.
         var id = a.TrayId ?? (Arguments(*(int*)(info + 16)) is { } parent ? IdOfScript(parent.Args) : null);
-        return new(a.Args, folder, id, DateTimeOffset.FromUnixTimeSeconds(*(long*)(info + 120)).UtcDateTime, a.ConfigFolder);
+        return new(a.Args, folder, id, DateTimeOffset.FromUnixTimeSeconds(*(long*)(info + 120)).UtcDateTime, a.ConfigFolder, a.CodexHome);
     }
 
     internal static string? IdOfScript(List<string> args) => args.FirstOrDefault(x => x.EndsWith(".agent-tray.sh")) is { } s ? Path.GetFileName(s)[..^14] : null;
 
-    private static unsafe (List<string> Args, string? TrayId, string? ConfigFolder)? Arguments(int pid)
+    private static unsafe (List<string> Args, string? TrayId, string? ConfigFolder, string? CodexHome)? Arguments(int pid)
     {
         var name = stackalloc int[] { 1, 49, pid }; // CTL_KERN, KERN_PROCARGS2
         nuint size = 0;
@@ -61,7 +61,7 @@ public sealed partial class MacDesktop : Desktop
     }
 
     /// <summary>The number of arguments, the path, zeros, the arguments and then the environment.</summary>
-    internal static (List<string> Args, string? TrayId, string? ConfigFolder)? ParseArguments(ReadOnlySpan<byte> b)
+    internal static (List<string> Args, string? TrayId, string? ConfigFolder, string? CodexHome)? ParseArguments(ReadOnlySpan<byte> b)
     {
         if (b.Length < 5) return null;
         var count = BitConverter.ToInt32(b);
@@ -71,7 +71,7 @@ public sealed partial class MacDesktop : Desktop
         b = b[end..];
         while (b.Length > 0 && b[0] == 0) b = b[1..];
         var args = new List<string>();
-        string? id = null, config = null;
+        string? id = null, config = null, codex = null;
         while (b.Length > 0)
         {
             end = b.IndexOf((byte)0);
@@ -80,8 +80,9 @@ public sealed partial class MacDesktop : Desktop
             if (args.Count < count) args.Add(s);
             else if (s.StartsWith("AGENT_TRAY_ID=")) id = s[14..];
             else if (s.StartsWith("CLAUDE_CONFIG_DIR=")) config = s[18..];
+            else if (s.StartsWith("CODEX_HOME=")) codex = s[11..];
         }
-        return args.Count == 0 ? null : (args, id, config);
+        return args.Count == 0 ? null : (args, id, config, codex);
     }
 
     public override unsafe long BootTime()

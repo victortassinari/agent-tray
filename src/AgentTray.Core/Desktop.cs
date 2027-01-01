@@ -6,7 +6,7 @@ namespace AgentTray.Core;
 public sealed record ProcInfo(int Pid, int Parent, string Exe);
 
 /// <summary>What a process was started with (same user only).</summary>
-public sealed record ProcDetails(List<string> Args, string Folder, string? TrayId, DateTime Started, string? ConfigFolder = null);
+public sealed record ProcDetails(List<string> Args, string Folder, string? TrayId, DateTime Started, string? ConfigFolder = null, string? CodexHome = null);
 
 /// <summary>What changes from one system to the other: processes, windows and starting with the computer. A window is a number that only its system understands.</summary>
 public abstract class Desktop

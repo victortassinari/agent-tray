@@ -67,7 +67,7 @@ public sealed class ConversationTests : IDisposable
         talks.Fill([first, second], []);
         Assert.Equal((B, A), (first.SessionId, second.SessionId));
         (first.Seen, second.Seen) = ("› fix the cart", "gpt · Prices of the shop");
-        talks.Settle([first, second], (_, _) => null);
+        talks.Settle([first, second], (_, _, _) => null);
         Assert.Equal((A, B), (first.SessionId, second.SessionId));
         talks.Fill([first, second], []);
         Assert.Equal((A, B), (first.SessionId, second.SessionId));
@@ -93,7 +93,7 @@ public sealed class ConversationTests : IDisposable
         Assert.Equal((A, B, null), (first.SessionId, second.SessionId, blank.SessionId));
         Assert.Equal((false, false, true), (first.Blank, second.Blank, blank.Blank)); // nothing was said in it: it comes back empty
         (first.Seen, second.Seen) = ("the same", "the same");
-        talks.Settle(live, (_, id) => id == B ? "the same" : null);
+        talks.Settle(live, (_, id, _) => id == B ? "the same" : null);
         Assert.Equal((A, B), (first.SessionId, second.SessionId)); // what is known for sure does not change by the screen
     }
 
@@ -173,13 +173,13 @@ public sealed class ConversationTests : IDisposable
         for (var i = 0; i < 2; i++)
         {
             talks.Fill(live, []);
-            talks.Settle(live, (_, _) => "ok");
+            talks.Settle(live, (_, _, _) => "ok");
         }
         Assert.Equal((One, Two, null), (one.SessionId, two.SessionId, blank.SessionId));
         Assert.Equal((false, false, true), (one.Blank, two.Blank, blank.Blank));
         // It started to talk: it is like the others from here on.
         blank.Seen = Tabs + "  ┃  something else";
-        talks.Settle(live, (_, _) => "ok");
+        talks.Settle(live, (_, _, _) => "ok");
         Assert.False(blank.Sure);
     }
 

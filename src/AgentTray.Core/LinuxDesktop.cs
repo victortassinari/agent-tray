@@ -38,7 +38,7 @@ public sealed partial class LinuxDesktop : Desktop
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         if (folder is null) return null;
         string? Get(string name) => env.FirstOrDefault(x => x.StartsWith(name)) is { } v ? v[name.Length..] : null;
-        return new(args, folder, Get("AGENT_TRAY_ID="), DateTimeOffset.FromUnixTimeMilliseconds(BootTime() * 1000 + s.Started * 1000 / Math.Max(sysconf(2), 1)).UtcDateTime, Get("CLAUDE_CONFIG_DIR="));
+        return new(args, folder, Get("AGENT_TRAY_ID="), DateTimeOffset.FromUnixTimeMilliseconds(BootTime() * 1000 + s.Started * 1000 / Math.Max(sysconf(2), 1)).UtcDateTime, Get("CLAUDE_CONFIG_DIR="), Get("CODEX_HOME="));
     }
 
     private static (string Name, int Parent, long Started)? Stat(int pid)

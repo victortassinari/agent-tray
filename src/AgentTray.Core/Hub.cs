@@ -866,7 +866,7 @@ public sealed partial class Hub : IDisposable
             foreach (var l in _live.Where(l => !shown.Contains(l) && !_agents.Values.Any(a => TerminalId(a) == l.TrayId))) items.Add(Row(AsSaved(l), l, false));
             return new()
             {
-                Items = items, Settings = _settings, Accounts = Accounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
+                Items = items, Settings = _settings, Accounts = Accounts.Names(), CodexAccounts = CodexAccounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
                 StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Concat<Listener>(_routers.Values).Select(b => b.Problem).Append(_approvals.Problem).Prepend(Desktop.Current.Problem).FirstOrDefault(p => p is not null) ?? "",
             };
         }
@@ -940,7 +940,7 @@ public sealed partial class Hub : IDisposable
                 }
                 (s.Account, s.Host) = (string.IsNullOrWhiteSpace(s.Account) ? null : s.Account.Trim(), string.IsNullOrWhiteSpace(s.Host) ? null : s.Host.Trim());
                 if (s.Host is not null && !Remote.Valid(s.Host)) throw new ArgumentException($"This computer name is not valid: {s.Host}");
-                if (s.Account is not null && (s.Cli != "claude" || !Accounts.Valid(s.Account))) throw new ArgumentException($"This account cannot be used here: {s.Account}");
+                if (s.Account is not null && !Accounts.Fits(s.Cli, s.Account, s.Host)) throw new ArgumentException($"This account cannot be used here: {s.Account}");
                 s.Folder = s.Host is null ? Path.GetFullPath(s.Folder) : s.Folder.Trim().TrimEnd('/') is { Length: > 0 } there ? there : "~";
                 s.Permission = Permissions.Clean(s.Permission);
                 if (s is { Host: null, SessionId: null }) s.Model ??= _settings.Models.GetValueOrDefault(s.Cli);
@@ -1170,12 +1170,12 @@ public sealed partial class Hub : IDisposable
         foreach (var x in new[] { c.Model, c.Effort }) if (Cli.IsOption(x)) throw new ArgumentException($"A model or an effort cannot begin with a hyphen: {x!.Trim()}");
         c.Permission = Permissions.Clean(c.Permission);
         c.DailyTokens = c.DailyTokens <= 0 ? 0 : Math.Max(1000, c.DailyTokens);
-        c.Account = string.IsNullOrWhiteSpace(c.Account) || c.Cli != "claude" ? null : c.Account.Trim();
-        if (c.Account is not null && !Accounts.Valid(c.Account)) throw new ArgumentException($"This account cannot be used here: {c.Account}");
+        c.Account = string.IsNullOrWhiteSpace(c.Account) || c.Cli is not ("claude" or "codex") ? null : c.Account.Trim();
+        if (c.Account is not null && !Accounts.Fits(c.Cli, c.Account, null)) throw new ArgumentException($"This account cannot be used here: {c.Account}");
         if (c.Service is { Enabled: true } s)
         {
             if (c.Cli is not ("claude" or "codex" or "opencode")) throw new ArgumentException("Only Claude Code, Codex and opencode can serve other people.");
-            if (Cli.Get(c.Cli) is { PersonalRules: { } file } cli) throw new ArgumentException(Agent.Personal(cli, file));
+            if (Cli.Get(c.Cli) is var cli && cli.PersonalRules(c.Account) is { } file) throw new ArgumentException(Agent.Personal(cli, file));
             (s.MessagesPerDay, s.TokensPerDay, c.Permission) = (Math.Clamp(s.MessagesPerDay, 1, 10_000), Math.Max(s.TokensPerDay, 1000), Permissions.Safe);
         }
         return c;

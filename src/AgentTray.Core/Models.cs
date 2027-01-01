@@ -124,7 +124,7 @@ public sealed class SavedSession
     public string? SessionId { get; set; }
     public string? Model { get; set; }
     public string Permission { get; set; } = Permissions.Safe;
-    /// <summary>Account of claude-swap that it runs with.</summary>
+    /// <summary>Account that it runs with: of claude-swap in Claude Code, or of <see cref="CodexAccounts"/>.</summary>
     public string? Account { get; set; }
     /// <summary>Another computer, by SSH. The folder is there.</summary>
     public string? Host { get; set; }
@@ -183,7 +183,7 @@ public sealed class AgentConfig
     public string Permission { get; set; } = Permissions.Safe;
     /// <summary>MCP servers of this agent only, relative to its folder (Claude Code). Fewer tools, fewer tokens.</summary>
     public string? McpConfig { get; set; }
-    /// <summary>Account of claude-swap that it runs with (Claude Code).</summary>
+    /// <summary>Account that it runs with: of claude-swap in Claude Code, or of <see cref="CodexAccounts"/>.</summary>
     public string? Account { get; set; }
     public List<string> ExtraArgs { get; set; } = [];
     public int TimeoutMinutes { get; set; } = 60;
@@ -344,6 +344,7 @@ public sealed class StateView
 {
     /// <summary>What can be chosen for a new terminal.</summary>
     public List<string> Accounts { get; set; } = [];
+    public List<string> CodexAccounts { get; set; } = [];
     public List<string> Hosts { get; set; } = [];
     public List<ItemView> Items { get; set; } = [];
     public Settings Settings { get; set; } = new();
