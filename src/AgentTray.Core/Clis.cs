@@ -38,7 +38,11 @@ public static class Programs
 }
 
 /// <summary>What one line of a CLI's output means.</summary>
-public readonly record struct RunEvent(string? SessionId = null, string? Text = null, string? Final = null, string? Tool = null, string? Error = null, long Tokens = 0);
+public readonly record struct RunEvent(string? SessionId = null, string? Text = null, string? Final = null, string? Tool = null, string? Error = null, long Tokens = 0)
+{
+    /// <summary>It answered, and only stays for a command that it left in the background.</summary>
+    public bool Waits { get; init; }
+}
 
 public sealed record RunCommand(string Exe, List<string> Args, string? Stdin, Dictionary<string, string>? Environment = null)
 {
@@ -370,6 +374,7 @@ public abstract class Cli
             "text" => new(Str(e, "sessionID"), Text: Str(e, "part", "text")),
             "tool_use" => new(Str(e, "sessionID"), Tool: Str(e, "part", "tool")),
             "step_finish" => new(Str(e, "sessionID"), Final: Str(e, "part", "reason") == "stop" ? "" : null, Tokens: e.TryGetProperty("part", out var p) && p.TryGetProperty("tokens", out var k) ? Sum(k, "input", "output", "reasoning") : 0),
+            "background_wait" => new(Str(e, "sessionID")) { Waits = true },
             "error" => new(Str(e, "sessionID"), Error: Str(e, "error", "data", "message") ?? Str(e, "error", "name") ?? "error"),
             _ => new(Str(e, "sessionID")),
         };

@@ -38,6 +38,8 @@ public sealed class Agent
         public bool Closed = true;
         /// <summary>The conversation was left behind: it ends with this answer, whatever still goes on.</summary>
         public bool Leaving;
+        /// <summary>It answered, takes no more messages, and only waits for a command in the background: the next message ends it, and not the command.</summary>
+        public bool Idle;
         /// <summary>What was handed to it and has no answer yet.</summary>
         public readonly List<Handed> Open = [];
         public Func<string, Task<bool>>? Send;
@@ -336,6 +338,7 @@ public sealed class Agent
     /// <summary>In the middle of a run. One with another permission waits for a run of its own. Under the lock.</summary>
     private void Hand(string key, Lane lane)
     {
+        if (lane.Idle && _state.Queue.Any(m => SessionKey(m) == key)) { lane.Idle = false; Kill(lane); return; }
         if (!Over() && lane is { Closed: false, Stopped: false, Leaving: false, Send: { } send } && lane.Permission == Config.Permission && Next(key, lane) is { Count: > 0 } more)
         {
             var one = new Handed(string.Join("\n", more.Select(m => m.Text)), more);
@@ -839,6 +842,7 @@ public sealed class Agent
             lane.Open.Add(first);
             try { _state.Pids[p.Id] = p.StartTime.ToUniversalTime(); Save(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { /* it already ended */ }
             (lane.Process, lane.For, lane.Doing, lane.Permission, lane.Heard, lane.Leaving) = (p, from, "", Config.Permission, DateTimeOffset.Now, false);
+            lane.Idle = false;
         }
         long spent = 0;
         var size = prompt.Length;
@@ -909,7 +913,28 @@ public sealed class Agent
                 if (e.Tool is not null) { lane.Doing = e.Tool; Started(); Note("tool", e.Tool); }
                 if (e.Final is not null) { final = e.Final; error = null; }
                 if (e.Error is not null) error = e.Error;
-                if (!c.Streams || (e.Final ?? e.Error) is null) continue;
+                if (!c.Streams)
+                {
+                    lock (_lock) lane.Idle = false;
+                    if (!e.Waits || lane.Leaving) continue;
+                    // The command may take an hour, or never end. What it said is answered now, and what comes when the command ends is said then.
+                    settled = true;
+                    List<QueuedMessage> said;
+                    lock (_lock)
+                    {
+                        said = [.. lane.Open.Where(h => h.Taken).SelectMany(h => h.Messages)];
+                        lane.Open.RemoveAll(h => h.Taken);
+                        lane.Doing = Texts.T("in the background", "em segundo plano");
+                    }
+                    var (answer, wrong) = (error ?? (final.Trim().Length > 0 ? final : last), error is not null);
+                    (final, last, error) = ("", "", null);
+                    if (!lane.Stopped && (said.Count > 0 || answer.Trim().Length > 0)) Finish(said, lane.For!, answer, wrong);
+                    limit.CancelAfter(time);
+                    lock (_lock) lane.Idle = true;
+                    Wake(); // what arrived meanwhile
+                    continue;
+                }
+                if ((e.Final ?? e.Error) is null) continue;
                 if (e.Error is not null && !started) { lane.Leaving = true; await questions.Answered(); continue; } // it could not even begin: the caller decides
                 if (Failures.Full(e.Error)) { lane.Leaving = true; Kill(lane); return new("", e.Error, true); } // nothing more comes out of this conversation: the caller starts another
                 Started();
@@ -934,8 +959,13 @@ public sealed class Agent
             await write;
             await p.WaitForExitAsync();
             if (limit.IsCancellationRequested) return new("", Failures.Late(Config.TimeoutMinutes), true);
-            if (settled && !lane.Open.Any(h => h.Taken)) return new("", null, true);
             var text = final.Trim().Length > 0 ? final : last;
+            if (settled && !lane.Open.Any(h => h.Taken))
+            {
+                // The news of what was in the background. Cut by the next message, it has none.
+                if (!c.Streams && !lane.Stopped && p.ExitCode == 0 && (error ?? text).Trim().Length > 0) Finish([], lane.For!, error ?? text, error is not null);
+                return new("", null, true);
+            }
             if (error is null && p.ExitCode != 0 && text.Length == 0) error = Short((await errors).Trim() is { Length: > 0 } s ? s : $"exit code {p.ExitCode}", 400);
             return new(text.Trim(), error, started);
         }
@@ -944,7 +974,7 @@ public sealed class Agent
             ended.Cancel(); // nobody waits for the approvals of a run that ended
             lock (_lock)
             {
-                (lane.Process, lane.Doing, lane.Closed, lane.Send) = (null, "", true, null);
+                (lane.Process, lane.Doing, lane.Closed, lane.Send, lane.Idle) = (null, "", true, null, false);
                 if (_state.Pids.Remove(p.Id) | (!_quit && _state.Behind.Remove(SessionKey(from)))) Save();
                 // Killed before saying what it spent: a guess from above, or a limit would be free to go around.
                 if ((Serves || Config.DailyTokens > 0) && spent == 0) { NewDay(); _state.Tokens += size / 3 + 5000; Save(); }
@@ -1066,6 +1096,8 @@ public sealed class Agent
         - If the owner said that the work must not stop for approvals, and you have full permission, open it with `--permission full`. Otherwise, leave the option out.
         - Only the owner answers a question of approval. Never answer it, nor work around it. The confirmation of a connector, as before an e-mail goes out, also reaches the
           owner, who may answer from the phone: wait for it, and do not send by another way.
+        - A CLI that you or a script of yours runs directly (`opencode run`, `codex exec`, `claude -p`) may wait forever for its input: close it (`< /dev/null`, or
+          `stdio: ["ignore", "pipe", "pipe"]` in Node), and give it a time limit that ends its children too.
         - Two terminals in the same folder must not change the same files.
         - Close what you opened when it is no longer needed: `atray close <id>`. Do not send tasks to, nor close, terminals that you did not open, unless asked.
 

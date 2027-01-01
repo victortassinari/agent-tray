@@ -229,6 +229,16 @@ public sealed class RouteTests : IDisposable
         Assert.Equal(1, agent.Queued);
         Assert.Equal([Notices.Nobody, Notices.Nobody, Notices.Nobody, Notices.Off("Sleeper")], told);
 
+        // What it sent by itself, signed with the name of its CLI: only its project tells that it was it. What has its name comes by its own listener.
+        string Signed(string id, string name, string project, string authority = "owner") => Quoting(id, "home", name, authority: authority).Replace("\"approvals\"", $"\"{project}\"");
+        await router.Keep(Signed("m9", "opencode", "house"));
+        await router.Keep(Signed("m10", "opencode", "Helper")); // its folder
+        Assert.Equal(3, agent.Queued);
+        await router.Keep(Signed("m11", "opencode", "house", "guest"));
+        await router.Keep(Signed("m12", "Helper", "house"));
+        await router.Keep(Signed("m13", "opencode", "elsewhere"));
+        Assert.Equal(3, agent.Queued);
+
         await router.Keep(Quoting("m8", "shop", "Agent Tray")); // the same where a route answers
         Assert.Contains("this quotes a notice that Agent Tray itself sent", typed.Single().Text);
         Assert.Contains("no longer known", typed[0].Text);
@@ -634,6 +644,36 @@ public sealed class RouteTests : IDisposable
         a.Ask(From("phone/team", "4", "again"));
         await Slowly(() => said.Count == 5 && !a.Working);
         Assert.Equal("4 answer to again", said[4]);
+    }
+
+    [Fact]
+    public async Task A_command_that_opencode_left_in_the_background_holds_neither_the_answer_nor_the_next_messages()
+    {
+        var said = new List<string>();
+        var sessions = new List<string?>();
+        var a = new Agent(_store, Agent.Create(_dir, new() { Name = "Helper", Cli = "opencode" }))
+        {
+            Reply = (m, text, _) => { lock (said) said.Add($"{m.Id} {text}"); return Task.FromResult(true); },
+            Fake = (prompt, session) => { lock (sessions) sessions.Add(session); return new("pwsh", ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "fixtures", "fake-opencode.ps1")], prompt); },
+        };
+        a.Ask(From("phone/team", "1", "never ends"));
+        await Slowly(() => said.Count == 1);
+        Assert.Equal("1 answer to never ends", said[0]);
+        Assert.True(a.Working); // the command goes on
+        a.Ask(From("phone/team", "2", "hello"));
+        await Slowly(() => said.Count == 2 && !a.Working);
+        Assert.Equal("2 answer to hello", said[1]);
+        Assert.Equal([null, "fake"], sessions); // the same conversation
+        a.Ask(From("phone/team", "3", "ends soon"));
+        await Slowly(() => said.Count == 4 && !a.Working);
+        Assert.Equal(["3 answer to ends soon", "3 its news"], said[2..]);
+        // Stopped by hand, it says nothing more.
+        a.Ask(From("phone/team", "4", "never ends"));
+        await Slowly(() => said.Count == 5);
+        a.Stop();
+        await Slowly(() => !a.Working);
+        Assert.Equal(5, said.Count);
+        Assert.Equal(0, a.Queued);
     }
 
     [Fact]
