@@ -32,6 +32,8 @@ public sealed partial class Hub : IDisposable
     private int _ticking;
     private readonly Answers _answers = new();
     private readonly Dictionary<string, (DateTime At, List<string> List)> _models = [];
+    private Task<List<QuotaView>>? _quotas;
+    private DateTime _quotasAt;
     private bool _restoring = true;
     private bool _closing;
 
@@ -906,7 +908,7 @@ public sealed partial class Hub : IDisposable
             var by = CallerOf(r, caller);
             if (by is not null) Allow(by, r);
             var response = await Do(r, by);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "task" or "peek" or "message")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "task" or "peek" or "message")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -1014,6 +1016,17 @@ public sealed partial class Hub : IDisposable
                 var list = cli.Find() is null ? [] : await cli.Models();
                 lock (_lock) if (list.Count > 0) _models[cli.Id] = (DateTime.UtcNow, list);
                 return new() { Models = list };
+            }
+            case "quotas":
+            {
+                Task<List<QuotaView>> reading;
+                lock (_lock)
+                {
+                    // Who asks at the same time waits for the same answer.
+                    if (_quotas is null || _quotas.IsFaulted || _quotas.IsCompleted && (r.Flag || DateTime.UtcNow - _quotasAt > TimeSpan.FromMinutes(1))) (_quotas, _quotasAt) = (Task.Run(Quotas.Read), DateTime.UtcNow);
+                    reading = _quotas;
+                }
+                return new() { Quotas = await reading };
             }
             case "ask":
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");

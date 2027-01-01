@@ -18,6 +18,7 @@ const string help = """
                                                    where you are asked to approve what stopped, and answer; off turns it off
       atray settings model <cli> <model>           the model of whatever does not choose one
       atray models [cli]                           the ones each CLI says it has
+      atray quotas [--fresh]                       what is left of each account of each CLI, and when it starts again; the one with more room comes first
       atray codex-account <name> [--login | --current]
                                                    makes an account of Codex, with the same settings and a login of its own; --login signs in to it
                                                    --current gives this name to the one that Codex already uses
@@ -137,6 +138,33 @@ void Known(int from, params string[] names)
 void List(StateView s)
 {
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
+}
+
+static void Left(List<QuotaView> all)
+{
+    var now = DateTimeOffset.Now;
+    string At(DateTimeOffset t) => t <= now ? "now" : $"{t.LocalDateTime:yyyy-MM-dd HH:mm} (in {Quotas.Span(t - now)})";
+    var told = all.Where(q => q.Status != QuotaView.Unsupported).ToList();
+    var wide = told.Select(q => (q.Account ?? "").Length).DefaultIfEmpty(0).Max();
+    foreach (var q in told)
+    {
+        var parts = new List<string>();
+        DateTimeOffset? last = null;
+        foreach (var l in q.Limits)
+        {
+            // Limits that start again together say it once.
+            var again = l.ResetsAt is { } at && l.Used > 0 && at != last ? $", resets {At(at)}" : "";
+            if (again.Length > 0) last = l.ResetsAt;
+            parts.Add($"{(l.Scope is null ? "" : l.Scope + " ")}{l.Window} {Quotas.Percent(l.Used)}%{again}");
+        }
+        if (q.Detail is { } why) parts.Add(why);
+        if (q.ReadAt is { } read && now - read > TimeSpan.FromMinutes(15)) parts.Add($"read {Quotas.Span(now - read)} ago");
+        if (q.Status != QuotaView.Login && q.LoginEndsAt is { } ends && ends - now < TimeSpan.FromDays(3)) parts.Add($"sign in again by {At(ends)}");
+        var state = q.Status switch { QuotaView.Full => "FULL", QuotaView.Login => "SIGN IN", QuotaView.Unavailable => "unknown", _ => $"{100 - Quotas.Percent(100 - q.Free!.Value)}% free" };
+        Console.WriteLine($"{q.Cli,-9} {(q.Active ? "*" : " ")} {(q.Account ?? "-").PadRight(wide)}  {state,-9} {string.Join("  |  ", parts)}".TrimEnd());
+    }
+    if (told.Any(q => q.Active)) Console.WriteLine("* used by what does not choose an account. The percentages are of what was used.");
+    if (all.Where(q => q.Status == QuotaView.Unsupported).ToList() is { Count: > 0 } none) Console.WriteLine($"No quota to read: {string.Join(", ", none.Select(q => q.Detail is null ? q.Cli : $"{q.Cli} ({q.Detail})"))}");
 }
 
 string[] agentOptions = ["--name", "--about", "--group", "--cli", "--model", "--effort", "--permission", "--account", "--timeout", "--enabled", "--browser", "--browser-port", "--browser-keep-open", "--conversation", "--project", "--service", "--messages-per-day", "--tokens-per-day", "--daily-tokens", "--limit-text", "--new-group", "--grant"];
@@ -329,6 +357,14 @@ try
                 all.AddRange(r.Models!.Select(m => clis.Count > 1 ? $"{c,-9} {m}" : m));
             }
             return Print(new() { Models = all }, () => { foreach (var m in all) Console.WriteLine(m); });
+        }
+        case "quotas" or "usage":
+        {
+            Known(1, "--fresh");
+            Response r;
+            try { r = await Ask(new() { Command = "quotas", Flag = args.Contains("--fresh") }); }
+            catch (TimeoutException) { r = new() { Quotas = await Quotas.Read() }; } // it does not need Agent Tray to be open
+            return Print(r, () => Left(r.Quotas!));
         }
         // Claude Code runs it before a box of questions. It says nothing to Agent Tray, and what it reads is only of who runs it.
         case "question-box": { using var given = new StreamReader(Console.OpenStandardInput()); Console.Write(LastSpoke.Hook(given.ReadToEnd())); return 0; }

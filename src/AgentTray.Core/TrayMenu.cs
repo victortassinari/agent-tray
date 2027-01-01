@@ -27,6 +27,7 @@ public static class TrayMenu
         root.AddRange([
             new(Texts.T("Open Agent Tray", "Abrir o Agent Tray"), Request: new() { Command = Window }),
             new(Texts.T("Hide all terminals", "Esconder todos os terminais"), Request: new() { Command = "hide-all" }, Enabled: view.Items.Any(i => i is { Kind: "terminal", CanHide: true, Visible: true })),
+            new(Texts.T("Quotas of the accounts…", "Cotas das contas…"), Request: new() { Command = Window, Text = "--quotas" }),
             new(Texts.T("New terminal…", "Novo terminal…"), Request: new() { Command = Window, Text = "--new-terminal" }),
             new(Texts.T("New agent…", "Novo agente…"), Request: new() { Command = Window, Text = "--new-agent" }),
             new(),

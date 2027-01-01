@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     private async Task Asked(string? argument)
     {
         if (argument == "--new-terminal") await Dialog(new TerminalDialog(_state, _group));
+        if (argument == "--quotas") await Dialog(new QuotasDialog(_state));
         if (argument == "--new-agent") await Dialog(new AgentDialog(_state, null, _group));
     }
 
@@ -276,6 +277,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     private async void NewGroup(object? s, RoutedEventArgs e) => await Dialog(new GroupDialog(_state, null));
     private async void EditGroup(object? s, RoutedEventArgs e) => await Dialog(new GroupDialog(_state, _group));
     private async void OpenRoutes(object? s, RoutedEventArgs e) { if (await Send(new() { Command = "conversations" }) is { Conversations: { } c }) await Dialog(new RoutesDialog(_state, c)); }
+    private async void OpenQuotas(object? s, RoutedEventArgs e) => await Dialog(new QuotasDialog(_state));
     private async void OpenSettings(object? s, RoutedEventArgs e) => await Dialog(new SettingsDialog(_state));
 
     private async void StartResident(object? s, RoutedEventArgs e)

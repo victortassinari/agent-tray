@@ -404,6 +404,7 @@ public sealed class Response
     public List<RecentSession>? Recent { get; set; }
     public List<ConversationView>? Conversations { get; set; }
     public List<string>? Models { get; set; }
+    public List<QuotaView>? Quotas { get; set; }
     public TaskView? Task { get; set; }
     public List<Step>? Steps { get; set; }
     public List<ScheduledTask>? Scheduled { get; set; }

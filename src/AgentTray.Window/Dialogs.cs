@@ -20,7 +20,7 @@ public abstract class FormDialog : UserControl
 {
     private readonly StackPanel _fields = new() { Margin = new(0, 0, 14, 0) };
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0), IsVisible = false };
-    private readonly Button _ok;
+    private readonly Button _ok, _cancel;
     public Func<Request, Task<Response>> Send { get; set; } = null!;
     /// <summary>Called when the dialog ends, with what to tell the person, or nothing.</summary>
     public Action<string> Done { get; set; } = _ => { };
@@ -33,9 +33,9 @@ public abstract class FormDialog : UserControl
         _error[!TextBlock.ForegroundProperty] = this.GetResourceObservable("Danger").ToBinding();
         _ok = new Button { Content = ok, IsDefault = true, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "main" } };
         _ok.Click += async (_, _) => await Accept();
-        var cancel = new Button { Content = Texts.T("Cancel", "Cancelar"), IsCancel = true, Classes = { "flat" } };
-        cancel.Click += (_, _) => Done("");
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, 0, 0), Spacing = 8, Children = { cancel, _ok } };
+        _cancel = new Button { Content = Texts.T("Cancel", "Cancelar"), IsCancel = true, Classes = { "flat" } };
+        _cancel.Click += (_, _) => Done("");
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, 0, 0), Spacing = 8, Children = { _cancel, _ok } };
         var all = new DockPanel { Margin = new(26, 24, 26, 20) };
         void Dock(Control e, Dock d) { DockPanel.SetDock(e, d); all.Children.Add(e); }
         Dock(new TextBlock { Text = title, Classes = { "title" } }, Avalonia.Controls.Dock.Top);
@@ -49,6 +49,10 @@ public abstract class FormDialog : UserControl
 
     protected internal abstract Task<(Request Request, string Done)> Build();
 
+    /// <summary>The answer, in a dialog that only shows something and stays open.</summary>
+    protected virtual bool Shows(Response a) => false;
+    protected void OnlyShows() => _cancel.Content = Texts.T("Close", "Fechar");
+
     protected async Task Accept()
     {
         _ok.IsEnabled = false;
@@ -56,7 +60,7 @@ public abstract class FormDialog : UserControl
         {
             var (request, done) = await Build();
             var a = await Send(request);
-            if (a.Ok) { Done(done); return; }
+            if (a.Ok) { _error.IsVisible = false; if (!Shows(a)) Done(done); return; }
             Fail(a.Error ?? "error");
         }
         catch (Exception e) when (e is ArgumentException or TimeoutException or IOException) { Fail(e is TimeoutException ? Texts.T("Agent Tray is not running.", "O Agent Tray não está ligado.") : e.Message); }
@@ -460,6 +464,83 @@ public sealed class RecentDialog : FormDialog
     {
         if ((_list.SelectedItem as ListBoxItem)?.Tag is not RecentSession r) throw new ArgumentException(Texts.T("Choose a conversation.", "Escolha uma conversa."));
         return Task.FromResult((new Request { Command = "open", Session = new() { Cli = r.Cli, Folder = r.Folder, SessionId = r.SessionId, Name = r.Title.Length > 50 ? r.Title[..50].Trim() : r.Title, Group = ValueOf(_group), Permission = ValueOf(_permission) } }, ""));
+    }
+}
+
+/// <summary>What is left of each account, asked when it opens and again with its button.</summary>
+public sealed class QuotasDialog : FormDialog
+{
+    private readonly StackPanel _list = new() { Spacing = 10 };
+    private bool _fresh;
+
+    public QuotasDialog(StateView? s) : base(s, Texts.T("Quotas of the accounts", "Cotas das contas"), Texts.T("Read again", "Ler de novo"), 620)
+    {
+        OnlyShows();
+        Put(_list);
+        _list.Children.Add(Quiet(Texts.T("Asking each CLI. It takes a few seconds.", "Perguntando a cada CLI. Leva alguns segundos.")));
+        Dispatcher.UIThread.Post(async () => await Accept());
+    }
+
+    protected internal override Task<(Request, string)> Build()
+    {
+        var r = new Request { Command = "quotas", Flag = _fresh };
+        _fresh = true; // the first time, what was read a moment ago is enough
+        return Task.FromResult((r, ""));
+    }
+
+    protected override bool Shows(Response a)
+    {
+        _list.Children.Clear();
+        var (all, now) = (a.Quotas ?? [], DateTimeOffset.Now);
+        foreach (var q in all.Where(q => q.Status != QuotaView.Unsupported)) _list.Children.Add(Card(q, now));
+        var none = all.Where(q => q.Status == QuotaView.Unsupported).Select(q => q.Cli == "claude" ? $"{Row.CliLabel(q.Cli)} ({Texts.T("needs claude-swap", "precisa do claude-swap")})" : Row.CliLabel(q.Cli)).ToList();
+        if (none.Count > 0) _list.Children.Add(Quiet($"{Texts.T("These have no way to say their quota", "Estes não têm como dizer a cota")}: {string.Join(", ", none)}"));
+        if (all.Count == 0) _list.Children.Add(Quiet(Texts.T("No CLI was found.", "Nenhum CLI foi encontrado.")));
+        return true;
+    }
+
+    private static TextBlock Quiet(string text) => new() { Text = text, Classes = { "quiet" }, TextTrimming = TextTrimming.None, TextWrapping = TextWrapping.Wrap };
+    private static string Color(double used) => used >= 100 ? App.Dark ? "#FF6E6E" : "#C62828" : used >= 80 ? App.Dark ? "#FFB300" : "#9A5B00" : App.Dark ? "#00BFA5" : "#00796B";
+    private static string At(DateTimeOffset t, DateTimeOffset now) => t <= now ? Texts.T("now", "agora") : $"{t.LocalDateTime:dd/MM HH:mm} ({Texts.T("in", "em")} {Quotas.Span(t - now)})";
+
+    private static Border Card(QuotaView q, DateTimeOffset now)
+    {
+        var (state, color) = q.Status switch
+        {
+            QuotaView.Full => (Texts.T("Full", "Esgotada"), Color(100)),
+            QuotaView.Login => (Texts.T("Sign in again", "Entrar de novo"), Color(80)),
+            QuotaView.Unavailable => (Texts.T("Unknown", "Não informada"), App.Dark ? "#A0A0AA" : "#5F5F68"),
+            _ => ($"{100 - Quotas.Percent(100 - q.Free!.Value)}% {Texts.T("free", "livre")}", Color(100 - q.Free.Value)),
+        };
+        var name = string.Join("  ·  ", new[] { Row.CliLabel(q.Cli), q.Account }.OfType<string>());
+        var head = new DockPanel { Margin = new(0, 0, 0, 2) };
+        var right = new TextBlock { Text = state, FontWeight = FontWeight.SemiBold, Foreground = Row.Paint(color), TextWrapping = TextWrapping.Wrap, Margin = new(10, 0, 0, 0) };
+        DockPanel.SetDock(right, Dock.Right);
+        head.Children.Add(right);
+        head.Children.Add(new TextBlock { Text = name, FontWeight = FontWeight.SemiBold, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
+        var body = new StackPanel { Spacing = 5, Children = { head } };
+        var about = new[] { q.Status == QuotaView.Full && q.BackAt is { } again ? $"{Texts.T("back", "volta")} {At(again, now)}" : null, q.Plan, q.Active ? Texts.T("in use by default", "em uso por padrão") : null, q.Detail, q.ReadAt is { } read && now - read > TimeSpan.FromMinutes(15) ? Texts.T($"read {Quotas.Span(now - read)} ago", $"lida há {Quotas.Span(now - read)}") : null,
+            q.Status != QuotaView.Login && q.LoginEndsAt is { } ends && ends - now < TimeSpan.FromDays(3) ? $"{Texts.T("sign in again by", "entrar de novo até")} {At(ends, now)}" : null }.OfType<string>().ToList();
+        if (about.Count > 0) body.Children.Add(Quiet(string.Join("  ·  ", about)));
+        foreach (var l in q.Limits)
+        {
+            var used = Quotas.Percent(l.Used);
+            var label = l.Scope is null ? l.Window : $"{l.Scope}  {l.Window}";
+            var when = l.ResetsAt is { } at && l.Used > 0 ? $"{Texts.T("resets", "renova")} {At(at, now)}" : "";
+            var line = new DockPanel();
+            var number = new TextBlock { Text = $"{used}%", Width = 42, TextAlignment = TextAlignment.Right };
+            DockPanel.SetDock(number, Dock.Right);
+            line.Children.Add(number);
+            line.Children.Add(new TextBlock { Text = when.Length > 0 ? $"{label}  ·  {when}" : label, Classes = { "quiet" } });
+            var bar = new Grid { Height = 6, ColumnDefinitions = [new(Math.Max(used, 0), GridUnitType.Star), new(100 - used, GridUnitType.Star)] };
+            var (back, fill) = (new Border { CornerRadius = new(3), Background = Row.Paint("#8A8A94", 0.25) }, new Border { CornerRadius = new(3), Background = Row.Paint(Color(l.Used)) });
+            Grid.SetColumnSpan(back, 2);
+            bar.Children.Add(back);
+            bar.Children.Add(fill);
+            AutomationProperties.SetName(bar, $"{name}, {label}: {used}% {Texts.T("used", "usado")}");
+            body.Children.Add(new StackPanel { Spacing = 3, Children = { line, bar } });
+        }
+        return new Border { CornerRadius = new(12), Padding = new(14, 10, 14, 12), Background = Row.Paint("#8A8A94", 0.10), Child = body };
     }
 }
 

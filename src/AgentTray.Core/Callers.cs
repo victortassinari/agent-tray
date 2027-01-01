@@ -18,7 +18,7 @@ public sealed partial class Hub
     private Caller? CallerOf(Request r, int pid)
     {
         // The window and the menu ask for this all the time, and it gives nothing away.
-        if (r.Command is "state" or "recent" or "models" or "conversations") return null;
+        if (r.Command is "state" or "recent" or "models" or "quotas" or "conversations") return null;
         var found = new List<Caller>();
         lock (_lock)
         {
