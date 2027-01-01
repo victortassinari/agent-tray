@@ -519,7 +519,7 @@ public sealed class QuotasDialog : FormDialog
         head.Children.Add(right);
         head.Children.Add(new TextBlock { Text = name, FontWeight = FontWeight.SemiBold, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis });
         var body = new StackPanel { Spacing = 5, Children = { head } };
-        var about = new[] { q.Status == QuotaView.Full && q.BackAt is { } back ? $"{Texts.T("back", "volta")} {At(back, now)}" : null, q.Plan, q.Active ? Texts.T("in use by default", "em uso por padrão") : null, q.Detail, q.ReadAt is { } read && now - read > TimeSpan.FromMinutes(15) ? Texts.T($"read {Quotas.Span(now - read)} ago", $"lida há {Quotas.Span(now - read)}") : null,
+        var about = new[] { q.Status == QuotaView.Full && q.BackAt is { } again ? $"{Texts.T("back", "volta")} {At(again, now)}" : null, q.Plan, q.Active ? Texts.T("in use by default", "em uso por padrão") : null, q.Detail, q.ReadAt is { } read && now - read > TimeSpan.FromMinutes(15) ? Texts.T($"read {Quotas.Span(now - read)} ago", $"lida há {Quotas.Span(now - read)}") : null,
             q.Status != QuotaView.Login && q.LoginEndsAt is { } ends && ends - now < TimeSpan.FromDays(3) ? $"{Texts.T("sign in again by", "entrar de novo até")} {At(ends, now)}" : null }.OfType<string>().ToList();
         if (about.Count > 0) body.Children.Add(Quiet(string.Join("  ·  ", about)));
         foreach (var l in q.Limits)
