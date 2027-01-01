@@ -219,6 +219,8 @@ public sealed class AgendaTests : IDisposable
         await Slowly(() => a.Doing == "Bash");
         a.Ask(From("phone/ana", "2", "spend"));
         await Slowly(() => a.Tokens >= 5000);
+        // Its program takes a moment to end, and until then a new run is told that the agent also works on something else.
+        await Slowly(() => { lock (said) return said.Contains("2 spent") && a.Runs.All(r => r.For.From != "phone/ana"); });
         a.Ask(From("phone/team", "3", "hello"));
         await Slowly(() => said.Count == 3 && !a.Working);
         Assert.Contains("1 rested", said);
