@@ -95,6 +95,8 @@ With `atray` you can hand work to other CLIs, each one in its own terminal, that
 - If the owner said that the work must not stop for approvals, and you have full permission, open it with `--permission full`. Otherwise, leave the option out.
 - Only the owner answers a question of approval. Never answer it, nor work around it. The confirmation of a connector, as before an e-mail goes out, also reaches the
   owner, who may answer from the phone: wait for it, and do not send by another way.
+- A CLI that you or a script of yours runs directly (`opencode run`, `codex exec`, `claude -p`) may wait forever for its input: close it (`< /dev/null`, or
+  `stdio: ["ignore", "pipe", "pipe"]` in Node), and give it a time limit that ends its children too.
 - Two terminals in the same folder must not change the same files.
 - Close what you opened when it is no longer needed: `atray close <id>`. Do not send tasks to, nor close, terminals that you did not open, unless asked.
 ```

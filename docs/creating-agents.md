@@ -52,7 +52,8 @@ A request goes to a queue on disk. Agent Tray runs the CLI once, without a windo
 answer. Requests that arrive together are answered together.
 
 In Claude Code, what arrives while the agent works is handed to it there, as in a terminal, and each answer goes out as soon as it is written: a helper or a
-command that goes on in the background holds neither. In the other CLIs, a message of the same conversation waits for the end of the turn. Up to three
+command that goes on in the background holds neither. In the other CLIs, a message of the same conversation waits for the end of the turn. opencode
+also answers before a command in the background ends, and a new message does not wait for that command. Up to three
 conversations of an agent work at the same time, and each one knows when another is at work.
 
 If the computer goes off in the middle, the request runs again at the next start, with a

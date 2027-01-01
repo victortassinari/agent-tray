@@ -445,6 +445,10 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
         return m.Authority == "guest" || m.Authority != "owner" && m.For is null ? mine.FirstOrDefault(r => r.Conversation.Length == 0) : null;
     }
 
+    /// <summary>What an agent sends by itself is signed with its folder, or with the project of its conversation.</summary>
+    private static bool Wrote(Agent a, string? project) => project is { Length: > 0 } && (project.Equals(a.Config.Inbox?.Project, StringComparison.OrdinalIgnoreCase)
+        || project.Equals(Path.GetFileName(a.Folder.TrimEnd('/', '\\')), StringComparison.OrdinalIgnoreCase));
+
     internal override Task Receive(string line)
     {
         if (Incoming.Read(line) is not { } m) { _store.Log($"route {account}: left out a line without a message"); return Task.CompletedTask; }
@@ -461,11 +465,12 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
         }
         var ours = Approvals.Signature.Equals(m.For, StringComparison.OrdinalIgnoreCase);
         var route = Choose(account, routes(), m);
-        if (route is null && ours && m.Authority != "guest" && Own(m.Conversation) is { } host)
+        // The agent also writes there by itself, with the name of its CLI: an answer to that is for it, and its own listener only hears its own name.
+        if (route is null && m.For is not null && m.Authority is not (null or "guest") && Own(m.Conversation) is { } host && (ours || !m.IsFor(host.Config.Name) && Wrote(host, m.Project)))
         {
             if (!host.Config.Enabled) { Left($"{host.Id} is turned off", Notices.Off(host.Config.Name)); return Task.CompletedTask; }
-            Mark(m, "routed", host.Id, "it quotes a notice of Agent Tray, and this is its own conversation");
-            m.Message.Text = Before(m.Conversation, m.Project) + m.Message.Text;
+            Mark(m, "routed", host.Id, ours ? "it quotes a notice of Agent Tray, and this is its own conversation" : $"it quotes \"{m.For}\", which is how {host.Id} signs what it sends by itself");
+            if (ours) m.Message.Text = Before(m.Conversation, m.Project) + m.Message.Text;
             Give(host, m); // without where it is from, as all that comes in its own conversation
             return Task.CompletedTask;
         }
