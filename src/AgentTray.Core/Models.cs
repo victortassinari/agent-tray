@@ -405,6 +405,7 @@ public sealed class Response
     public List<ConversationView>? Conversations { get; set; }
     public List<string>? Models { get; set; }
     public List<QuotaView>? Quotas { get; set; }
+    public List<UsageView>? Usage { get; set; }
     public TaskView? Task { get; set; }
     public List<Step>? Steps { get; set; }
     public List<ScheduledTask>? Scheduled { get; set; }
@@ -429,6 +430,7 @@ public sealed class Response
 [JsonSerializable(typeof(List<Notice>))]
 [JsonSerializable(typeof(List<SaidNotice>))]
 [JsonSerializable(typeof(List<WrittenQuestion>))]
+[JsonSerializable(typeof(Dictionary<string, UsageMark>))]
 public sealed partial class FileJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
@@ -436,5 +438,6 @@ public sealed partial class FileJson : JsonSerializerContext;
 [JsonSerializable(typeof(Response))]
 [JsonSerializable(typeof(ActivityEntry))]
 [JsonSerializable(typeof(Step))]
+[JsonSerializable(typeof(Spent))]
 [JsonSerializable(typeof(string[]))]
 public sealed partial class WireJson : JsonSerializerContext;
