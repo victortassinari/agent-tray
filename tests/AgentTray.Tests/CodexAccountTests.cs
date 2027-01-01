@@ -153,10 +153,7 @@ public sealed class CodexAccountTests : IDisposable
                 return a = new(store, folder)
                 {
                     Reply = (_, _, _) => Task.FromResult(true),
-                    Fake = (prompt, session) => a.Command(prompt, session, null) with
-                    {
-                        Exe = "pwsh", Args = ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "fixtures", "fake-codex.ps1"), .. session is null ? Array.Empty<string>() : [session]],
-                    },
+                    Fake = (prompt, session) => a.InAccount(new("pwsh", ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "fixtures", "fake-codex.ps1"), .. session is null ? Array.Empty<string>() : [session]], prompt)),
                 };
             }
             async Task<string> Ask(Agent a)

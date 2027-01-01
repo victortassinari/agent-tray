@@ -802,6 +802,12 @@ public sealed class Agent
             _small = small;
         }
         if (Approve is not null && !OnlyTalks(permission) && config.Permission != Permissions.Full) c = cli.Asking(c) ?? c;
+        return InAccount(c);
+    }
+
+    /// <summary>The same command, in the account of this agent.</summary>
+    internal RunCommand InAccount(RunCommand c)
+    {
         if (Config.Cli == "codex")
         {
             var own = CodexAccounts.Variables(Config.Account);
