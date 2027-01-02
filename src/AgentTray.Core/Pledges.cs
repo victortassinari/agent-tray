@@ -47,14 +47,29 @@ internal sealed partial class Pledges(Func<LiveSession, string?> file)
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>When something in the record, or in the ones of its helpers, changed for the last time.</summary>
-    internal static DateTime Touched(string file)
+    /// <summary>
+    /// What is new in the record and in the ones of its helpers. Claude Code touches the file of a conversation that nobody uses, and writes its name and its mode there again,
+    /// so neither the time of the file nor its size says that it was used: the last line that has a time does.
+    /// </summary>
+    internal static string Newest(string file)
     {
-        var last = File.GetLastWriteTimeUtc(file);
+        var last = "";
+        using (var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            s.Position = Math.Max(0, s.Length - (1 << 20));
+            var buffer = new byte[s.Length - s.Position];
+            var n = s.ReadAtLeast(buffer, buffer.Length, false);
+            foreach (var line in Encoding.UTF8.GetString(buffer, 0, n).Split('\n').Reverse())
+            {
+                if (!line.Contains("\"timestamp\"", StringComparison.Ordinal)) continue;
+                try { using var j = JsonDocument.Parse(line); last = Str(j.RootElement, "timestamp") ?? ""; }
+                catch (JsonException) { } // the first one may be cut
+                if (last.Length > 0) break;
+            }
+            if (last.Length == 0) last = $"{s.Length}"; // in doubt, whatever is written counts
+        }
         var helpers = Path.ChangeExtension(file, null);
-        if (Directory.Exists(helpers))
-            foreach (var f in new DirectoryInfo(helpers).EnumerateFiles("*", SearchOption.AllDirectories)) if (f.LastWriteTimeUtc > last) last = f.LastWriteTimeUtc;
-        return last;
+        return Directory.Exists(helpers) ? $"{last}|{new DirectoryInfo(helpers).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length)}" : last;
     }
 
     private static readonly byte[][] Words = [.. new[] { "\"goal_status\"", "\"CronCreate\"", "\"CronDelete\"", "\"ScheduleWakeup\"", "Scheduled " }.Select(Encoding.UTF8.GetBytes)];

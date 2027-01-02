@@ -147,6 +147,29 @@ public sealed class RestTests : IDisposable
         Assert.Equal("cmd.exe", Later(ready));
     }
 
+    [Fact]
+    public void A_record_that_is_only_touched_or_named_again_was_not_used()
+    {
+        var file = Path.Combine(_dir, "talk.jsonl");
+        void Add(string line) => File.AppendAllText(file, line + "\n");
+        Add("""{"type":"assistant","timestamp":"2027-01-02T17:10:19.034Z"}""");
+        var then = Pledges.Newest(file);
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(1));
+        Add("""{"type":"custom-title","title":"x"}""");
+        Assert.Equal(then, Pledges.Newest(file));
+        Add("""{"type":"user","timestamp":"2027-01-02T18:00:00.000Z"}""");
+        var now = Pledges.Newest(file);
+        Assert.NotEqual(then, now);
+        var helper = Path.Combine(_dir, "talk", "subagents", "agent-1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(helper)!);
+        File.WriteAllText(helper, "{}");
+        Assert.NotEqual(now, now = Pledges.Newest(file));
+        File.AppendAllText(helper, "{}");
+        Assert.NotEqual(now, Pledges.Newest(file));
+        File.WriteAllText(file, "{\"type\":\"mode\"}\n");
+        Assert.NotEqual("", Pledges.Newest(file));
+    }
+
     // ---------------------------------------------------------------- what is left to do
 
     private static string Use(string id, string name, string input, DateTime at) => $$"""{"type":"assistant","timestamp":"{{at.ToUniversalTime():o}}","message":{"content":[{"type":"tool_use","id":"{{id}}","name":"{{name}}","input":{{input}} } ] } }""";
