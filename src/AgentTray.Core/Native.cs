@@ -114,7 +114,7 @@ public static partial class Native
     }
 
     /// <summary>Answers yes to the question about trusting the folder, if that is what the console of the program shows.</summary>
-    public static bool Trust(int pid) => Attach(pid) is var (input, output) && TrustQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13));
+    public static bool Trust(int pid) => Attach(pid) is var (input, output) && TrustQuestion.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), () => Press(input, 'y', 'Y'));
 
     /// <summary>Presses R only while Codex offers to try again, and says whether it was so.</summary>
     public static bool Retry(int pid) => Attach(pid) is var (input, output) && ScreenState.HeldElsewhere(Screen(output)) && Press(input, 'r', 'R');

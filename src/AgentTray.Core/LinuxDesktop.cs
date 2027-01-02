@@ -187,7 +187,7 @@ public sealed partial class LinuxDesktop : Desktop
     {
         if (h <= 0) return false;
         var id = $"={IdOf(h)}:";
-        return TrustQuestion.Answer(() => Tmux("capture-pane", "-p", "-t", id).Output, down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"));
+        return TrustQuestion.Answer(() => Tmux("capture-pane", "-p", "-t", id).Output, down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"), () => Tmux("send-keys", "-t", id, "-l", "y"));
     }
 
     public override bool Retry(nint h, int pid) => h > 0 && ScreenState.HeldElsewhere(Screen(h, pid)) && Tmux("send-keys", "-t", $"={IdOf(h)}:", "-l", "r").Code == 0;
