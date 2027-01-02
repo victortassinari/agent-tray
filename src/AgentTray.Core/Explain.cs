@@ -24,7 +24,7 @@ internal static partial class Explain
     {
         ["ls"] = Lists, ["dir"] = Lists, ["cat"] = Lists, ["head"] = Lists, ["tail"] = Lists, ["pwd"] = Lists, ["cd"] = Lists, ["wc"] = Lists, ["file"] = Lists, ["stat"] = Lists, ["du"] = Lists, ["df"] = Lists, ["tree"] = Lists,
         ["find"] = Lists, ["grep"] = Lists, ["rg"] = Lists, ["diff"] = Lists, ["which"] = Lists, ["get-childitem"] = Lists, ["get-content"] = Lists, ["select-string"] = Lists, ["test-path"] = Lists, ["get-item"] = Lists,
-        ["set-location"] = Lists, ["sort"] = Lists, ["uniq"] = Lists, ["cut"] = Lists, ["jq"] = Lists,
+        ["set-location"] = Lists, ["sed"] = Lists, ["sort"] = Lists, ["uniq"] = Lists, ["cut"] = Lists, ["jq"] = Lists,
         ["echo"] = Prints, ["printf"] = Prints, ["date"] = Prints, ["whoami"] = Prints, ["write-output"] = Prints, ["write-host"] = Prints, ["sleep"] = K("waits", "espera um tempo", Risk.Reads), ["true"] = Prints,
         ["ps"] = K("lists programs that are running", "lista programas abertos", Risk.Reads), ["get-process"] = K("lists programs that are running", "lista programas abertos", Risk.Reads),
         ["mkdir"] = K("creates a folder", "cria uma pasta", Risk.Changes), ["touch"] = Moves, ["cp"] = Moves, ["mv"] = Moves, ["copy-item"] = Moves, ["move-item"] = Moves, ["new-item"] = Moves, ["tee"] = Moves, ["set-content"] = Moves,
@@ -48,81 +48,169 @@ internal static partial class Explain
         ["shutdown"] = K("turns off or restarts the computer", "desliga ou reinicia o computador", Risk.Destroys), ["restart-computer"] = K("restarts the computer", "reinicia o computador", Risk.Destroys),
     };
 
-    /// <summary>With one of these, a program does more than its name says.</summary>
-    [GeneratedRegex(@"\$\(|`|<\(|<<|\biex\b|\binvoke-expression\b|\beval\b|\bxargs\b|(?:^|\s)-{1,2}(?:exec|execdir|ok|encodedcommand|enc)\b|base64|\{|(?:^|\s)\(|--pre\b|--compress-program", RegexOptions.IgnoreCase)] private static partial Regex Inside();
-    [GeneratedRegex(@"(?:^|\s)(?:-delete|--force|-rf?|-fr|--hard|--force-with-lease|-f)(?:\s|=|$)", RegexOptions.IgnoreCase)] private static partial Regex Forces();
-    [GeneratedRegex(@"(?:^|\s)(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--request|--data\S*|-d|-F|--form\S*|-T|--upload-file|-method|-body|-infile|--post\S*|-K|--config)\b", RegexOptions.IgnoreCase)] private static partial Regex Sends();
-    [GeneratedRegex(@"(?:^|[^&\d>-])\d?>{1,2}\s*(?!&|/dev/null|\$null|nul\b)\S", RegexOptions.IgnoreCase)] private static partial Regex Writes();
-    [GeneratedRegex(@"(?:^|\s)(?:-i\S*|--in-place\S*|-o|--output\S*|-delete|-fprint\S*|w)(?:\s|=|$)")] private static partial Regex InPlace();
-    [GeneratedRegex(@"&&|\|\||[;|\n]|(?<![>&\d])&(?![>&\d])")] private static partial Regex Joins();
-    [GeneratedRegex(@"^sed -n ['""]?[\d,$]+p['""]?(?: [^-]\S*)*$")] private static partial Regex Prints_();
-    [GeneratedRegex(@"^[A-Za-z_]\w*=\S*$")] private static partial Regex Variable();
+    /// <summary>
+    /// The options with which a program that only looks still only looks. With any other, what it does is not known. No pattern: any option. Nothing here may run, write or send.
+    /// </summary>
+    private static readonly Dictionary<string, string?> Safe = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ls"] = null, ["dir"] = null, ["cat"] = null, ["head"] = null, ["tail"] = null, ["pwd"] = null, ["cd"] = null, ["wc"] = null, ["stat"] = null, ["du"] = null, ["df"] = null, ["which"] = null, ["cut"] = null, ["jq"] = null,
+        ["grep"] = null, ["diff"] = null, ["get-childitem"] = null, ["get-content"] = null, ["select-string"] = null, ["test-path"] = null, ["get-item"] = null, ["set-location"] = null, ["get-process"] = null,
+        ["echo"] = null, ["printf"] = null, ["write-output"] = null, ["write-host"] = null, ["whoami"] = null, ["sleep"] = null, ["true"] = null, ["ps"] = null,
+        ["file"] = "-[bikL]+", ["tree"] = "-[adfL]+", ["uniq"] = "-[cdui]+", ["sort"] = @"-[nrufhVbd]+|-k[\d,nr.]*", ["date"] = "-[uR]", ["sed"] = "-n",
+        ["rg"] = "-[nilcoweFSuvHNABCgtT]+|--(?:files|hidden|no-heading|line-number|ignore-case|count|glob|type|fixed-strings)",
+        ["find"] = "-(?:i?name|i?path|type|maxdepth|mindepth|not|o|a|size|mtime|mmin|newer|print|empty|prune)",
+        ["git status"] = "-[sbu]+|--(?:short|porcelain|branch)", ["git fetch"] = "-[pqt]+|--(?:all|prune|tags|quiet)", ["docker ps"] = "-[aqn]+|--all", ["docker logs"] = "-[ft]+|--(?:tail|since)",
+        ["git log"] = Shown, ["git diff"] = Shown, ["git show"] = Shown,
+    };
+    private const string Shown = @"-[spbwn]+|-\d+|--|--(?:stat|oneline|name-only|name-status|cached|staged|all|graph|decorate|shortstat|no-merges)|--(?:format|pretty|author|since|until|grep)=[\s\S]*";
+
+    /// <summary>With one of these, a program does more than its name says, or works on something else than the project.</summary>
+    [GeneratedRegex(@"^(?:-f|--file|-C|--prefix|--makefile|--directory|--manifest-path|--upload-pack|--receive-pack|--exec|-c|--config|--script-shell|--node-options)(?:=|$)|^-[fC].")] private static partial Regex Elsewhere();
+    [GeneratedRegex(@"^(?:--force|-f|--hard|--force-with-lease|--delete|-d|--mirror|\+.*)(?:=|$)", RegexOptions.IgnoreCase)] private static partial Regex Forces();
+    [GeneratedRegex(@"^(?:-X.*|--request|--data.*|--json|-d.*|-F.*|--form.*|-T.*|--upload-file|-method|-body|-infile|-form|--post.*|--body.*|-K.*|--config|-u.*|-H.*|--header.*|-headers)$", RegexOptions.IgnoreCase)] private static partial Regex Sends();
+    [GeneratedRegex(@"^\d+(?:,(?:\d+|\$))?p$")] private static partial Regex Pages();
+    [GeneratedRegex(@"^[\w-]+(?:/[\w.-]+)*$")] private static partial Regex Plain();
     [GeneratedRegex(@"^(?:timeout|run_in_background): \S+$")] private static partial Regex Extra();
+    [GeneratedRegex(@"^\s*(?:Do you want to \b.*|Run this command\?|Allow execution of\b.*|Permitir a execução de: .*)$")] private static partial Regex Asked();
     [GeneratedRegex(@"^[\w.@+-]{1,40}$")] private static partial Regex Name();
 
+    /// <summary>
+    /// A command in its parts and words, as bash and PowerShell would both read it. What they read each in its way, or may have another command inside, is odd: then nobody says that it is harmless.
+    /// A redirection is a word of its own.
+    /// </summary>
+    private static (List<List<string>> Parts, bool Odd, bool Writes) Words(string text)
+    {
+        var (parts, words, word, odd, writes, open) = (new List<List<string>>(), new List<string>(), new System.Text.StringBuilder(), false, false, false);
+        void Word() { if (open) words.Add(word.ToString()); word.Clear(); open = false; }
+        void Part() { Word(); if (words.Count > 0) parts.Add(words); words = []; }
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            var next = i + 1 < text.Length ? text[i + 1] : '\n';
+            if (c == '\n' || c == ';' || c == '|') Part();
+            else if (c == '&') Part();
+            else if (c is ' ' or '\t') Word();
+            else if (c == '#' && !open) { while (i + 1 < text.Length && text[i + 1] != '\n') i++; }
+            else if (c is '"' or '\'')
+            {
+                var end = text.IndexOf(c, i + 1);
+                if (end < 0) { odd = true; end = text.Length; }
+                var inside = text[(i + 1)..end];
+                // What looks like an option only after the quotes are gone, or goes on beside them.
+                if (open && !(word.ToString() is var so && so.StartsWith("--") && so.EndsWith('=')) || inside.StartsWith('-') || end + 1 < text.Length && text[end + 1] is not (' ' or '\t' or '\n' or ';' or '|' or '&')) odd = true;
+                if (inside.Any(x => x is '\n' or (>= '‘' and <= '„') or (>= '–' and <= '―') || char.IsControl(x)) || c == '"' && (inside.IndexOfAny(['$', '`']) >= 0 || inside.EndsWith('\\'))) odd = true;
+                word.Append(inside); open = true; i = end;
+            }
+            else if (c == '>')
+            {
+                // Only the two places where nothing is kept, and one exit into the other, do not write.
+                var rest = text[(i + 1)..];
+                var way = Nowhere().Match(rest);
+                if (open && word.ToString() is not ("1" or "2")) { writes = true; Word(); } else { word.Clear(); open = false; }
+                if (way.Success) i += way.Length; else { writes = true; if (next is '>' or '&') i++; }
+            }
+            else if (c == '\\' ? open && word.Length >= 2 && char.IsAsciiLetter(word[0]) && word[1] == ':' && char.IsLetterOrDigit(next) : char.IsLetterOrDigit(c) || "_./:=,+-~*?[]%@".Contains(c))
+            {
+                if (!open && c is '*' or '?' or '[' or '@' && !open) odd = true; // a file may have the name of an option
+                word.Append(c); open = true;
+            }
+            else { odd = true; word.Append(c); open = true; }
+        }
+        Part();
+        return (parts, odd, writes);
+    }
+
+    [GeneratedRegex(@"^(?:&[12]|\s?/dev/null|\s?\$null)(?=[\s;|]|$)")] private static partial Regex Nowhere();
+
     /// <summary>What a command does, part by part. Null when there is no command.</summary>
-    private static (string Does, Risk Risk, bool Admin)? Command(string? text)
+    /// <param name="broken">It was read from a screen, that breaks long lines: two commands may look like one.</param>
+    private static (string Does, Risk Risk, bool Admin)? Command(string? text, bool broken)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        text = text.Replace("\\\n", " ");
         var (does, strange, risk, admin) = (new List<string>(), new List<string>(), Risk.Reads, false);
-        var inside = Inside().IsMatch(text);
-        foreach (var part in Joins().Split(text).Select(p => p.Trim()).Where(p => p.Length > 0 && !p.StartsWith('#')))
+        var (parts, inside, writes) = Words(text);
+        var named = Secrets.Hide(text) == text;
+        foreach (var words in parts)
         {
-            var words = part.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries).ToList();
-            while (words.Count > 0 && (Variable().IsMatch(words[0]) || words[0] is "sudo" or "doas" or "time" or "nohup" or "nice")) { admin |= words[0] is "sudo" or "doas"; words.RemoveAt(0); }
+            while (words.Count > 0 && words[0] is "sudo" or "doas" or "time" or "nice") { admin |= words[0] is "sudo" or "doas"; words.RemoveAt(0); }
             if (words.Count == 0) { inside = true; continue; }
-            if (words.Count > 3 && words[0] == "git" && words[1] == "-C") words.RemoveRange(1, 2);
-            var name = words[0].Trim('"', '\'').Replace('\\', '/').Split('/')[^1];
+            var name = words[0];
             if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-            var one = words.Count > 1 && Programs.GetValueOrDefault($"{name} {words[1]}") is { } two ? two : Programs.GetValueOrDefault(name);
-            if (name == "sed" && Prints_().IsMatch(part)) one = Lists;
-            // A path may be to another program with the same name.
-            if (one is null || words[0].Contains('/') || words[0].Contains('\\')) { strange.Add(Name().IsMatch(name) ? $"`{name}`" : Texts.T("a program", "um programa")); continue; }
+            if (words.Count > 3 && name == "git" && words[1] == "-C" && words[2].All(x => char.IsLetterOrDigit(x) || "/\\:._-~".Contains(x))) words.RemoveRange(1, 2);
+            var (key, rest) = words.Count > 1 && Programs.ContainsKey($"{name} {words[1]}") ? ($"{name} {words[1]}", words[2..]) : (name, words[1..]);
+            var options = rest.Where(w => w.StartsWith('-') || w.StartsWith('+')).ToList();
+            // A path, or a variable before it, makes it another program.
+            if (!Programs.TryGetValue(key, out var one)) { strange.Add(named && Name().IsMatch(name) ? $"`{name}`" : Texts.T("a part of it", "uma parte dele")); continue; }
             var (said, its) = (one.Said, one.Risk);
-            if (one == Downloads && Sends().IsMatch(part)) (said, its) = (Texts.T("sends something to the internet", "envia algo para a internet"), Risk.Goes);
-            if (one == Lists && InPlace().IsMatch(part) && (name is "sort" or "find" or "tree" || part.Contains("--output"))) (said, its) = (Texts.T("changes or deletes files", "muda ou apaga arquivos"), Risk.Destroys);
-            if (its == Risk.Reads && one != Lists && part.Contains("--output")) (said, its) = (said + Texts.T(", and writes a file", ", e grava um arquivo"), Risk.Changes);
-            if (its is not (Risk.Reads or Risk.Unknown) && name is "git" && Forces().IsMatch(part)) (said, its) = (said + Texts.T(", by force", ", à força"), Risk.Destroys);
+            if (key == "find" && options.Contains("-delete")) (said, its) = (Texts.T("changes or deletes files", "muda ou apaga arquivos"), Risk.Destroys);
+            else if (its == Risk.Reads && !Looks(key, rest, options)) { strange.Add(Texts.T($"`{key}` with those options", $"`{key}` com essas opções")); continue; }
+            else if (its is Risk.Runs or Risk.Changes or Risk.Goes && one != Downloads && !key.StartsWith("gh ") && rest.Any(o => Elsewhere().IsMatch(o)) && !(key is "git push" or "git commit" or "cp" or "mv")) { strange.Add(Texts.T($"`{key}` with those options", $"`{key}` com essas opções")); continue; }
+            if (one == Downloads && rest.Any(o => Sends().IsMatch(o))) said = Texts.T("sends something to the internet", "envia algo para a internet");
+            if (name == "git" && its != Risk.Reads && rest.Any(o => Forces().IsMatch(o))) (said, its) = (said + Texts.T(", by force", ", à força"), Risk.Destroys);
             if (!does.Contains(said)) does.Add(said);
             if (its > risk) risk = its;
         }
-        if (Writes().IsMatch(text)) { does.Add(Texts.T("writes in a file", "grava num arquivo")); if (risk < Risk.Changes) risk = Risk.Changes; }
+        if (writes) { does.Add(Texts.T("writes in a file", "grava num arquivo")); if (risk < Risk.Changes) risk = Risk.Changes; }
+        if (broken && text.Split('\n').Any(l => l.Length >= 60)) { strange.Add(Texts.T("a long line that the screen broke", "uma linha longa que a tela quebrou")); inside = true; }
         var some = does.Count == 0 ? "" : string.Join("; ", does.Take(4)) + (does.Count > 4 ? Texts.T($"; and {does.Count - 4} more things", $"; e mais {does.Count - 4} coisas") : "");
         if (strange.Count > 0 || inside)
         {
             var not = strange.Count > 0 ? Texts.T($"I do not know what {string.Join(", ", strange.Distinct().Take(3))} does", $"não sei dizer o que {string.Join(", ", strange.Distinct().Take(3))} faz")
-                : Texts.T("it has commands inside commands, that I cannot explain", "tem comandos dentro de comandos, que não sei explicar");
+                : Texts.T("it is written in a way that may have other commands inside, and I cannot explain it", "está escrito de um jeito que pode ter outros comandos dentro, e não sei explicar");
             (some, risk) = (some.Length == 0 ? not : $"{some}; {not}", risk == Risk.Destroys ? risk : Risk.Unknown);
         }
         return (some, risk, admin);
     }
 
+    private static bool Looks(string key, List<string> rest, List<string> options)
+    {
+        if (!Safe.TryGetValue(key, out var safe)) return false;
+        if (safe is not null && options.Any(o => !(key == "date" && o[0] == '+') && !Regex.IsMatch(o, $"^(?:{safe})$"))) return false;
+        var words = rest.Except(options).ToList();
+        return key switch
+        {
+            "sed" => options.Count == 1 && rest.Count > 1 && rest[0] == "-n" && Pages().IsMatch(rest[1]), // its scripts write and run
+            "uniq" => words.Count < 2, // the second is where it writes
+            "date" => words.Count == 0,
+            "git fetch" => words.All(w => Plain().IsMatch(w)),
+            _ => true,
+        };
+    }
+
     /// <summary>The command in the words of a question, whoever asks. Null when it is not about one.</summary>
-    private static string? CommandIn(string text)
+    /// <param name="list">It is a list of another program, that marks the command with a $.</param>
+    private static (string Text, bool Broken)? CommandIn(string text, bool list)
     {
         var lines = text.Split('\n').ToList();
         var first = lines[0].Trim();
-        string Rest(int from) => string.Join('\n', lines.Skip(from).TakeWhile(l => !l.TrimStart().StartsWith("Do you want to ") && !l.TrimStart().StartsWith("Allow execution of")).Where(l => !Extra().IsMatch(l) && l.Trim() != "Run this command?" && !l.StartsWith("Permitir a execução de: "))).Trim();
-        if (first is "Bash" or "PowerShell" && lines.Count > 1 && lines[1].StartsWith("command: ")) { lines[1] = lines[1]["command: ".Length..]; return Rest(1); }
+        string Rest(int from, bool screen = true)
+        {
+            var rest = lines.Skip(from).ToList();
+            // Only at the end: in the middle it is a part of the command.
+            while (rest.Count > 0 && (rest[^1].Trim().Length == 0 || (screen ? Asked() : Extra()).IsMatch(rest[^1]))) rest.RemoveAt(rest.Count - 1);
+            return string.Join('\n', rest).Trim();
+        }
+        if (first is "Bash" or "PowerShell" && lines.Count > 1 && lines[1].StartsWith("command: ")) { lines[1] = lines[1]["command: ".Length..]; return (Rest(1, false), false); }
         if (first is "Bash command" or "PowerShell command")
         {
             // Right below the title is what the agent says of it, and then the command.
             var about = lines.FindIndex(1, l => l.Trim().Length == 0);
-            return about > 1 && Rest(about) is { Length: > 0 } after ? after : Rest(1);
+            return (about > 1 && Rest(about) is { Length: > 0 } after ? after : Rest(1), true);
         }
-        if (lines.FindIndex(l => l.TrimStart().StartsWith("$ ")) is var dollar and >= 0) { lines[dollar] = lines[dollar].TrimStart()[2..]; return Rest(dollar); }
-        if (first == "Requesting permission for:") return Rest(1);
-        if (first.StartsWith("? Shell ")) return Rest(1);
+        if (!list) return null;
+        if (first == "Requesting permission for:" || first.StartsWith("? Shell ")) return (Rest(1), true);
+        if (lines.FindIndex(l => l.TrimStart().StartsWith("$ ")) is var dollar and >= 0) { lines[dollar] = lines[dollar].TrimStart()[2..]; return (Rest(dollar), true); }
         return null;
     }
 
+    [GeneratedRegex(@"^[\w .@()+-]{1,60}$")] private static partial Regex FileName();
     [GeneratedRegex(@"^(?:file_path|notebook_path): (.+)$|Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) (.+?)\??$", RegexOptions.Multiline)] private static partial Regex File();
     [GeneratedRegex(@"^(?:Write|Edit|MultiEdit|NotebookEdit|(?:Create|Overwrite|Edit|Write)(?: \w+)? (?:file|notebook))\n|Would you like to make the following edits|Apply this change\?|^\s*→ (?:Edit|Write) |^\? (?:Edit|WriteFile) |Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) ", RegexOptions.Multiline)] private static partial Regex Edits();
     [GeneratedRegex(@"^(?:Read|Grep|Glob|LS|NotebookRead|Read file|Search)\n")] private static partial Regex Reads();
     [GeneratedRegex(@"^(?:WebFetch|WebSearch|Fetch|Web Search)\n")] private static partial Regex Web();
     [GeneratedRegex(@"^mcp__(?<server>[\w-]+?)__(?<tool>[\w-]+)|MCP server “(?<server>[\w .-]+)” requests|^(?<server>[\w .-]+) - (?<tool>[\w-]+)\s?\(.*\(MCP\)", RegexOptions.Multiline)] private static partial Regex Server();
-    [GeneratedRegex(@"(?:^|_|-)(?:get|list|read|search|find|query|fetch|show|view|status|count)(?:_|-|$)|^(?:get|list|read|search|find|query)[A-Z]")] private static partial Regex Looks();
+    [GeneratedRegex(@"^(?:get|list|read|search|find|fetch|show|view|count)(?:_|-|$|(?=[A-Z]))")] private static partial Regex Consults();
+    [GeneratedRegex(@"(?:_|-|(?=[A-Z]))(?:and|or|create|update|set|write|mark|replace|run|exec|execute|add|edit|move|upload|apply)(?:_|-|$|(?=[A-Z]))", RegexOptions.IgnoreCase)] private static partial Regex Acts();
     [GeneratedRegex(@"(?:^|_|-)(?:delete|remove|drop|destroy|purge|trash|cancel|revoke)(?:_|-|$)|^(?:delete|remove)[A-Z]")] private static partial Regex Removes();
     [GeneratedRegex(@"(?:^|_|-)(?:send|reply|forward|publish|post|share|invite)(?:_|-|$)|^(?:send|reply|publish)[A-Z]")] private static partial Regex Speaks();
 
@@ -131,7 +219,7 @@ internal static partial class Explain
         + Texts.T($"\n*Advice:* {advice}", $"\n*Recomendo:* {advice}") + Texts.T($"\n*Risk:* {risk}", $"\n*Risco:* {risk}");
 
     /// <summary>What is asked, the advice and the risk of something that an agent wants to do. Null when it is not known.</summary>
-    private static (string Asks, string Advice, string Risk)? Act(string text)
+    private static (string Asks, string Advice, string Risk)? Act(string text, bool list = false)
     {
         text = text.ReplaceLineEndings("\n").Replace(Secrets.Broken.ToString(), "").Trim();
         var yes = Texts.T("approve, only for this time.", "aprovar, só esta vez.");
@@ -139,7 +227,7 @@ internal static partial class Explain
         var unsure = Texts.T("if in doubt, deny, and ask the agent to explain it.", "na dúvida, negue e peça ao agente para explicar.");
         (string, string, string)? Of(string asks, string advice, string risk) => Approvals.Careful(text) is null ? (asks, advice, risk)
             : (asks, Texts.T("deny, if you did not ask to change the rules or the permissions of an agent.", "negar, se você não pediu para mudar regras ou permissões de um agente."), Texts.T("high: from then on an agent may be able to do more, or follow other rules.", "alto: dali em diante um agente pode passar a fazer mais, ou a seguir outras regras."));
-        if (CommandIn(text) is { } command && Command(command) is var (does, risk, admin))
+        if (CommandIn(text, list) is var (command, broken) && Command(command, broken) is var (does, risk, admin))
         {
             var asks = Texts.T("to run a command on the computer. ", "rodar um comando no computador. ") + (admin ? Texts.T("As administrator. ", "Como administrador. ") : "") + Texts.T("It ", "Ele ") + does + ".";
             if (admin && risk < Risk.Destroys) return Of(asks, asked, Texts.T("high: as administrator it may change anything in the system.", "alto: como administrador, pode mudar qualquer coisa no sistema."));
@@ -153,16 +241,18 @@ internal static partial class Explain
                 _ => Of(asks, unsure, Texts.T("I cannot tell. A command may do anything that you can do on this computer.", "não sei dizer. Um comando pode fazer tudo o que você pode neste computador.")),
             };
         }
+        var named = Secrets.Hide(text) == text;
         if (Reads().IsMatch(text)) return Of(Texts.T("to read or search files.", "ler ou procurar arquivos."), yes, Texts.T("low: nothing changes, but the agent sees what is in them.", "baixo: nada muda, mas o agente vê o que há neles."));
         var top = string.Join('\n', text.Split('\n').Take(4));
         if (!top.StartsWith("mcp__") && Edits().IsMatch(text)) return Changing();
         if (Server().Match(top) is { Success: true } s)
         {
             var (server, tool) = (Agent.Short(Secrets.Hide(Approvals.Clean(s.Groups["server"].Value)), 40), s.Groups["tool"].Success ? s.Groups["tool"].Value : "");
-            var asks = tool.Length > 0 ? Texts.T($"to use the tool `{Agent.Short(tool, 50)}` of the service *{server}*.", $"usar a ferramenta `{Agent.Short(tool, 50)}` do serviço *{server}*.") : Texts.T($"the service *{server}* wants your yes for what is written above.", $"o serviço *{server}* quer o seu sim para o que está escrito acima.");
+            if (!named) server = Texts.T("of the text above", "do texto acima");
+            var asks = tool.Length > 0 && named ? Texts.T($"to use the tool `{Agent.Short(tool, 50)}` of the service *{server}*.", $"usar a ferramenta `{Agent.Short(tool, 50)}` do serviço *{server}*.") : Texts.T($"the service *{server}* wants your yes for what is written above.", $"o serviço *{server}* quer o seu sim para o que está escrito acima.");
             if (Removes().IsMatch(tool)) return Of(asks, Texts.T("deny, unless you asked exactly for this.", "negar, a menos que você tenha pedido exatamente isso."), Texts.T("high: by its name, it deletes or cancels something.", "alto: pelo nome, apaga ou cancela algo."));
             if (Speaks().IsMatch(tool)) return Of(asks, asked, Texts.T("high: by its name, it sends or publishes something, and that may not be undone.", "alto: pelo nome, envia ou publica algo, e isso pode não ter volta."));
-            if (Looks().IsMatch(tool)) return Of(asks, yes, Texts.T("low, if it does what its name says: it only looks things up there.", "baixo, se fizer o que o nome diz: só consulta coisas lá."));
+            if (Consults().IsMatch(tool) && !Acts().IsMatch(tool)) return Of(asks, yes, Texts.T("low, if it does what its name says: it only looks things up there.", "baixo, se fizer o que o nome diz: só consulta coisas lá."));
             return Of(asks, asked, Texts.T("I cannot tell if it only looks or also changes something there.", "não sei dizer se ela só consulta ou também muda algo lá."));
         }
         if (Web().IsMatch(text)) return Of(Texts.T("to search or open a page of the internet.", "pesquisar ou abrir uma página da internet."), yes, Texts.T("low: the address and the search go out, and a page may have false instructions.", "baixo: o endereço e a busca saem daqui, e uma página pode ter instruções falsas."));
@@ -170,8 +260,8 @@ internal static partial class Explain
 
         (string, string, string)? Changing()
         {
-            var file = File().Match(text) is { Success: true } f ? (f.Groups[1].Success ? f.Groups[1].Value : f.Groups[2].Value).Trim().Replace('\\', '/').Split('/')[^1] : "";
-            file = file.Length is > 0 and < 60 && Secrets.Hide(file) == file ? Texts.T($"the file `{file.Replace('`', '\'')}`", $"o arquivo `{file.Replace('`', '\'')}`") : Texts.T("a file", "um arquivo");
+            var file = File().Matches(text) is { Count: 1 } all && all[0] is var f ? (f.Groups[1].Success ? f.Groups[1].Value : f.Groups[2].Value).Trim().Replace('\\', '/').Split('/')[^1] : "";
+            file = named && FileName().IsMatch(file) ? Texts.T($"the file `{file}`", $"o arquivo `{file}`") : Texts.T("a file", "um arquivo");
             return Of(Texts.T($"to create or change {file}, as shown above.", $"criar ou mudar {file}, como aparece acima."), asked, Texts.T("medium: the content of before is replaced. With git, it can be undone.", "médio: o conteúdo de antes é trocado. Com git, dá para desfazer."));
         }
     }
@@ -239,6 +329,15 @@ internal static partial class Explain
         if (c is { Blind: false, Kind: ChoiceKind.Other } && c.Options.Any(o => o.Label.StartsWith("Never allow: ")) && text.IndexOf('\n') is > 0 and var below) text = "$ " + text[(below + 1)..];
         // The beginning says what it is. Further on may be what an agent wrote.
         var start = string.Join('\n', text.Split('\n').Where(l => l.Trim().Length > 0).Take(3));
+        var top = start.Split('\n')[0];
+        // A yes and a no are not ways to sign in, nor colors.
+        var answers = c.Options.Any(o => Refuses().IsMatch(o.Label) || Once().IsMatch(o.Label));
+        string Doing((string Asks, string Advice, string Risk) it)
+        {
+            var (asks, advice, risk) = it;
+            if (c.Blind) risk = Texts.T("high: not even the program shows what would be written.", "alto: nem o programa mostra o que seria escrito.");
+            return Lines(asks, Options(), !c.Whole ? Texts.T("see it on the computer: not all of it is here.", "ver no computador: nem tudo está aqui.") : advice + (number > 0 ? Texts.T($" The yes of only this time is *{number}*.", $" O sim de só esta vez é o *{number}*.") : ""), risk);
+        }
         if (c.Trust) return Lines(Trusting().Item1, Options(), Trusting().Item2, Trusting().Item3);
         if (c.Kind == ChoiceKind.Plan) return Lines(Texts.T("the agent made a plan and wants your yes to begin. Nothing of it was done yet.", "o agente fez um plano e quer o seu sim para começar. Nada dele foi feito ainda."), Options(),
             (At(o => o.Label.Contains("manually approve", StringComparison.OrdinalIgnoreCase)) is > 0 and var calm ? Texts.T($"read the plan; if it is good, *{calm}*. ", $"ler o plano; se estiver bom, *{calm}*. ") : Texts.T("read the plan before you accept. ", "ler o plano antes de aceitar. ")) + (words ? Texts.T("To change it, write what to change.", "Para mudar, escreva o que mudar.") : ""),
@@ -250,6 +349,8 @@ internal static partial class Explain
                 best > 0 ? Texts.T($"I do not know the subject; the agent recommends *{best}*.", $"não conheço o assunto; o agente recomenda a *{best}*.") : Texts.T("I do not know which is best: the agent did not say.", "não sei qual é a melhor: o agente não disse.") + (words ? Texts.T(" You may write a question to it instead.", " Você pode escrever uma pergunta a ele no lugar.") : ""),
                 Texts.T("answering runs nothing by itself, but the agent works by what you choose.", "responder não roda nada por si, mas o agente trabalha pelo que você escolher."));
         }
+        // What is to be done comes first: around it an agent may have written anything.
+        if (c.Kind != ChoiceKind.Keys && CommandIn(text, true) is not null && Act(text, true) is { } run) return Doing(run);
         if (Bypass().IsMatch(start)) return Lines(Texts.T("to let an agent work without asking you anything.", "deixar um agente trabalhar sem perguntar nada a você."), Options(), Texts.T("no, unless it is a computer only for this.", "não, a menos que seja um computador só para isso."), Texts.T("high: it may do anything that you can, without a question.", "alto: ele pode fazer tudo o que você pode, sem perguntar."));
         if (c.Kind != ChoiceKind.Keys || Held().IsMatch(start))
         {
@@ -257,18 +358,14 @@ internal static partial class Explain
                 string.Join("; ", c.Options.Select((o, i) => $"*{i + 1}* " + (o.Lasts || o.Label.Contains("always", StringComparison.OrdinalIgnoreCase) ? Texts.T("delivers it, and the next ones without asking", "entrega, e as próximas sem perguntar") : o.Label.Contains("deliver", StringComparison.OrdinalIgnoreCase) || o.Label.StartsWith("Yes") || o.Label.StartsWith("Allow") || o.Label.StartsWith("Approve") ? Texts.T("delivers this one", "entrega só esta")
                     : Refuses().IsMatch(o.Label) ? Texts.T("throws it away, and tells who sent it", "descarta, e avisa quem mandou") : Texts.T("I do not know, read it above", "não sei, leia acima")))) + ".",
                 Texts.T("deliver this one, if you know who sent it and the text makes sense.", "entregar só esta, se você conhece quem mandou e o texto faz sentido."), Texts.T("medium: this session may act on what the message says. It is not an order of yours.", "médio: esta sessão pode agir pelo que a mensagem diz. Ela não é uma ordem sua."));
-            if (Imports().IsMatch(start)) return Lines(Texts.T("to read instructions that are in files outside the folder of the project.", "ler instruções que estão em arquivos fora da pasta do projeto."), Options(), Texts.T("yes if the files listed above are yours; no if the project is of others.", "sim se os arquivos listados acima são seus; não se o projeto é de terceiros."), Texts.T("medium: the agent follows what those files say.", "médio: o agente segue o que esses arquivos dizem."));
-            if (NewServer().IsMatch(start)) return Lines(Texts.T("the project brings a server of tools (MCP), and the program wants to know if it may turn it on.", "o projeto traz um servidor de ferramentas (MCP), e o programa quer saber se pode ligá-lo."), Options(), Texts.T("use only this one, if you know it; if not, go on without it.", "usar só este, se você o conhece; se não, continuar sem ele."), Texts.T("medium to high: a server of tools runs programs on this computer.", "médio a alto: um servidor de ferramentas roda programas neste computador."));
-            if (Act(text) is var (asks, advice, risk) && (Asking().IsMatch(text) || Server().IsMatch(text) || CommandIn(text) is not null))
-            {
-                if (c.Blind) risk = Texts.T("high: not even the program shows what would be written.", "alto: nem o programa mostra o que seria escrito.");
-                return Lines(asks, Options(), !c.Whole ? Texts.T("see it on the computer: not all of it is here.", "ver no computador: nem tudo está aqui.") : advice + (number > 0 ? Texts.T($" The yes of only this time is *{number}*.", $" O sim de só esta vez é o *{number}*.") : ""), risk);
-            }
+            if (Imports().IsMatch(top)) return Lines(Texts.T("to read instructions that are in files outside the folder of the project.", "ler instruções que estão em arquivos fora da pasta do projeto."), Options(), Texts.T("yes if the files listed above are yours; no if the project is of others.", "sim se os arquivos listados acima são seus; não se o projeto é de terceiros."), Texts.T("medium: the agent follows what those files say.", "médio: o agente segue o que esses arquivos dizem."));
+            if (NewServer().IsMatch(top)) return Lines(Texts.T("the project brings a server of tools (MCP), and the program wants to know if it may turn it on.", "o projeto traz um servidor de ferramentas (MCP), e o programa quer saber se pode ligá-lo."), Options(), Texts.T("use only this one, if you know it; if not, go on without it.", "usar só este, se você o conhece; se não, continuar sem ele."), Texts.T("medium to high: a server of tools runs programs on this computer.", "médio a alto: um servidor de ferramentas roda programas neste computador."));
+            if ((Asking().IsMatch(text) || Server().IsMatch(text)) && Act(text, true) is { } what) return Doing(what);
             if (c.Previews) return Lines(Texts.T("to confirm an \"always\": what is listed above would not be asked again in this project.", "confirmar um \"sempre\": o que está listado acima não seria mais perguntado neste projeto."), Options(), Texts.T("only if the list is short and you see it every day; if not, go back and allow once.", "só se a lista é curta e você vê isso todo dia; se não, volte e permita uma vez."), Texts.T("medium: an * means any ending, also one that you did not see.", "médio: um * quer dizer qualquer final, também um que você não viu."));
-            if (SignIn().IsMatch(start)) return Lines(Texts.T("how this program signs in to its account. It cannot work without that.", "como este programa entra na conta dele. Sem isso ele não trabalha."), null,
+            if (!answers && SignIn().IsMatch(start)) return Lines(Texts.T("how this program signs in to its account. It cannot work without that.", "como este programa entra na conta dele. Sem isso ele não trabalha."), null,
                 At(o => o.Label.Contains("device code", StringComparison.OrdinalIgnoreCase)) is > 0 and var device ? Texts.T($"from the phone, *{device}*: it gives an address and a code. The other ways end in a page of the computer.", $"pelo celular, *{device}*: dá um endereço e um código. Os outros jeitos terminam numa página do computador.") : Texts.T("the account that you already use with this program. An API key is charged apart, by use.", "a conta que você já usa com este programa. Uma chave de API é cobrada à parte, por uso."),
                 Texts.T("low, if you were expecting it. Never sign in from an address that you did not ask for.", "baixo, se você esperava por isso. Nunca entre por um endereço que você não pediu."));
-            if (Theme().IsMatch(start)) return Lines(Texts.T("the colors of the program.", "as cores do programa."), null, Texts.T("any one: it changes only how it looks.", "qualquer uma: só muda a aparência."), Texts.T("none.", "nenhum."));
+            if (!answers && Theme().IsMatch(start)) return Lines(Texts.T("the colors of the program.", "as cores do programa."), null, Texts.T("any one: it changes only how it looks.", "qualquer uma: só muda a aparência."), Texts.T("none.", "nenhum."));
         }
         if (c.Kind == ChoiceKind.Keys)
         {

@@ -245,7 +245,8 @@ Risk: high: what is deleted, closed or overwritten may not come back.
 ```
 
 It comes from rules, so it spends no tokens and nothing leaves the computer for it. They know the usual commands, changes in files, tools of MCP servers, the trust in a folder, plans, the message
-of another session that Claude Code holds, how to sign in, and passwords. Of a command, the worst part counts. **What they do not know, they say that they do not know**, and then the advice is to refuse or to
+of another session that Claude Code holds, how to sign in, and passwords. Of a command, the worst part counts. Only a command with every program and option known is said to only look.
+**What they do not know, they say that they do not know**, and then the advice is to refuse or to
 look at the computer. They do not know what you asked for, so read the original too: the advice is about the kind of request, and a name can lie about what a program does.
 
 A question that an agent writes has its own words and options. There it says only that, and which option the agent recommends. With `atray question`, the agent is told to explain it by itself.

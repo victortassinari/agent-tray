@@ -224,7 +224,7 @@ internal sealed partial class Approvals(Store store)
             // Nothing is explained of what nobody can answer anymore.
             var plain = end && (a.CanAllow || a.OnScreen) ? Explain.Permission(does ?? what, a.CanAllow, a.Reach.Count, trust, a.Who == Signature) + "\n\n" : "";
             string Said() => $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{plain}{(end ? Foot() : More(i))}";
-            if (Said().Length > Room && plain.Length > 0) { await Aside(Project(no), $"*{a.Who}*\n{plain.Trim()}", now); plain = ""; }
+            if (Said().Length > Room && plain.Length > 0) { await Aside($"*{a.Who}*\n{plain.Trim()}", now); plain = ""; }
             var text = Said();
             Handover how;
             // The text says it all: the buttons only write the same answer.
@@ -263,9 +263,10 @@ internal sealed partial class Approvals(Store store)
     private const int Room = 1400;
 
     /// <summary>The explanation in a message of its own, when it does not fit with the question. Without it the question still goes.</summary>
-    private async Task Aside(string project, string text, bool now)
+    private async Task Aside(string text, bool now)
     {
-        try { await Send(project, null, text, now); }
+        // A name that answers nothing: who quotes it did not see the question yet.
+        try { await Send(Texts.T("approvals", "aprovacoes"), null, text, now); }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { store.Log($"an explanation did not go out: {e.Message}"); }
     }
 
@@ -522,7 +523,7 @@ internal sealed partial class Approvals(Store store)
         // Only the last message has the name that chooses: the ones before it have another.
         var before = project;
         var plain = Explain.Choice(c with { Whole = c.Whole && a.Options.Keys.Any(k => k > 0) }, a.Words is not null, a.Options.GetValueOrDefault(0)) + "\n\n";
-        if (head.Length + list.Length + plain.Length + Foot().Length > Room) { await Aside(project, $"*{a.Who}*\n{plain.Trim()}", false); plain = ""; }
+        if (head.Length + list.Length + plain.Length + Foot().Length > Room) { await Aside($"*{a.Who}*\n{plain.Trim()}", false); plain = ""; }
         string Last() => $"{list}\n{plain}{Foot()}";
         var together = parts[^1].Length + Last().Length + head.Length < 1350;
         if (parts.Count > 1 || !together)
