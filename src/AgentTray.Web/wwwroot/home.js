@@ -1,4 +1,4 @@
-import { T, h, fill, icon, button, ib, menu, dialog, sure, field, input, select, suggest, toggle, toast, size, until, ago, line } from '/ui.js';
+import { T, h, fill, icon, button, ib, menu, dialog, sure, field, input, select, suggest, toggle, toast, size, until, ago, line, short } from '/ui.js';
 import { ask, now } from '/api.js';
 
 export const statuses = { working: () => T('Working', 'Trabalhando'), waiting: () => T('Waiting for you', 'Esperando você'), idle: () => T('Free', 'Livre'), asleep: () => T('Hibernating', 'Hibernando'), closed: () => T('Closed', 'Fechado'), error: () => T('Problem', 'Problema'), off: () => T('Off', 'Desligado') };
@@ -51,7 +51,7 @@ export function actions(i) {
     { icon: 'clock', text: T('What it does by itself', 'O que faz sozinho'), act: () => agenda(i) }, now.machine.system !== 'linux' && i.hasBrowser && { icon: 'browser', text: T('Open its browser', 'Abrir o navegador dele'), act: run('browser') }, '-', i.status === 'working' && { icon: 'stop', text: T('Stop', 'Parar'), act: run('stop', T('Stopped', 'Parado')) },
     { icon: 'refresh', text: T('Start another conversation', 'Começar outra conversa'), act: () => sure(T('Start another conversation?', 'Começar outra conversa?'), T('It forgets this one, and keeps its folder and its notes.', 'Ele esquece esta e mantém a pasta e as anotações.'), T('Start', 'Começar'), run('new-conversation', T('Done', 'Pronto')), false) }];
   const open = !['closed', 'asleep'].includes(i.status);
-  return [{ icon: 'terminal', text: T('Open', 'Abrir'), act: () => where(i) }, open && i.cli !== 'shell' && { icon: 'send', text: T('Send a task', 'Mandar uma tarefa'), act: () => sendTask(i) }, { icon: 'edit', text: T('Settings', 'Ajustes'), act: () => editTerminal(i) }, now.machine.system !== 'linux' && i.canHide && (i.visible ? { icon: 'moon', text: T('Hide the window', 'Esconder a janela'), act: run('hide') } : { icon: 'eye', text: T('Show the window', 'Mostrar a janela'), act: run('show') }), '-',
+  return [{ icon: 'terminal', text: T('Open', 'Abrir'), act: () => where(i) }, open && i.cli !== 'shell' && { icon: 'send', text: T('Send a task', 'Mandar uma tarefa'), act: () => sendTask(i) }, i.saved && i.cli !== 'shell' && !i.host && { icon: 'clock', text: T('What it does by itself', 'O que faz sozinho'), act: () => agenda(i) }, { icon: 'edit', text: T('Settings', 'Ajustes'), act: () => editTerminal(i) }, now.machine.system !== 'linux' && i.canHide && (i.visible ? { icon: 'moon', text: T('Hide the window', 'Esconder a janela'), act: run('hide') } : { icon: 'eye', text: T('Show the window', 'Mostrar a janela'), act: run('show') }), '-',
     i.status === 'working' && { icon: 'stop', text: T('Stop', 'Parar'), act: run('stop', T('Stopped', 'Parado')) }, open && { icon: 'x', text: T('Close', 'Fechar'), act: () => sure(T('Close this terminal?', 'Fechar este terminal?'), i.cli === 'shell' ? T('What is running in it ends.', 'O que está rodando nele acaba.') : T('The conversation is kept, and can be opened again.', 'A conversa fica guardada e pode ser aberta de novo.'), T('Close', 'Fechar'), run('close', T('Closed', 'Fechado'))) },
     i.saved && { icon: 'trash', danger: true, text: T('Take out of the list', 'Tirar da lista'), act: () => sure(T('Take it out of the list?', 'Tirar da lista?'), T('The conversation stays in the CLI.', 'A conversa continua no CLI.'), T('Take out', 'Tirar'), run('forget', T('Done', 'Pronto'))) }];
 }
@@ -118,10 +118,28 @@ export async function editAgent(id) {
     x => [button('text', T('Cancel', 'Cancelar'), x), !wants && button('fill', id ? T('Save', 'Salvar') : T('Create', 'Criar'), save())], { wide: true });
 }
 
+const often = n => n % 60 === 0 ? (n === 60 ? T('every hour', 'a cada hora') : T(`every ${n / 60} hours`, `a cada ${n / 60} horas`)) : n === 1 ? T('every minute', 'a cada minuto') : T(`every ${n} minutes`, `a cada ${n} minutos`);
+
 export async function agenda(i) {
+  const who = i.kind === 'agent' ? i.id : 'terminal:' + i.id, models = (await ask('models', { id: i.cli }).catch(() => ({}))).models || [];
   const box = h('div.col'), day = new Intl.DateTimeFormat(T('en', 'pt-BR'), { weekday: 'short', timeZone: 'UTC' }), name = d => day.format(new Date(Date.UTC(2023, 0, 1 + d)));
-  const at = input('08:00', { type: 'time' }), when = select([['daily', T('Every day', 'Todo dia')], ['weekdays', T('Weekdays', 'Dias úteis')], ['mon', T('Mondays', 'Segundas')], ['fri', T('Fridays', 'Sextas')], ['sat,sun', T('Weekends', 'Fins de semana')]], 'daily'), text = h('textarea', { rows: 3 });
-  const list = async () => { const r = await ask('scheduled'); fill(box, (r.scheduled || []).filter(t => t.agent === i.id).map(t => h('div.row', h('div.grow', h('div', t.text), h('div.quiet', `${t.at} · ${t.days.length === 7 ? T('every day', 'todo dia') : t.days.map(name).join(', ')}`)), ib('trash', T('Remove', 'Remover'), async () => { await ask('unschedule', { id: t.id }); await list(); })))); };
+  const kind = select([['at', T('At a time', 'Num horário')], ['every', T('Repeat', 'Repetir')]], 'at'), at = input('08:00', { type: 'time' }), every = input(30, { type: 'number', min: 1, max: 1440 }), from = input('', { type: 'time' }), to = input('', { type: 'time' });
+  const days = select([['daily', T('Every day', 'Todo dia')], ['weekdays', T('Weekdays', 'Dias úteis')], ['mon', T('Mondays', 'Segundas')], ['fri', T('Fridays', 'Sextas')], ['sat,sun', T('Weekends', 'Fins de semana')]], 'daily'), text = h('textarea', { rows: 3 });
+  const model = suggest('', models, { placeholder: T('The one it has', 'O que ele usa') }), limit = input('', { type: 'number', min: 0, placeholder: T('No limit', 'Sem limite') }), check = input('', { placeholder: T('None', 'Nenhuma') }), chosen = () => model.querySelector('input') || model;
+  const when = h('div.two'), look = () => fill(when, kind.value === 'at' ? field(T('Time', 'Hora'), at) : [field(T('Every, in minutes', 'A cada, em minutos'), every), field(T('From', 'Das'), from), field(T('To', 'Às'), to)]);
+  kind.addEventListener('change', look); look();
+  const about = t => [t.every ? often(t.every) : t.at, t.days.length === 7 ? T('every day', 'todo dia') : t.days.map(name).join(', '), t.from && `${t.from} - ${t.to}`, t.model, t.check && T('with a check', 'com checagem'), t.limit > 0 && `${short(t.limit)} tokens ${T('a day', 'por dia')}`, t.by && T('made by ', 'criada por ') + t.byName, t.conversation && '→ ' + t.conversation].filter(Boolean).join(' · ');
+  const list = async () => {
+    const r = await ask('scheduled'), mine = (r.scheduled || []).filter(t => t.agent === who);
+    fill(box, mine.map(t => h('div.row', h('div.grow', h('div', t.text), h('div.quiet', about(t)), t.outcome && h('div.quiet', `${ago(t.ran)}: ${t.outcome}`)),
+      toggle(!t.off, async on => { try { await ask('routine', { id: t.id, flag: on }); } finally { await list(); } }, T('On', 'Ligada')), ib('trash', T('Remove', 'Remover'), async () => { await ask('unschedule', { id: t.id }); await list(); }))));
+  };
   await list();
-  dialog(T('What it does by itself', 'O que faz sozinho'), [box, h('div.two', field(T('Time', 'Hora'), at), field(T('Days', 'Dias'), when)), field(T('What to do', 'O que fazer'), text)], close => [button('text', T('Close', 'Fechar'), close), button('fill', T('Add', 'Adicionar'), async () => { await ask('schedule', { text: when.value, schedule: { agent: i.id, at: at.value, text: text.value } }); text.value = ''; await list(); })]);
+  dialog(T('What it does by itself', 'O que faz sozinho'), [box, h('div.two', field(T('When', 'Quando'), kind), field(T('Days', 'Dias'), days)), when, field(T('What to do', 'O que fazer'), text, T('It only speaks when there is something to say.', 'Só fala quando houver algo a dizer.')),
+    h('div.two', field(T('Model', 'Modelo'), model, T('A small one is enough for a simple look.', 'Um pequeno basta para uma olhada simples.')), field(T('Tokens in a day', 'Tokens por dia'), limit)),
+    field(T('Check before', 'Checagem antes'), check, T('The whole path of a script. When it ends with 0, no model is woken.', 'Caminho completo de um script. Se terminar com 0, nenhum modelo é acordado.'))], close => [button('text', T('Close', 'Fechar'), close), button('fill', T('Add', 'Adicionar'), async () => {
+    const turns = kind.value === 'every';
+    await ask('schedule', { text: days.value, schedule: { agent: who, at: turns ? (+every.value || 0) + 'm' : at.value, from: turns && from.value || null, to: turns && to.value || null, text: text.value, model: chosen().value.trim() || null, check: check.value.trim() || null, limit: +limit.value || 0 } });
+    text.value = ''; await list();
+  })]);
 }

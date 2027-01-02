@@ -297,6 +297,12 @@ public sealed class QueuedMessage
     internal bool Held { get; set; }
     public bool Reply { get; set; }
     public bool Voice { get; set; }
+    /// <summary>What a routine runs with, when it is not what the agent has.</summary>
+    public string? Cli { get; set; }
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
+    /// <summary>In a conversation that begins with it.</summary>
+    public bool Fresh { get; set; }
     /// <summary>The agent or terminal that asked for it. Null: a person did, here or in a conversation.</summary>
     public string? By { get; set; }
     public DateTimeOffset At { get; set; }

@@ -14,7 +14,8 @@ public sealed record ModelAnswer(DateTimeOffset At, string? Model, string? Effor
 /// <param name="Who">As "agent:id" or "terminal:id".</param>
 /// <param name="Conversation">The one of WhatsApp or Telegram it answers, when it is known.</param>
 /// <param name="Folder">Where its CLI keeps its things, when it is not the usual folder.</param>
-public sealed record UsageSource(string Who, string Name, string? Conversation, string Cli, string Session, string? Account, string? Folder);
+/// <param name="Routine">The id of the scheduled task that it is of.</param>
+public sealed record UsageSource(string Who, string Name, string? Conversation, string Cli, string Session, string? Account, string? Folder, string? Routine = null);
 
 /// <summary>A line of the history: the answers of one hour that have everything else in common.</summary>
 public sealed class Spent
@@ -29,6 +30,7 @@ public sealed class Spent
     public string? Effort { get; set; }
     public string? Account { get; set; }
     public string? Session { get; set; }
+    public string? Routine { get; set; }
     public int Answers { get; set; }
     public long Input { get; set; }
     public long CacheRead { get; set; }
@@ -84,7 +86,7 @@ public sealed class UsageView
 public sealed class Usage(Store store)
 {
     internal const string Computer = "this computer", Another = "another agent", Scheduled = "schedule";
-    public static readonly string[] Keys = ["who", "conversation", "model", "cli", "account", "effort", "day", "month"];
+    public static readonly string[] Keys = ["who", "conversation", "model", "cli", "account", "effort", "routine", "day", "month"];
 
     private readonly Lock _lock = new();
     private readonly List<string> _held = []; // twice when a run begins before the other is counted
@@ -157,7 +159,7 @@ public sealed class Usage(Store store)
                 var (s, a) = (g.Key.Source, g.Select(x => x.Answer).ToList());
                 return new Spent
                 {
-                    At = g.Max(x => x.At), Who = s.Who, Name = s.Name, Conversation = s.Conversation, Cli = s.Cli, Model = g.Key.Model, Effort = g.Key.Effort, Account = g.Key.Account, Session = s.Session,
+                    At = g.Max(x => x.At), Who = s.Who, Name = s.Name, Conversation = s.Conversation, Cli = s.Cli, Model = g.Key.Model, Effort = g.Key.Effort, Account = g.Key.Account, Session = s.Session, Routine = s.Routine,
                     Answers = a.Count, Input = a.Sum(x => x.Input), CacheRead = a.Sum(x => x.CacheRead), CacheWrite = a.Sum(x => x.CacheWrite), Output = a.Sum(x => x.Output),
                     Reasoning = a.Any(x => x.Reasoning is not null) ? a.Sum(x => x.Reasoning ?? 0) : null,
                     Seconds = timed.Count > 0 ? Math.Round(timed.Sum(x => x.Answer.Seconds!.Value), 2) : null, TimedOutput = timed.Count > 0 ? timed.Sum(x => x.Answer.Output) : null, Whole = g.Key.Whole ? true : null,
@@ -321,6 +323,17 @@ public sealed class Usage(Store store)
     public static DateTime Since(string? words) => words is not { Length: > 0 } ? DateTime.Today.AddDays(-6) : int.TryParse(words, out var days) && days is > 0 and < 36500 ? DateTime.Today.AddDays(1 - days)
         : DateTime.TryParseExact(words, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day) ? day : throw new ArgumentException($"Write a day as 2027-01-31, or how many days: {words}");
 
+    /// <summary>What a terminal spent today, as the limits count it: what came from the cache is left out.</summary>
+    internal long Today(string who)
+    {
+        var all = 0L;
+        lock (_lock)
+            if (store.PathOf("usage", $"{DateTime.Today:yyyy-MM}.jsonl") is var file && File.Exists(file))
+                foreach (var line in Store.ReadShared(file).Split('\n').Where(l => l.Contains(who)))
+                    try { if (JsonSerializer.Deserialize(line.Trim('\0'), WireJson.Default.Spent) is { Routine: null } s && s.Who == who && s.At.LocalDateTime >= DateTime.Today) all += s.Input + s.CacheWrite + s.Output; } catch (JsonException) { /* cut by a crash */ }
+        return all;
+    }
+
     /// <summary>The sums since a day, for each value of <paramref name="by"/>, which are of <see cref="Keys"/>. The ones of more tokens first, and days in order.</summary>
     public List<UsageView> Of(IReadOnlyList<string> by, DateTime since)
     {
@@ -335,7 +348,7 @@ public sealed class Usage(Store store)
         var names = all.GroupBy(s => s.Who).ToDictionary(g => g.Key, g => g.Last().Name is var n && g.Key.StartsWith("terminal:") ? $"{n} ({g.Key["terminal:".Length..]})" : n);
         string? Value(Spent s, string key) => key switch
         {
-            "who" => names[s.Who], "conversation" => s.Conversation, "model" => s.Model, "cli" => s.Cli, "account" => s.Account, "effort" => s.Effort,
+            "who" => names[s.Who], "conversation" => s.Conversation, "model" => s.Model, "cli" => s.Cli, "account" => s.Account, "effort" => s.Effort, "routine" => s.Routine,
             "day" => $"{s.At.LocalDateTime:yyyy-MM-dd}", _ => $"{s.At.LocalDateTime:yyyy-MM}",
         };
         var rows = all.GroupBy(s => string.Join('\n', by.Select(b => Value(s, b)))).Select(g =>

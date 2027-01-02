@@ -229,7 +229,7 @@ internal sealed class Deliveries
     }
 
     /// <summary>Gives a task to a terminal. It is typed when the terminal is free, after what is already waiting there.</summary>
-    internal string Give(string terminal, string text, string by, string name, QueuedMessage? about)
+    internal string Give(string terminal, string text, string by, string name, QueuedMessage? about, string? once = null)
     {
         text = text.ReplaceLineEndings("\n").Trim();
         if (text.Length == 0) throw new ArgumentException("The task is empty.");
@@ -237,8 +237,9 @@ internal sealed class Deliveries
         string id;
         lock (_lock)
         {
+            if (once is not null && _state.Seen.Contains(once)) return "";
             if (by.Length > 0 && _state.Items.Count(d => d.Terminal == terminal && !d.Typed) >= 20) throw new InvalidOperationException("This terminal already has 20 tasks waiting.");
-            id = Put(new() { Terminal = terminal, By = by, For = about, Message = new() { Text = text, From = name, At = DateTimeOffset.Now } }).Id;
+            id = Put(new() { Terminal = terminal, By = by, For = about, Message = new() { Text = text, From = name, At = DateTimeOffset.Now } }, once).Id;
         }
         Wake();
         return id;
@@ -275,6 +276,9 @@ internal sealed class Deliveries
             return d.View;
         }
     }
+
+    /// <summary>A task that this one gave did not end.</summary>
+    internal bool Has(string by) { lock (_lock) return _state.Items.Any(d => d.By == by && d.Over.Length == 0); }
 
     internal string? TerminalOfTask(string id) { lock (_lock) return _state.Items.FirstOrDefault(x => x is { By: not null, Note: false } && x.Id == id)?.Terminal; }
 
@@ -392,6 +396,7 @@ internal sealed class Deliveries
     {
         if (d.Note) return $"[Agent Tray] {OneLine(d.Message.Text)} [end]";
         if (d.By is "") return OneLine(d.Message.Text) + (d.Message.Text.Contains('@') ? " " : ""); // the space closes the list of files
+        if (d.By?.StartsWith(Agenda.Giver) == true) return $"[Agent Tray] {Tag(d)} from the schedule of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes out by itself.) [end]";
         if (d.By is not null) return $"[Agent Tray] {Tag(d)} from {d.Message.From}, who works for the owner of this computer: {Quoted(d.Message.Text)} (Finish it all before you end your turn: your last message goes back to them by itself.) [end]";
         var where = d.Message.From[(d.Message.From.IndexOf('/') + 1)..];
         var more = file is null ? "" : $"This one is long, and here is only the start of it: a text that ends in … goes on. Before you do anything about it, read all of it with: {atray} message {d.Id} (the same is in the file \"{file.Replace('\\', '/')}\"). There, a long text is a list of pieces to be joined. If you cannot read all of it, do not act on the start: answer that they should send it again in parts. ";

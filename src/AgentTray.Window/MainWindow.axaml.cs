@@ -196,6 +196,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
             if (r.V.HasBrowser) Item(Texts.T("Open its browser", "Abrir o navegador dele"), MaterialIconKind.Web, () => Send(new() { Command = "browser", Id = r.V.Id }));
             if (r.V.HasBrowser) Item(Texts.T("Close its browser", "Fechar o navegador dele"), MaterialIconKind.Close, () => Send(new() { Command = "close-browser", Id = r.V.Id }, Texts.T("Closed. The logins are kept.", "Fechado. Os logins continuam guardados.")));
             Item(Texts.T("Rules and skills folder", "Pasta de regras e skills"), MaterialIconKind.FolderOutline, () => { OpenFolder(r.V.Folder); return Task.CompletedTask; });
+            Item(Texts.T("What it does by itself", "O que faz sozinho"), MaterialIconKind.ClockOutline, () => Dialog(new RoutinesDialog(_state, r.V)));
             Item(Texts.T("Start a new conversation", "Começar outra conversa"), MaterialIconKind.MessagePlusOutline, () => Send(new() { Command = "new-conversation", Id = r.V.Id }, Texts.T("The next request starts from scratch.", "O próximo pedido começa do zero.")));
             Item(Texts.T("Stop", "Parar"), MaterialIconKind.StopCircleOutline, () => Send(new() { Command = "stop", Id = r.V.Id }));
         }
@@ -204,6 +205,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
             Item(r.V.Saved ? Texts.T("Edit", "Editar") : Texts.T("Keep in Agent Tray", "Guardar no Agent Tray"), MaterialIconKind.PencilOutline, () => Dialog(new SessionDialog(_state, r.V)));
             if (r.V.HasBrowser) Item(Texts.T("Open its browser", "Abrir o navegador dele"), MaterialIconKind.Web, () => Send(new() { Command = "browser", Id = r.V.Id }));
             if (r.V.Host is null) Item(Texts.T("Open folder", "Abrir a pasta"), MaterialIconKind.FolderOutline, () => { OpenFolder(r.V.Folder); return Task.CompletedTask; });
+            if (r.V is { Saved: true, Host: null, Cli: not Cli.Shell }) Item(Texts.T("What it does by itself", "O que faz sozinho"), MaterialIconKind.ClockOutline, () => Dialog(new RoutinesDialog(_state, r.V)));
             if (r.V.Status == "working") Item(Texts.T("Stop", "Parar"), MaterialIconKind.StopCircleOutline, () => Send(new() { Command = "stop", Id = r.V.Id }));
             if (r.V.Managed) Item(Texts.T("Close the terminal", "Fechar o terminal"), MaterialIconKind.Close, () => Send(new() { Command = "close", Id = r.V.Id }));
             if (r.V.Saved) Item(Texts.T("Remove from Agent Tray", "Tirar do Agent Tray"), MaterialIconKind.PinOffOutline, () => Send(new() { Command = "forget", Id = r.V.Id }, Texts.T("Removed. The conversation itself is kept.", "Removida. A conversa continua guardada.")));
