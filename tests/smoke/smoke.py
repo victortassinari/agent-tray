@@ -142,6 +142,9 @@ try:
         atray("close", i)
     try:
         until("they close", lambda: not running())
+        # Just after a restart, what ends is opened again, in rounds of 20 seconds; but not what a person closed.
+        time.sleep(25)
+        assert not running(), "what was closed by hand came back"
     finally:
         print(subprocess.run("ps -axo pid=,tty=,args= | grep -E 'claude|agent-tray' | grep -v grep", shell=True, capture_output=True, text=True).stdout, flush=True)
         if mac:

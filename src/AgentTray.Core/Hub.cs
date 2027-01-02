@@ -551,7 +551,7 @@ public sealed partial class Hub : IDisposable
             if (rebooted)
             {
                 await Stage("another chance", () => Again(opened));
-                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !apart.Contains(s) && !IsBack(s))]); return Task.CompletedTask; });
+                await Stage("what did not come back", () => { NotBack([.. list.Where(s => !apart.Contains(s) && !WasClosed(s.Id) && !IsBack(s))]); return Task.CompletedTask; });
                 _ = Task.Run(() => Report(list, failed, told));
             }
         }
@@ -568,7 +568,7 @@ public sealed partial class Hub : IDisposable
             bool kept;
             lock (_lock) kept = _saved.Any(x => x.Id == s.Id);
             var at = default(DateTime);
-            bool Ours() { lock (_lock) return _launched.GetValueOrDefault(s.Id) == at && (!kept || _saved.Any(x => x.Id == s.Id)); }
+            bool Ours() { lock (_lock) return _launched.GetValueOrDefault(s.Id) == at && !_closed.Contains(s.Id) && (!kept || _saved.Any(x => x.Id == s.Id)); }
             if (await Insist(async () => { await OpenTerminal(s, visible); lock (_lock) at = _launched.GetValueOrDefault(s.Id); }, () => _terminals.Scan().Any(l => l.TrayId == s.Id), Ours,
                 () => { if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w); }, 8, TimeSpan.FromSeconds(20), _end.Token)) return;
             _store.Log($"restore {s.Name}: {s.Host} did not answer");
@@ -592,6 +592,7 @@ public sealed partial class Hub : IDisposable
         lock (_lock)
         {
             _launched[s.Id] = DateTime.UtcNow;
+            _closed.Remove(s.Id);
             if (_saved.FirstOrDefault(x => x.Id == s.Id) is { Asleep: true } awake) { awake.Asleep = false; SaveSaved(); }
         }
         await _opening.WaitAsync(_end.Token);
@@ -1373,6 +1374,10 @@ public sealed partial class Hub : IDisposable
     /// <summary>The terminals that are closing because someone asked: nothing that waits for them opens them meanwhile.</summary>
     private readonly HashSet<string> _shutting = [];
 
+    /// <summary>The terminals that someone closed, until they are opened again: what comes back after a restart does not insist on them.</summary>
+    private readonly HashSet<string> _closed = [];
+    internal bool WasClosed(string id) { lock (_lock) return _closed.Contains(id); }
+
     /// <summary>Returns when it is closed, or throws. What it was asked to do ends with it: a task in its queue would open it again. The text says what else will.</summary>
     private async Task<string?> Close(string id, string by)
     {
@@ -1383,8 +1388,12 @@ public sealed partial class Hub : IDisposable
         {
             if (WindowOf(id) is var w and not 0)
             {
+                lock (_lock) _closed.Add(id);
                 if (!await Shut(() => Desktop.Current.IsWindow(w), () => Desktop.Current.Close(w), () => { if (Desktop.Current.HasScreen) Desktop.Current.Show(w); }, TimeSpan.FromSeconds(3)))
+                {
+                    lock (_lock) _closed.Remove(id);
                     throw new InvalidOperationException("It is still open: its window did not close. It may be asking something. See it with: atray show " + id);
+                }
             }
             else
             {
