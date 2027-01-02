@@ -72,10 +72,13 @@ public sealed partial record ScreenChoice
             var previews = shown.Any(l => l.Contains("This will always allow"));
             // It cuts by rows, also the empty ones, and a command may have many: more than one together may be where it was cut. Made large it is the same, only later.
             var gap = Enumerable.Range(0, Math.Max(0, shown.Count - 1)).Any(i => shown[i].Trim().Length == 0 && shown[i + 1].Trim().Length == 0);
-            var whole = !previews && !shown.Any(l => Bar().IsMatch(l) || CutShort().IsMatch(l)) && !gap && !body[foot].Contains("minimize")
+            var whole = !shown.Any(l => Bar().IsMatch(l) || CutShort().IsMatch(l)) && !gap && !body[foot].Contains("minimize")
                 && shown.SkipWhile(l => l.Trim().Length == 0).Count() < Short && at - last <= 3;
-            return Made(Said(shown.Select(l => Bar().Replace(l, ""))), [.. buttons.Select(b => new ChoiceOption(b, "", false) { Lasts = b.Contains("lways") })], whole, 0, Texts.T("reject", "recusar"))
-                with { Buttons = true, Previews = previews };
+            var made = Made(Said(shown.Select(l => Bar().Replace(l, ""))), [.. buttons.Select(b => new ChoiceOption(b, "", false))], whole, 0, Texts.T("reject", "recusar")) with { Buttons = true, Previews = previews };
+            if (buttons.Length != 3) return made with { Options = [.. made.Options.Select(o => o with { Hides = o.Label.Contains("lways") })] };
+            // With the mark on the second one it says what that covers. Only then is it chosen: before, it is a step that decides nothing.
+            return previews ? made with { Options = [made.Options[1] with { Lasts = true }, new(Texts.T("Back, without deciding", "Voltar, sem decidir"), "", false)] }
+                : made with { Options = [made.Options[0], made.Options[1] with { About = Texts.T("first it shows what that covers, and asks again", "antes mostra o que isso cobre, e pergunta de novo") }, made.Options[2]] };
         }
         if (!body[foot].Contains("esc dismiss")) return null;
         var start = body.FindLastIndex(l => l.Trim() == "Questions");
@@ -128,7 +131,7 @@ public sealed partial record ScreenChoice
                 if (m.Groups[3].Success) { boxes = true; if (m.Groups[3].Value != " ") chosen.Add(options.Count + 1); }
                 if (m.Groups[2].Value == "●") cursor = options.Count;
                 var label = m.Groups[4].Value;
-                options.Add(question ? new(label, "", label.StartsWith("Type your answer")) : new(label, "", false) { Lasts = !GrokOnce().IsMatch(label) || !m.Groups[1].Success });
+                options.Add(question ? new(label, "", label.StartsWith("Type your answer")) : new(label, "", false) { Lasts = !GrokOnce().IsMatch(label), Hides = !m.Groups[1].Success });
                 keys.Add(m.Groups[1].Value);
             }
             else options[^1] = options[^1] with { About = $"{options[^1].About} {l.Trim()}".Trim() };
@@ -222,7 +225,7 @@ public sealed partial record ScreenChoice
         var unknown = !trust && !asks && !permission && !(Safe(text) && !Acts().IsMatch(text));
         if (!asks && !trust) options = [.. options.Select(o => permission ? o with { Lasts = o.Label is not ("Yes, run command" or "Yes" or "Yes, allow" or "Yes, allow once" or "No, cancel" or "No") } : o.Marked() is var x && o.Label.StartsWith("Trust all") ? x with { Lasts = true } : x)];
         // There may be more to it than what is known here: from far it is only refused.
-        if (unknown) options = [.. options.Select(o => Refuses().IsMatch(o.Label) ? o : o with { Lasts = true })];
+        if (unknown) options = [.. options.Select(o => Refuses().IsMatch(o.Label) ? o : o with { Lasts = true, Hides = true })];
         var esc = footer.Contains("esc", StringComparison.OrdinalIgnoreCase) && !trust ? asks ? Texts.T("leave it", "sair") : "cancel" : null;
         return Made(text, options, whole, starts.IndexOf(at), esc) with { Kind = asks ? ChoiceKind.Ask : ChoiceKind.Other, Chosen = chosen, Trust = trust };
     }
@@ -267,10 +270,16 @@ public sealed partial record ScreenChoice
             }
             return false;
         }
-        if (option > q.Options.Count || cut || q.Chosen is not null || q.Options[option - 1] is { Types: true } or { Lasts: true }) return false;
+        if (option > q.Options.Count || cut || q.Chosen is not null || q.Options[option - 1] is { Types: true } or { Hides: true }) return false;
         if (q.Buttons)
         {
+            if (q.Previews) { key(option == 1 ? "Enter" : "Left"); return Left(); }
             if (option == q.Options.Count) { key(q.LeavesWith); return Left(); }
+            if (option == 2)
+            {
+                for (var i = 0; i < 3; i++) { if (Same() is null) return false; key("Right"); Thread.Sleep(pause * 2); if (Read(screen(), cli) is { Previews: true }) return true; }
+                return false;
+            }
             // The second one changes what is shown, and so says where the mark is: the first is to its left.
             if (q.Options.Count == 3)
             {

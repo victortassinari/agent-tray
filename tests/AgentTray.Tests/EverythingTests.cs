@@ -138,11 +138,13 @@ public sealed class EverythingTests : IDisposable
     }
 
     [Fact]
-    public void An_option_that_lasts_is_never_pressed()
+    public void An_option_that_lasts_is_pressed_only_when_it_is_the_one()
     {
         var print = ScreenChoice.Read(Codex(), "codex")!.Print;
-        Assert.False(ScreenChoice.Answer(() => Codex(), _ => Assert.Fail("moved"), () => Assert.Fail("chose"), () => Assert.Fail("left"), print, 2, 1, "codex", k => Assert.Fail(k)));
-        var entered = false;
+        var (at, entered) = (1, false);
+        Assert.True(ScreenChoice.Answer(() => entered ? "" : Codex(at), _ => Assert.Fail("moved"), () => Assert.Fail("chose"), () => Assert.Fail("left"), print, 2, 1, "codex", k => { if (k == "Down") at++; else entered = k == "Enter"; }));
+        Assert.Equal(2, at);
+        entered = false;
         Assert.True(ScreenChoice.Answer(() => entered ? "" : Codex(), _ => Assert.Fail("moved"), () => Assert.Fail("typed"), () => Assert.Fail("left"), print, 1, 1, "codex", k => entered = k == "Enter"));
     }
 
@@ -266,13 +268,13 @@ public sealed class EverythingTests : IDisposable
 
     private static readonly string LongPlan = $"{new string('▔', 90)}\n   Ready to code?\n\n   Here is Claude's plan:\n  {Dashes}\n   Plan\n   1. Step 1\n   2. Step 2{new string(' ', 60)}↓\n  {new string('─', 86)}\n   Would you like to proceed?\n\n   ❯ 1. Yes, and use auto mode\n     2. Yes, manually approve edits\n     3. Tell Claude what to change\n\n   ctrl+g to edit in Notepad · esc to cancel";
 
-    [Theory, InlineData("2", 2), InlineData("change step 3", 0), InlineData("1", -1), InlineData("yes", -1)]
-    public async Task A_plan_is_shown_whole_and_approved_only_for_this_time(string answer, int chosen)
+    [Theory, InlineData("2", 2), InlineData("change step 3", 0), InlineData("1", 1), InlineData("9", -1), InlineData("yes", -1)]
+    public async Task A_plan_is_shown_whole_and_says_which_option_is_for_more_than_this_time(string answer, int chosen)
     {
         var a = Make(LongPlan, Calls(("ExitPlanMode", new { plan = "# Plan\n" + string.Join('\n', Enumerable.Range(1, 50).Select(i => $"{i}. Step {i}")) })));
         await a.Watch([Stopped()]);
         Assert.Contains("50. Step 50", string.Concat(_said.Select(s => s.Text)));
-        Assert.Contains("auto mode (only on the computer: it is not only for this time)", Last.Text);
+        Assert.Contains("auto mode ⚠️ _it may count for more than this time_", Last.Text);
         var (id, n) = (Id, _said.Count);
         a.Take(Message(answer, quotes: "request " + id));
         await Until(() => _said.Count == n + 1);

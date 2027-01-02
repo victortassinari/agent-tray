@@ -606,6 +606,60 @@ public sealed class ApprovalTests : IDisposable
     private static LiveSession Terminal(long at = 1, string status = "waiting") => new() { Pid = 7, Cli = "claude", Folder = "/code", Name = "Shop", Args = [], Status = status, StatusAt = at };
 
     [Fact]
+    public void A_yes_that_lasts_is_whole_and_only_pressed_by_its_number()
+    {
+        var q = ScreenQuestion.Read(Command())!;
+        Assert.Equal([@"Yes, and don't ask again for mkdir aaa * and echo commands in C:\code"], q.Always);
+        Assert.Empty(ScreenQuestion.Read(Command().Replace("mkdir aaa *", "mkdir aaa…"))!.Always); // it does not say all of it
+        foreach (var which in new[] { 0, 2 }) Assert.False(ScreenQuestion.AnswerAlways(() => Command(), _ => Assert.Fail("moved"), () => Assert.Fail("accepted"), q.Print, which, 1));
+        var (cursor, entered) = (1, 0);
+        Assert.True(ScreenQuestion.AnswerAlways(() => entered == 0 ? Command(cursor: cursor) : "", down => cursor += down ? 1 : -1, () => entered = cursor, q.Print, 1, 1));
+        Assert.Equal(2, entered);
+    }
+
+    [Theory]
+    [InlineData("always @", false, true), InlineData("sempre", true, true), InlineData("permitir sempre @", false, true), InlineData("Sempre permitir", true, true), InlineData("sempre 1 @", false, true), InlineData("sempre @ 1", false, true)]
+    [InlineData("sempre 2 @", false, false), InlineData("approve @", false, null)]
+    public async Task The_owner_may_say_always(string words, bool quote, bool? always)
+    {
+        var (pressed, once) = (new List<int>(), 0);
+        var a = new Approvals(_store)
+        {
+            Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Send = (project, to, text, _) => { lock (_said) _said.Add((project, to, text)); return Task.FromResult(Handover.Sent); },
+            Screen = _ => Command(), Look = l => l, Press = (_, _, _) => { once++; return true; }, Always = (_, _, which) => { pressed.Add(which); return true; },
+        };
+        await a.Watch([Terminal()]);
+        var id = await Request();
+        Assert.Contains($@"*always {id}*: Yes, and don't ask again for mkdir aaa * and echo commands in C:\code", Last.Text);
+        Assert.Contains("not only for this time", Last.Text);
+        words = words.Replace("@", id);
+        var quotes = quote ? "request " + id : null;
+        foreach (var who in new[] { "execute", "read", null })  a.Take(Message(words, who, quotes: quotes));
+        await Until(() => Said == 3);
+        Assert.Empty(pressed);
+        a.Take(Message(words, quotes: quotes));
+        await Until(() => Said == 4);
+        Assert.Equal(always == true ? [1] : [], pressed);
+        Assert.Equal(always is null ? 1 : 0, once);
+        Assert.Contains(always switch { true => "Always approved", false => "Nothing was done", _ => "Approved" }, Last.Text);
+    }
+
+    [Fact]
+    public async Task What_has_no_yes_that_lasts_says_so()
+    {
+        var a = Make();
+        var asked = a.Ask("Helper", "Bash\ncommand: git push", CancellationToken.None);
+        var id = await Request();
+        Assert.DoesNotContain("always", Last.Text);
+        a.Take(Message("always " + id));
+        await Until(() => Said == 2);
+        Assert.Contains("no answer that lasts", Last.Text);
+        Assert.False(asked.IsCompleted);
+        a.Take(Message("deny " + id));
+        await asked;
+    }
+
+    [Fact]
     public async Task A_terminal_that_stopped_asks_once_and_gets_the_answer()
     {
         var pressed = new List<(string Print, bool Yes)>();

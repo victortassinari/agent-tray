@@ -171,13 +171,13 @@ What asks:
 - **Claude Code terminals**, for permissions and "Trust this folder?", 30 seconds after they stop, so that you can answer at the computer first. Before pressing
   Enter, Agent Tray reads the screen again: if the question changed or was already answered, nothing is pressed and you are told.
 - **Any other list of Claude Code**: whether to import files from outside the folder, a new MCP server, a choice, a plan. It arrives with its options numbered: answer
-  `kfm7 2`, or quote it with the number; `0` leaves it, as Esc does. A yes or a no is not an answer there. An option that is not only for this time ("don't ask
-  again", "all future", auto mode) is only for the computer.
+  `kfm7 2`, or quote it with the number; `0` leaves it, as Esc does. A yes or a no is not an answer there. An option that may count for more than this time ("don't ask
+  again", "all future", auto mode) has a ⚠️ beside it, and is chosen by its number as the others.
 - **Several questions, more than one answer, or an answer of your own**: write it, quoting the message or after the name (`kfm7 Alpha and Beta, in blue`). Agent Tray
   leaves the question on the screen and types your answer. The same for a plan: what you write is what to change in it, and does not approve it.
 - **What an MCP server asks before it does something**, as whether an e-mail may go: it arrives with all of what would be done, taken from the record of the conversation
   when the screen cuts it, and with **Accept** and **Decline** as numbers. If there is something to choose, as "just this once", there is one Accept for each. One that is
-  not only for this time stays for the computer. As everywhere here, only `owner` answers, and never with a forwarded message.
+  not only for this time has a ⚠️ beside it. As everywhere here, only `owner` answers, and never with a forwarded message.
 - **Any other screen that waits for a key**: it arrives as it is, and each number presses one key (Enter, the arrows, Space). After each one the screen
   comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the trust in a folder or a sign in of Claude Code:
   then only the arrows and Esc work from there.
@@ -187,9 +187,10 @@ What asks:
   - What the screen cuts is opened with the key of the program for that, or taken from the record of the conversation (Codex, Qwen Code and opencode). If it is still not whole, from here you can
     only refuse it or write what to do instead.
   - Grok does not show what it would write in a file, not even on the computer: the message says so, and you decide.
+  - An option that may count for more than this time has a ⚠️. With "Always allow", opencode first shows what that covers: it arrives again, and only then you allow it.
   - A list about doing something that is not known here can only be refused from the phone.
   - **To sign in**, you choose how from the phone and get the address, and the code when there is one. On a phone choose the way with a code ("Device Code"): the other ones end in a page
-    of the computer itself. A password or a key is never typed from here.
+    of the computer itself. What has to be pasted or typed in the terminal is asked for as [a password](#passwords-and-codes).
   - A screen that is not known, and that did not change for a minute, arrives as it is, with the keys as numbers.
 - **Terminals on another computer**, when all of it fits the screen.
 - **Claude Code agents** with permission `safe` or `auto`. Without this, whatever needs approval is refused at once; with it, the agent waits for you for up to 30
@@ -231,9 +232,45 @@ It is on from the next time that each terminal opens; `atray settings written-qu
 `--settings` of its own keeps it, and is only told this in words; one with an `--append-system-prompt` of its own keeps that, and only the box is checked. Terminals on another computer are
 as Claude Code makes them. Permissions, and the questions of Claude Code itself when it starts, are not affected: they arrive as above.
 
+### A yes that lasts
+
+When Claude Code offers more than a yes for this time ("Yes, and don't ask again for…", "allow all edits during this session"), the request also has that option, in the words of the program,
+which say how far it goes:
+
+```text
+⚠️ It may also be a yes that is not only for this time:
+*always kfm7*: Yes, and don't ask again for git push commands in /home/me/shop
+```
+
+Answer `always kfm7`, or quote the request with `always`; with two of them, `always 2 kfm7`. Only `owner` may, as everywhere here. It is not offered when the screen cuts what it says or a
+part of the request is hidden. To undo one, see `/permissions` in that terminal: Claude Code keeps it in the settings of the project. An agent without a terminal has no such option, not even
+on the computer: what it may always do is in [its permissions](creating-agents.md).
+
 ### Passwords and codes
 
-A password or a code never goes through a conversation, in either direction. An agent that needs one asks a vault, and you decide in the page of the vault, also on the phone. With the
+When a program in a terminal waits for a password, a key or a code (`sudo`, SSH, the key of a provider, the code of a sign in), and nobody typed it for 30 seconds, it is asked for
+where you approve things:
+
+```text
+🔑 *Shop* waits for a password, a key or a code:
+bob@server's password
+```
+
+Quote it with only the value, or begin with its name (`kfm7 value`). Agent Tray types it there, if that same question is still on the screen, and says only that it did.
+
+- **Only you, and only where nobody else reads:** `owner`, in private or in a group with nobody but you and the account of the courier, looked at when it asks. In another conversation it
+  only tells you that the terminal waits. A Teams group always counts as one with others.
+- **It is kept nowhere on the computer.** Each request takes a key that is good for it alone, and that is only in the memory of Agent Tray. The courier closes your answer with it before writing
+  anything: queue, history and log have only `🔒`. No agent gets it, and it is not in the record of a conversation. If Agent Tray restarts, that answer opens no more, and it asks again.
+- **It did pass through WhatsApp or Telegram**, and stays in the history of the two phones. In a group where the account of the courier is an admin, and on Telegram, the courier deletes your message by itself;
+  otherwise the answer asks you to delete it, for everyone.
+- **Answer only what you expected.** Any program in a terminal can write "password:" on the screen, an agent included. The request says which terminal it is, and what the program wrote.
+- `no` leaves it as it is. A word as "yes" or a number that does not quote it is not used, in case it is the answer to something else.
+
+It needs whatsapp-agent-courier 1.3.0; with an older one, it only tells you that the terminal waits. A program that asks without one of the usual words, or that
+hides the line where it asks, is not noticed. Not on macOS terminals.
+
+**An agent that needs a password** never asks you for it in a conversation: what you wrote would stay in its record. It asks a vault, and you decide in the page of the vault, also on the phone. With the
 one of [Acervo](https://acervodigital.ai):
 
 1. The agent calls `request_secret_reveal` (to use one), `request_secret_creation` or `request_secret_rotation` (you type it in the page), and sends you only the link, in its answer or with
@@ -242,7 +279,7 @@ one of [Acervo](https://acervodigital.ai):
 3. The agent waits with the command `howToSave`, which writes what you released to files of a folder and shows only their names. `howToWait` would print the password in the
    record of the agent, so it is only for links that bring no password back.
 
-What has no way from the phone: a password that a program asks for in the terminal itself (`sudo`, an SSH key, a login), and the approval of the `howToSave` command when the terminal
+What has no way from the phone: the approval of the `howToSave` command when the terminal
 stops to ask for it, because it has the ticket that brings the password, and that is hidden. The connection of the agent to Acervo needs the permission **Access to the vault**.
 
 When the courier says that it will never send a request, as when the conversation no longer exists, the terminal is not asked about again: the window and `atray status` say

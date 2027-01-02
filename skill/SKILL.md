@@ -51,6 +51,8 @@ any more: `atray schedule --off <id>`.
 
 - A message that you were given says its own id. Answer it with `atray reply <message> "..."`; `atray message <message>` has all of a long one.
 - To ask the owner something from a terminal: `atray question "A (faster) or B (cheaper)?"`, and end your turn. The answer is typed there.
+- Never ask for a password in a message: what is answered stays in your record. When a program in the terminal asks for one (`sudo`, SSH), leave it at the screen: after 30 seconds the owner is asked for it, and it is
+  typed there without passing through you. For anything else, send the link of a vault.
 - `atray routes` shows which agent answers each conversation. Connect or change one only when the owner asks.
 
 ## What is not yours to change

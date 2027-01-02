@@ -64,17 +64,17 @@ public sealed class FormTests : IDisposable
 
     private bool Choose(string print, int option) => ScreenChoice.Answer(Screen, _ => Key("arrow"), () => Key("Enter"), () => { _answer = "cancel"; _over = true; }, print, option, 1, key: Key);
 
-    [Theory, InlineData(1, "Just this once"), InlineData(4, "decline"), InlineData(0, "cancel")]
-    public void It_accepts_or_declines(int option, string answer)
+    [Theory, InlineData(1, "Just this once"), InlineData(2, null), InlineData(4, "decline"), InlineData(0, "cancel")]
+    public void It_accepts_or_declines(int option, string? answer)
     {
         Assert.Null(ServerForm.Read(Screen())!.Asked(null)); // the list is closed
         Assert.True(Choose(ScreenChoice.Keys(Screen())!.Print, ScreenChoice.Opens));
         Assert.True(Choose(ServerForm.Read(Screen())!.Print, option));
-        Assert.Equal(answer, _answer);
+        Assert.Equal(answer ?? _options![1], _answer);
     }
 
-    [Theory, InlineData(2), InlineData(3), InlineData(5), InlineData(-1)]
-    public void What_is_for_more_than_this_time_is_not_chosen(int option)
+    [Theory, InlineData(5), InlineData(-1)]
+    public void What_is_not_there_is_not_chosen(int option)
     {
         Key("Right");
         Assert.False(Choose(ServerForm.Read(Screen())!.Print, option));
