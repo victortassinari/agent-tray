@@ -24,7 +24,7 @@ class Screen {
     // Only addresses of the web, and never with a way back to this page.
     this.term.loadAddon(new WebLinksAddon((e, url) => { if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer'); }));
     // A program there may put in the clipboard what the person just selected, as tmux does. At another moment nobody asked for it, and it may not read it.
-    this.term.parser.registerOscHandler(52, d => { const t = d.slice(d.indexOf(';') + 1); if (t !== '?' && t.length < 1e6 && Date.now() - (this.touched || 0) < 1500) try { navigator.clipboard.writeText(new TextDecoder().decode(Uint8Array.from(atob(t), c => c.charCodeAt(0)))).catch(() => { }); } catch { } return true; });
+    this.term.parser.registerOscHandler(52, d => { const t = d.slice(d.indexOf(';') + 1); if (t !== '?' && t.length < 1e6 && Date.now() - (this.chosen || 0) < 1500) try { this.chosen = 0; navigator.clipboard.writeText(new TextDecoder().decode(Uint8Array.from(atob(t), c => c.charCodeAt(0)))).catch(() => { }); } catch { } return true; });
     this.term.parser.registerCsiHandler({ final: 't' }, p => { if (p[0] === 8 && this.fixed) { this.term.resize(Math.min(500, p[2]), Math.min(200, p[1])); return true; } return true; });
     this.term.onData(d => this.type(d)); this.term.onBinary(d => this.send(Uint8Array.from(d, c => c.charCodeAt(0))));
     this.term.onResize(s => { if (!this.fixed) this.tell({ columns: s.cols, rows: s.rows }); });
@@ -35,7 +35,7 @@ class Screen {
       if (c && k === 'c' && (e.shiftKey || e.metaKey || this.term.hasSelection())) { if (this.term.hasSelection()) { navigator.clipboard.writeText(this.term.getSelection()).catch(() => { }); this.term.clearSelection(); } e.preventDefault(); return false; }
       return true;
     });
-    this.place = h('div.screen', { onpointerup: () => { this.touched = Date.now(); } }); this.over = h('div.ended', { hidden: true });
+    this.place = h('div.screen', { onpointerdown: e => { this.from = [e.clientX, e.clientY]; }, onpointerup: e => { if (this.from && Math.hypot(e.clientX - this.from[0], e.clientY - this.from[1]) > 6) this.chosen = Date.now(); this.from = null; } }); this.over = h('div.ended', { hidden: true });
     this.name = h('span.cut', { style: { fontWeight: 500 } }); this.state = h('span'); this.about = h('span.quiet.cut.mono.grow.wide');
     this.box = h('div.pane', { onpointerdown: () => aim(panes.indexOf(this.id)) }, h('div.bar2', this.name, this.about, h('span.grow'), this.state, ib('more', T('More', 'Mais'), e => { const i = item(this.id); menu(e.currentTarget, [...(i ? actions(i).filter(a => a && a.icon !== 'terminal' || a === '-') : []), '-', { icon: 'plus', text: T('Larger text', 'Texto maior'), act: () => zoom(1) }, { icon: 'edit', text: T('Smaller text', 'Texto menor'), act: () => zoom(-1) }, { icon: 'moon', text: T('Dark terminal, always', 'Terminal escuro, sempre'), act: () => { keep.set('terminal-theme', keep.get('terminal-theme') === 'dark' ? null : 'dark'); paint(); } }]); })), this.place, this.over);
     this.watch = new ResizeObserver(() => this.adjust());

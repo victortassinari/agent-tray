@@ -49,7 +49,9 @@ internal static class Site
             if (!Same(c.Request)) { c.Response.StatusCode = 403; return; }
             if (path is not ("/ws" or "/ws/terminal")) { c.Response.StatusCode = 404; return; }
             if (!door.Waits()) { c.Response.StatusCode = 503; return; }
-            using var socket = await c.WebSockets.AcceptWebSocketAsync();
+            WebSocket accepted;
+            try { accepted = await c.WebSockets.AcceptWebSocketAsync(); } catch { door.Said(); throw; }
+            using var socket = accepted;
             using var over = CancellationTokenSource.CreateLinkedTokenSource(end, c.RequestAborted);
             try { if (path == "/ws") await live.Serve(socket, door, over.Token); else await TerminalSocket.Serve(socket, door, ask, over.Token); }
             catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException or JsonException or ObjectDisposedException) { /* the browser went away */ }
@@ -75,7 +77,7 @@ internal static class Site
                     await Say(c, 200, new Response());
                     return;
                 case "/api/do":
-                    if (Key(c.Request) is not { } key || !await door.Opens(key)) { await Say(c, 401, "Sign in first."); return; }
+                    if (Key(c.Request) is not { } key || !await door.Opens(key, now: r.Command is "web-code")) { await Say(c, 401, "Sign in first."); return; }
                     if (!Hub.FromWeb(r.Command)) { await Say(c, 400, $"Unknown command: {r.Command}"); return; }
                     (r.FromAgent, r.FromTerminal) = (null, null);
                     var answer = await ask(r);
@@ -171,11 +173,11 @@ internal sealed class Door(Func<Request, Task<Response>> ask)
         lock (_lock) return _hosts.Names.Contains(host, StringComparer.OrdinalIgnoreCase);
     }
 
-    internal async Task<bool> Opens(string key)
+    internal async Task<bool> Opens(string key, bool now = false)
     {
         if (key.Length != 43 || !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return false;
         var print = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-        lock (_lock) if (_good.TryGetValue(print, out var at) && DateTime.UtcNow - at < Lasts) return true;
+        if (!now) lock (_lock) if (_good.TryGetValue(print, out var at) && DateTime.UtcNow - at < Lasts) return true;
         var good = (await ask(new() { Command = "web-check", Text = key })).Ok;
         lock (_lock)
         {
@@ -212,9 +214,16 @@ internal static class Sockets
     /// <summary>The first message says who it is. Nothing is said, nor opened, before that.</summary>
     internal static async Task<(string Key, JsonElement Hello)?> Hello(WebSocket s, Door door, CancellationToken end)
     {
-        try { if (await First(s, door, end) is { } first) return first; } finally { door.Said(); }
-        await s.CloseAsync((WebSocketCloseStatus)4401, "sign in", CancellationToken.None);
-        return null;
+        try
+        {
+            if (await First(s, door, end) is { } first) return first;
+            // It is not waited for: who does not answer would keep its place.
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await s.CloseOutputAsync((WebSocketCloseStatus)4401, "sign in", limit.Token);
+            try { await s.ReceiveAsync(new byte[1], limit.Token); } catch (Exception e) when (e is OperationCanceledException or WebSocketException) { }
+            return null;
+        }
+        finally { door.Said(); }
     }
 
     private static async Task<(string Key, JsonElement Hello)?> First(WebSocket s, Door door, CancellationToken end)

@@ -195,10 +195,10 @@ public sealed class AgendaTests : IDisposable
     {
         Spend(1200);
         var a = Make(_ => { Assert.Fail("it ran"); return Task.FromResult(""); }, 1000);
-        var cancelled = false;
-        a.Approve = async (_, _, end) => { try { await Task.Delay(Timeout.Infinite, end); } catch (OperationCanceledException) { cancelled = true; } return "no"; };
+        var (asked, cancelled) = (false, false);
+        a.Approve = async (_, _, end) => { asked = true; try { await Task.Delay(Timeout.Infinite, end); } catch (OperationCanceledException) { cancelled = true; } return "no"; };
         a.Ask(new() { Id = "1", Text = "one", At = DateTimeOffset.Now });
-        await Task.Delay(100, TestContext.Current.CancellationToken);
+        await Until(() => asked);
         Assert.True(a.Stop());
         await Until(() => cancelled);
     }

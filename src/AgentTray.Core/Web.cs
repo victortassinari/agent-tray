@@ -33,7 +33,7 @@ public sealed class WebView
 internal sealed class WebAccess(Store store)
 {
     private const string Letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    internal static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(10), DeviceLasts = TimeSpan.FromDays(30), PassingLasts = TimeSpan.FromHours(12);
+    internal static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(10), DeviceLasts = TimeSpan.FromDays(30), PassingLasts = TimeSpan.FromMinutes(45);
     private readonly Lock _lock = new();
     private readonly Dictionary<string, (DateTimeOffset Until, bool Passing)> _codes = [];
     private List<WebDevice>? _devices;
@@ -119,7 +119,8 @@ internal sealed class WebProgram(Store store) : IDisposable
     private bool _wanted;
 
     internal int Port { get; private set; }
-    internal int Pid { get; private set; }
+    /// <summary>0 when it is not running: its number may be of another program after it ends.</summary>
+    internal int Pid => _process is { HasExited: false } p ? p.Id : 0;
     internal bool Running => _process is { HasExited: false };
 
     private static string Exe => Path.Combine(AppContext.BaseDirectory, "AgentTray.Web" + (OperatingSystem.IsWindows() ? ".exe" : ""));
@@ -134,7 +135,6 @@ internal sealed class WebProgram(Store store) : IDisposable
             if (!File.Exists(Exe)) throw new InvalidOperationException($"The program of the web panel is not here: {Exe}");
             var start = new ProcessStartInfo(Exe, ["--port", port.ToString(), .. only ? (string[])["--only"] : []]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, WorkingDirectory = AppContext.BaseDirectory };
             var p = Process.Start(start)!;
-            Pid = p.Id;
             string? said = null;
             try { said = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)); } catch (TimeoutException) { }
             if (said?.Split(' ') is not ["listening", var at] || !int.TryParse(at, out var its))
@@ -144,27 +144,27 @@ internal sealed class WebProgram(Store store) : IDisposable
                 throw new InvalidOperationException(said is { Length: > 0 } ? said : "The web panel did not start.");
             }
             (_process, Port) = (p, its);
-            _ = Task.Run(() => Watch(p, its, only));
+            _ = Task.Run(() => Watch(p, its));
             store.Log($"web panel on 127.0.0.1:{its}");
         }
         finally { _one.Release(); }
     }
 
-    private async Task Watch(Process p, int port, bool only)
+    private async Task Watch(Process p, int port)
     {
         try { while (await p.StandardOutput.ReadLineAsync() is not null) { } } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
         try { await p.WaitForExitAsync(); } catch (InvalidOperationException) { return; }
         if (!_wanted || _process != p) return;
         store.Log("web panel: ended by itself, and starts again");
         await Task.Delay(3000);
-        try { if (_wanted) await Start(port, only); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { store.Log($"web panel: {e.Message}"); }
+        try { if (_wanted) await Start(port, true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { store.Log($"web panel: {e.Message}"); }
     }
 
     internal void Stop()
     {
         _wanted = false;
         if (_process is not { } p) return;
-        (_process, Pid) = (null, 0);
+        _process = null;
         try { p.StandardInput.Close(); if (!p.WaitForExit(2000)) p.Kill(true); } catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
         p.Dispose();
     }

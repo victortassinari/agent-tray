@@ -1226,6 +1226,8 @@ public sealed partial class Hub : IDisposable
                     }
                 }
                 LoadAgents();
+                // One that had to take another port cannot stay in it when a proxy will look for it.
+                if (!follow && Fixed && _panel.Running && _panel.Port != n2.WebPort) { _panel.Stop(); _ = Task.Run(async () => { try { await _panel.Start(n2.WebPort, true); } catch (Exception e) { _store.LogOnce("web panel", e); } }); }
                 if (follow) { if (_panel.Running && n2.WebPanel && _panel.Port != n2.WebPort) _panel.Stop(); FollowPanel(); }
                 return new();
             case "startup": Desktop.Current.StartsWithComputer = r.Flag; return new();

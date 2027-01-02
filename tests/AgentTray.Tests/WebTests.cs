@@ -92,12 +92,12 @@ public sealed class WebTests : IAsyncLifetime
     }
 
     [Fact]
-    public void A_browser_that_came_by_a_way_that_ends_is_forgotten_the_same_day()
+    public void A_browser_that_came_by_a_way_that_ends_is_forgotten_soon()
     {
         var key = _access.Login(_access.NewCode(passing: true), "window")!;
-        _now += TimeSpan.FromHours(11);
+        _now += TimeSpan.FromMinutes(40);
         Assert.True(_access.Check(key));
-        _now += TimeSpan.FromHours(13);
+        _now += TimeSpan.FromMinutes(50);
         Assert.Empty(_access.Devices());
         Assert.False(_access.Check(key));
     }
@@ -198,6 +198,23 @@ public sealed class WebTests : IAsyncLifetime
         var r = await s.ReceiveAsync(new byte[1000], TestContext.Current.CancellationToken);
         Assert.Equal((WebSocketMessageType.Close, 4401), (r.MessageType, (int)s.CloseStatus!));
         lock (_asked) Assert.DoesNotContain(_asked, x => x.Command is "view" or "state");
+    }
+
+    [Fact]
+    public async Task Who_does_not_say_who_it_is_does_not_keep_the_others_out()
+    {
+        var key = await Key();
+        // More than the places for who waits, and none of them answers when it is closed.
+        for (var round = 0; round < 2; round++)
+        {
+            var bad = await Task.WhenAll(Enumerable.Range(0, 40).Select(_ => Socket("/ws", Here)));
+            await Task.WhenAll(bad.Select(s => s.SendAsync("{}"u8.ToArray(), WebSocketMessageType.Text, true, TestContext.Current.CancellationToken)));
+            await Task.Delay(3000, TestContext.Current.CancellationToken);
+            foreach (var s in bad) s.Dispose();
+        }
+        using var good = await Socket("/ws", Here);
+        await good.SendAsync(Encoding.UTF8.GetBytes($$"""{"key":"{{key}}"}"""), WebSocketMessageType.Text, true, TestContext.Current.CancellationToken);
+        Assert.Equal(WebSocketMessageType.Text, (await good.ReceiveAsync(new byte[64 * 1024], TestContext.Current.CancellationToken)).MessageType);
     }
 
     [Fact]

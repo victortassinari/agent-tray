@@ -20,13 +20,14 @@ public sealed partial class Hub
         // The window and the menu ask for this all the time, and it gives nothing away.
         if (r.Command is "state" or "recent" or "models" or "quotas" or "conversations") return null;
         // The panel passes on what the person asks there, and who started Agent Tray is above it.
-        if (pid > 0 && pid == _panel.Pid) return null;
+        if (pid > 0 && pid == _panel.Pid && (FromWeb(r.Command) || r.Command is "web-login" or "web-check")) return null;
         var found = new List<Caller>();
         lock (_lock)
         {
             if (pid > 0)
             {
                 var all = Desktop.Current.Processes();
+                if (!all.ContainsKey(pid) && (Opens(r.Command) || r is { Command: "open", Session.Cli: Cli.Shell })) throw new UnauthorizedAccessException("It is not known who asks.");
                 HashSet<int> above = [pid, .. Desktop.Ancestors(pid, all)];
                 found.AddRange(_agents.Values.SelectMany(a => a.Runs.Where(now => above.Contains(now.Pid)).Select(now => Of(a, now))));
                 if (_live.Any(l => !all.ContainsKey(l.Pid)) || !_live.Any(l => above.Contains(l.Pid))) _live = _terminals.Scan();

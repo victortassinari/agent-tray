@@ -55,7 +55,7 @@ Who uses the panel does what you do: in a server where Agent Tray runs as `root`
 | Network | only `127.0.0.1`; the way from outside is SSH, or a proxy that you put there |
 | Entrance | a code of 100 bits, good once and for ten minutes, given only to who is already in the computer. It goes after the `#` of the address, which no browser sends to a server |
 | Key | each browser gets one of 256 bits. Only its digest is written, it ends after 30 days without use, and `atray web revoke` takes it away at once |
-| By SSH | the key is only of that tab, is forgotten when the connection falls, and ends the same day. The local port is another one each time |
+| By SSH | the key is only of that tab, is forgotten when the connection falls, and ends in less than an hour without use. The local port is another one each time |
 | Other pages | the key is in a header, never in a cookie. Requests and sockets need the exact origin, and only known names are answered, which stops DNS rebinding |
 | The page | nothing from outside, a strict content policy, and everything that it shows is text |
 | Agents | one with less than `full` permission gets no code, does not see the terminals that may do more, and does not control the courier |
