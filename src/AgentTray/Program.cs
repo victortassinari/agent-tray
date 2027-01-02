@@ -30,7 +30,7 @@ internal static class Program
         Texts.Use(hub.Settings.Language);
         hub.QuitAsked += Tray.Quit;
         hub.Start();
-        _ = Task.Run(() => { try { Skill.Refresh(); } catch (Exception e) { Store.LogOnce("skill", e); } }); // who installed it gets the one of this version
+        _ = Task.Run(() => { try { Skill.Refresh(); } catch (Exception e) { Store.Log($"skill: {e.Message}"); } }); // who installed it gets the one of this version
         _ = Task.Run(() => Channel.Serve(hub, Store, end.Token));
         // Most of the memory of a .NET program is from starting it: give it back.
         _ = Task.Delay(20_000).ContinueWith(_ => { GC.Collect(2, GCCollectionMode.Aggressive, true, true); });

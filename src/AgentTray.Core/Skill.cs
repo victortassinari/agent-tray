@@ -4,7 +4,7 @@ using System.Text;
 namespace AgentTray.Core;
 
 /// <summary>The page that teaches the CLIs of this computer to use Agent Tray. It is put where they look for skills only when someone asks, and what a person changed in it is left alone.</summary>
-internal static class Skill
+public static class Skill
 {
     private const string Marker = ".installed-by-agent-tray";
 
