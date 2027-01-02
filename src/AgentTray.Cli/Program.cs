@@ -64,6 +64,15 @@ void Known(int from, params string[] names)
     foreach (var a in args.Skip(from).Where(a => a.StartsWith("--") && !names.Contains(a))) throw new ArgumentException($"Unknown option: {a}. See: atray help {args[0]}");
 }
 
+// What changes is given here, and not read from the command line: there, a task may have words that look like options.
+async Task<Response> Edit(string id, Action<SavedSession> change)
+{
+    var i = (await State()).Items.FirstOrDefault(x => x.Id == id && x.Kind == "terminal") ?? throw new ArgumentException("There is no terminal with this id.");
+    var s = new SavedSession { Name = i.Name, Group = i.Group, Model = i.Model, Permission = "", OpenAtStartup = i.OpenAtStartup, Hibernates = i.Hibernates };
+    change(s);
+    return await Ask(new() { Command = "save", Id = i.Id, Session = s });
+}
+
 void List(StateView s)
 {
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
@@ -200,7 +209,20 @@ try
             }
             return Print(new(), () => Console.WriteLine(current || args.Contains("--login") || File.Exists(Path.Combine(folder, "auth.json")) ? $"{name}: {folder}" : $"{name}: {folder}\nSign in to it with: atray codex-account {name} --login"));
         }
-        case "send": return Print(await Ask(new() { Command = "send", Id = Needs(1), Text = Words(2) }));
+        case "send":
+        {
+            // Before the text or after it: what is in the middle is a part of the text.
+            var at = args.Length > 4 && args[2] == "--name" ? 2 : args.Length > 4 && args[^2] == "--name" ? args.Length - 2 : -1;
+            var name = at < 0 ? null : args[at + 1].Trim();
+            if (name is "") throw new ArgumentException("--name needs a value.");
+            if (at >= 0) args = [.. args[..at], .. args[(at + 2)..]];
+            var text = Words(2);
+            // First the name: if it cannot be changed, nothing is sent, and nobody sends the task twice.
+            if (name is not null) await Edit(Needs(1), s => s.Name = name);
+            var r = await Ask(new() { Command = "send", Id = Needs(1), Text = text });
+            if (r.Text is { } still && name is null) Console.Error.WriteLine(still);
+            return Print(r);
+        }
         case "wait":
         {
             Known(2, "--timeout");
@@ -233,11 +255,14 @@ try
         case "edit":
         {
             Known(2, "--name", "--group", "--model", "--permission", "--startup", "--hibernate");
-            var i = (await State()).Items.FirstOrDefault(x => x.Id == Needs(1) && x.Kind == "terminal") ?? throw new ArgumentException("There is no terminal with this id.");
-            return Print(await Ask(new()
+            return Print(await Edit(Needs(1) is "me" ? Environment.GetEnvironmentVariable("AGENT_TRAY_ID") is { Length: > 0 } mine ? mine : throw new ArgumentException("This is not inside a terminal of Agent Tray.") : args[1], s =>
             {
-                Command = "save", Id = i.Id,
-                Session = new() { Name = Option("--name") ?? i.Name, Group = Option("--group") ?? i.Group, Model = Option("--model") is { } m ? Clear(m) : i.Model, Permission = Permission(Option("--permission")) ?? "", OpenAtStartup = Switch("--startup") ?? i.OpenAtStartup, Hibernates = Switch("--hibernate") ?? i.Hibernates },
+                s.Name = Option("--name") ?? s.Name;
+                s.Group = Option("--group") ?? s.Group;
+                if (Option("--model") is { } m) s.Model = Clear(m);
+                s.Permission = Permission(Option("--permission")) ?? "";
+                s.OpenAtStartup = Switch("--startup") ?? s.OpenAtStartup;
+                s.Hibernates = Switch("--hibernate") ?? s.Hibernates;
             }));
         }
         case "new-agent": { var c = new AgentConfig { Name = Needs(1) }; Change(c); var r = await Ask(new() { Command = "create-agent", Agent = c, Text = Clear(Option("--new-group")) }); return Print(r, r.Text is { } less ? () => Console.WriteLine($"{r.Id}\n{less}") : null); }

@@ -32,6 +32,7 @@ internal sealed partial class Approvals
     {
         if (Where() is null || SendSealed is null) { lock (_lock) foreach (var pid in _fields.Keys.ToList()) Forget(pid); return; }
         lock (_lock) foreach (var pid in _fields.Keys.Where(p => !seen.Any(x => x.Session.Pid == p)).ToList()) Forget(pid);
+        using var spoken = Texts.Spoken(Speaks());
         foreach (var (l, screen) in seen)
         {
             if (screen.Length == 0) continue; // it could not be read now
@@ -103,6 +104,7 @@ internal sealed partial class Approvals
     internal void Sealed(Incoming m)
     {
         if (m.Sealed is null || Where() is not { } w || m.Conversation != w.Conversation || m.Account != w.Account || m.Authority is null || m.Forwarded) return;
+        using var spoken = Texts.Spoken(Speaks());
         lock (_lock)
         {
             if (_seen.Contains(m.Message.Id)) return;

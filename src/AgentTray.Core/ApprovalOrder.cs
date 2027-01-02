@@ -54,7 +54,7 @@ internal sealed partial class Approvals
         lock (_lock)
         {
             // The name of a part is not the one that chooses: who saw only that did not see the options.
-            Approval? Of(string project) => Quoted().Match(project) is { Success: true } p && _open.GetValueOrDefault(p.Groups["id"].Value) is { Pick: not null } a && a.Id == p.Groups["id"].Value ? a : null;
+            Approval? Of(string project) => Quoted().Match(project) is { Success: true } p && _open.GetValueOrDefault(p.Groups["id"].Value) is { Options.Count: > 0 } a && a.Id == p.Groups["id"].Value ? a : null;
             shown = [.. spoke.Where(s => s.Agent == Signature).Select(s => Of(s.Project)).OfType<Approval>().Distinct()];
             newest = Of(spoke[0].Project);
         }
@@ -147,10 +147,16 @@ internal sealed partial class Approvals
         lock (_lock)
         {
             _open.Remove(a.Id);
-            foreach (var k in a.Options.Keys.Except(t.Options).ToList()) a.Options.Remove(k);
+            if (a.Pick is not null) foreach (var k in a.Options.Keys.Except(t.Options).ToList()) a.Options.Remove(k);
             if (!t.Words) a.Words = null;
             a.CanAllow &= t.CanAllow;
             if (a.Reach.Count != t.Reach) a.Reach = [];
+            if (a.Pick is null)
+            {
+                // A number is only good when it means what it did in that message.
+                Number(a);
+                if (!a.Options.Keys.Order().SequenceEqual(t.Options)) a.Options.Clear();
+            }
             (a.Id, a.OnlyNo) = (t.Id, t.OnlyNo);
             _open[a.Id] = a;
             if (a.OnlyNo is { } no) _open[no] = a;

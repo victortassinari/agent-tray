@@ -26,6 +26,8 @@ internal sealed partial class InWriting(Store store)
     internal required Action<string, QueuedMessage> Deliver { get; init; }
     /// <summary>A name that no request has.</summary>
     internal required Func<string> Name { get; init; }
+    /// <summary>The language that the owner speaks there, as in <see cref="Approvals.Speaks"/>.</summary>
+    internal Func<bool?> Speaks { get; init; } = () => null;
     internal const int Longest = 3000;
     private const int Kept = 100;
 
@@ -48,7 +50,7 @@ internal sealed partial class InWriting(Store store)
     private const string Mark = "[Agent Tray] ", Off = "AskUserQuestion,EnterPlanMode";
     /// <summary>Only letters that go through every command line as they are.</summary>
     internal const string Rule = Mark + "The owner speaks to you at this screen or from far, and you ask where they last spoke. If the last message begins with [Agent Tray], nobody looks at this screen: do not use the box of questions nor plan mode. "
-        + "Write the whole question as text in plain words, with what each option does, the one you recommend and the risk, in your answer to that message. If the owner typed the last message here, use the box of questions as always. "
+        + "Write the whole question as text in plain and short words, in the language that the owner writes in, Portuguese or English: what you need, the options with numbers, what happens with each one, the one you recommend and the risk, in your answer to that message. If the owner typed the last message here, use the box of questions as always, in those same words. "
         + "When nobody waits in either place, as in a work of a schedule, run this command - atray question YOUR TEXT - (or with a single hyphen "
         + "as the text, to read it from standard input). After a question in writing, end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once. "
         + "Never ask for a password or a code in a conversation. If you have the tools of a password vault, as the one of Acervo, ask it for the confirmation link, send only that link to the owner in the same way, "
@@ -69,6 +71,7 @@ internal sealed partial class InWriting(Store store)
 
     internal async Task<string> Ask(string terminal, string name, string text)
     {
+        using var spoken = Texts.Spoken(Speaks());
         text = text.ReplaceLineEndings("\n").Trim();
         if (text.Length == 0) throw new ArgumentException("The question is empty.");
         if (text.Length > Longest) throw new ArgumentException($"The question is too long: {text.Length} characters, and up to {Longest} fit.");

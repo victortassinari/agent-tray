@@ -11,6 +11,7 @@ public sealed partial class Hub : IDisposable
     private readonly Browsers _browsers;
     private readonly Said _said;
     private readonly InWriting _inWriting;
+    private readonly Speech _speech;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _opening = new(1);
     private readonly CancellationTokenSource _end = new();
@@ -96,8 +97,10 @@ public sealed partial class Hub : IDisposable
             Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
             Facts = l => AccountFacts.Read(l.SessionId is { Length: > 0 } id && Conversations.IsId(id) ? _answers.ClaudeFiles(id, l.ConfigFolder) : [], l.ConfigFolder),
         };
+        _speech = new(store);
         _approvals = new(store)
         {
+            Speaks = Speaks,
             Where = () => _settings.Approvals,
             Quiet = () => CourierSaid.Quiet(CourierFiles.Data, DateTime.Now.TimeOfDay),
             Spoke = (place, moment) => CourierSaid.Before(CourierFiles.Data, place.Conversation, moment),
@@ -157,7 +160,7 @@ public sealed partial class Hub : IDisposable
         };
         _inWriting = new(store)
         {
-            Where = () => _settings.Approvals, Name = _approvals.Reserve,
+            Where = () => _settings.Approvals, Name = _approvals.Reserve, Speaks = Speaks,
             Send = async (project, text) => await new Courier(_settings.CourierFolder, _store).Hand(project, _settings.Approvals!.Conversation, null, text, false),
             Deliver = (id, m) => { if (_deliveries.Add(id, m)) Changed?.Invoke(); },
         };
@@ -166,10 +169,14 @@ public sealed partial class Hub : IDisposable
     /// <summary>What the owner wrote decides something, or answers a question: no agent gets it.</summary>
     internal bool Decides(Incoming m)
     {
+        _speech.Hear(m);
         if (m.Sealed is null) return Answers(m);
         _approvals.Sealed(m);
         return true;
     }
+
+    /// <summary>The language of the owner in the conversation of the approvals.</summary>
+    private bool? Speaks() => _settings.Approvals is { } w ? _speech.In(w.Account, w.Conversation) : null;
 
     private bool Answers(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
 
@@ -1143,7 +1150,9 @@ public sealed partial class Hub : IDisposable
                 if (Untaken(s) is { } untaken) throw new ArgumentException(untaken);
                 if (by?.Who == "terminal:" + s.Id) throw new ArgumentException("This is the terminal where you are.");
                 if (l is null && s.Id != r.Id) throw new ArgumentException("This session has already ended.");
-                return new() { Id = _deliveries.Give(r.Id!, r.Text ?? "", by?.Who ?? "", by?.Name ?? "", by?.About) };
+                // Its name says what it did before, when this is another task.
+                var again = by is not null && _deliveries.Task(s.Id, "", false) is not null;
+                return new() { Id = _deliveries.Give(r.Id!, r.Text ?? "", by?.Who ?? "", by?.Name ?? "", by?.About), Text = again ? $"It is called \"{Agent.Short(s.Name, 60)}\". If this is another task, give it the name of this one: atray edit {s.Id} --name \"...\"" : null };
             }
             case "task":
             {
