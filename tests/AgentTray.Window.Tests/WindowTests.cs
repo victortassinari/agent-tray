@@ -36,7 +36,7 @@ public sealed class WindowTests
             Item("d0e1f2", "terminal", "Taxes", "Personal", "claude", null, "closed", "", "/documents/taxes"),
             Item("p42", "terminal", "Blog", "", "grok", null, "idle", "", "/code/blog", memory: 141, saved: false),
         ],
-        Settings = new() { CourierFolder = "/code/courier", Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#7C4DFF" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
+        Settings = new() { CourierFolder = "/code/courier", Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#1A73E8" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
         Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], CodexAccounts = ["work", "studio"], Hosts = ["build-server"],
     };
 
@@ -61,7 +61,7 @@ public sealed class WindowTests
         if (Environment.GetEnvironmentVariable("AGENT_TRAY_SHOTS") is { Length: > 0 } folder) { Directory.CreateDirectory(folder); frame.Save(Path.Combine(folder, name + ".png"), new PngBitmapEncoderOptions()); }
     }
 
-    [Theory, InlineData("dark", "en"), InlineData("light", "pt")]
+    [Theory, InlineData("dark", "en"), InlineData("light", "pt"), InlineData("light", "en")]
     public Task Shows_every_item(string theme, string language) => On(theme, language, (w, s) =>
     {
         Shot(w, $"main-{theme}-{language}");
@@ -89,7 +89,7 @@ public sealed class WindowTests
         }
     }, width, height);
 
-    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
 
     [Theory, MemberData(nameof(Dialogs))]
     public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
@@ -98,7 +98,7 @@ public sealed class WindowTests
         {
             "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
             "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
-            "quotas" => new QuotasDialog(s),
+            "quotas" => new QuotasDialog(s), "computers" => new ComputersDialog(s),
             "routes" => new RoutesDialog(s, Talks()), "service" => new AgentDialog(s, new() { Name = "Front desk", Cli = "claude", Service = new() { Enabled = true } }, "Shop", "front"),
             _ => new SettingsDialog(s),
         };

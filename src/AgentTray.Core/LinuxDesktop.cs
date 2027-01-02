@@ -37,7 +37,7 @@ public sealed partial class LinuxDesktop : Desktop
         try { folder = new FileInfo($"/proc/{pid}/cwd").LinkTarget; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         if (folder is null) return null;
-        string? Get(string name) => env.FirstOrDefault(x => x.StartsWith(name)) is { } v ? v[name.Length..] : null;
+        string? Get(string name) => env.FirstOrDefault(x => x.StartsWith(name)) is { } v && v.Length > name.Length ? v[name.Length..] : null;
         return new(args, folder, Get("AGENT_TRAY_ID="), DateTimeOffset.FromUnixTimeMilliseconds(BootTime() * 1000 + s.Started * 1000 / Math.Max(sysconf(2), 1)).UtcDateTime, Get("CLAUDE_CONFIG_DIR="), Get("CODEX_HOME="));
     }
 
@@ -272,8 +272,8 @@ public sealed partial class LinuxDesktop : Desktop
         get => File.Exists(Entry) || File.Exists(Wanted);
         set
         {
-            File.Delete(Entry);
-            File.Delete(Wanted);
+            // On a new server these folders do not exist yet.
+            foreach (var f in new[] { Entry, Wanted }) if (Directory.Exists(Path.GetDirectoryName(f))) File.Delete(f);
             if (!value) return;
             var exe = Path.Combine(AppContext.BaseDirectory, "AgentTray");
             if (HasScreen)
@@ -282,11 +282,19 @@ public sealed partial class LinuxDesktop : Desktop
                 return;
             }
             // Only the main process ends with the service: the terminals go on.
-            Store.WriteText(Unit, $"[Unit]\nDescription=Agent Tray\n\n[Service]\nExecStart=\"{exe}\" --quiet\nKillMode=process\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
+            Store.WriteText(Unit, $"[Unit]\nDescription=Agent Tray\n\n[Service]\nExecStart=\"{exe}\" --quiet\n{string.Concat(Around().Select(v => $"Environment=\"{v.Name}={v.Value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%")}\"\n"))}KillMode=process\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
             Directory.CreateDirectory(Path.GetDirectoryName(Wanted)!);
             File.CreateSymbolicLink(Wanted, Unit);
             // Without it the services of a person only start when they sign in.
-            try { Process.Start(new ProcessStartInfo("loginctl", ["enable-linger"]) { UseShellExecute = false, RedirectStandardError = true })?.Dispose(); } catch (Win32Exception) { }
+            foreach (var (program, args) in new (string, string[])[] { ("loginctl", ["enable-linger"]), ("systemctl", ["--user", "daemon-reload"]) })
+                try { Process.Start(new ProcessStartInfo(program, args) { UseShellExecute = false, RedirectStandardError = true })?.Dispose(); } catch (Win32Exception) { }
         }
+    }
+
+    /// <summary>At the start of the machine there is no shell of the person, and so the CLIs that only their PATH knows would not be found.</summary>
+    private static IEnumerable<(string Name, string Value)> Around()
+    {
+        if (Environment.GetEnvironmentVariable("PATH") is { Length: > 0 } path && !path.Any(char.IsControl)) yield return ("PATH", path);
+        yield return ("LANG", Environment.GetEnvironmentVariable("LANG") is { } lang && lang.Contains("UTF", StringComparison.OrdinalIgnoreCase) && !lang.Any(char.IsControl) ? lang : "C.UTF-8");
     }
 }

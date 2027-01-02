@@ -91,9 +91,9 @@ public sealed partial class Hub
         for (var i = 0; i < 3; i++)
         {
             await Task.Delay(TimeSpan.FromSeconds(20), _end.Token);
-            var gone = opened.Where(s => s.Host is null && !IsBack(s)).ToList();
+            var gone = opened.Where(s => s.Host is null && !WasClosed(s.Id) && !IsBack(s)).ToList();
             if (gone.Count == 0) return;
-            foreach (var s in gone.Where(s => !Starting(s.Id))) // the person has just opened that one by hand
+            foreach (var s in gone.Where(s => !Starting(s.Id) && !WasClosed(s.Id))) // the person has just opened that one by hand
             {
                 if (_terminals.Find(s.Id) is var w and not 0) Desktop.Current.Close(w);
                 _store.Log($"restore {s.Name}: it did not stay open; once more");
@@ -127,6 +127,8 @@ public sealed partial class Hub
             List<string> expired = [];
             await Stage("the accounts", async () => { if (all.Any(s => s is { Cli: "claude", Account: not null })) expired = await Accounts.Expired(); });
             await Until(() => Task.FromResult(_deliveries.StillCut(told).Count == 0), TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(3), _end.Token);
+            all = [.. all.Where(s => !WasClosed(s.Id))]; // whoever closed it knows
+            if (all.Count == 0) return;
             var back = all.Where(IsBack).ToList();
             Dictionary<string, string> why;
             lock (failed) why = new(failed);

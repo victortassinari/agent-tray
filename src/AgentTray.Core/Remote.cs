@@ -22,8 +22,8 @@ public static partial class Remote
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>The one of Windows first: the one that comes with Git may be ahead in PATH, and it does not use the keys of the Windows agent.</summary>
-    private static string? Ssh => Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe") is var own && OperatingSystem.IsWindows() && File.Exists(own) ? own : Programs.Find("ssh");
+    /// <summary>The one of Windows first: the one that comes with Git may be ahead in PATH, and it does not use the keys of the Windows agent. AGENT_TRAY_SSH is for who uses another.</summary>
+    internal static string? Ssh => Environment.GetEnvironmentVariable("AGENT_TRAY_SSH") is { Length: > 0 } other ? other : Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe") is var own && OperatingSystem.IsWindows() && File.Exists(own) ? own : Programs.Find("ssh");
 
     private static string FileOf(Store store, string id, string extension) => store.PathOf("remote", $"{id}.{extension}");
 
@@ -59,11 +59,16 @@ public static partial class Remote
     internal static string Command(SavedSession s, List<string> args)
     {
         var run = string.Join(' ', (string.IsNullOrEmpty(s.Account) ? [Cli.Get(s.Cli).Program] : Accounts.Before(s.Account).Prepend("cswap")).Select(Quote));
+        if (s.Cli == Cli.Shell) return Shell($"cd {Folder(s.Folder)}; exec \"${{SHELL:-/bin/sh}}\" -l");
         var rest = string.Concat(args.Select(a => " " + Quote(a)));
         var start = s is { Cli: "claude", SessionId: { } id }
             ? $"if ls \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"/projects/*/{Id(id)}.jsonl >/dev/null 2>&1; then exec {run} --resume {id}{rest}; else exec {run} --session-id {id}{rest}; fi"
             : $"exec {run}{rest}";
-        var command = $"PATH=\"$HOME/.local/bin:$PATH\"; export PATH; cd {Folder(s.Folder)} && {start}";
+        return Shell($"PATH=\"$HOME/.local/bin:$PATH\"; export PATH; cd {Folder(s.Folder)} && {start}");
+    }
+
+    private static string Shell(string command)
+    {
         if (command.Any(char.IsControl)) throw new InvalidOperationException("An argument has a character that is not allowed.");
         return $"exec \"${{SHELL:-/bin/sh}}\" -lc {Quote(command)}";
     }

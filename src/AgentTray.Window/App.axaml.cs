@@ -19,7 +19,7 @@ public sealed partial class App : Application
         var argument = args.FirstOrDefault() ?? "";
         // The person clicked here, so the window that is already open may come to the front.
         if (OperatingSystem.IsWindows()) _ = AllowSetForegroundWindow(-1);
-        if (!Channel.OnlyWindow(argument, a => Dispatcher.UIThread.Post(() => (Desktop?.MainWindow as MainWindow)?.Wake(a))).GetAwaiter().GetResult()) return 0;
+        if (argument != "--computer" && !Channel.OnlyWindow(argument, a => Dispatcher.UIThread.Post(() => (Desktop?.MainWindow as MainWindow)?.Wake(a))).GetAwaiter().GetResult()) return 0;
         return Build().StartWithClassicDesktopLifetime(args, ShutdownMode.OnMainWindowClose);
     }
 
@@ -39,8 +39,8 @@ public sealed partial class App : Application
             try { state = Task.Run(() => Channel.Send(new() { Command = "state" })).GetAwaiter().GetResult().State; }
             catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException) { /* the window says so */ }
             Texts.Use(state?.Settings.Language ?? "system");
-            UseTheme(state?.Settings.Theme ?? "system");
-            d.MainWindow = new MainWindow(state, d.Args?.FirstOrDefault());
+            UseTheme(state?.Settings.Theme ?? "light");
+            d.MainWindow = d.Args is ["--computer", var host] && Remote.Valid(host) ? new RemoteWindow(host) : new MainWindow(state, d.Args?.FirstOrDefault());
         }
         base.OnFrameworkInitializationCompleted();
     }

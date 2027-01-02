@@ -30,18 +30,18 @@ public sealed class Row(ItemView v) : INotifyPropertyChanged
     private string StatusColor => V.Status switch
     {
         "working" => App.Dark ? "#00BFA5" : "#00796B", "waiting" => App.Dark ? "#FFB300" : "#9A5B00", "error" => App.Dark ? "#FF6E6E" : "#C62828",
-        "idle" => App.Dark ? "#7C9CFF" : "#3D5AFE", _ => App.Dark ? "#A0A0AA" : "#5F5F68",
+        "idle" => App.Dark ? "#A8C7FA" : "#0B57D0", _ => App.Dark ? "#A0A0AA" : "#5F5F68",
     };
     public bool Busy => V.Status == "working";
     public MaterialIconKind Icon => IsAgent ? MaterialIconKind.RobotOutline : V.Host is null ? MaterialIconKind.Console : MaterialIconKind.Server;
-    public IBrush IconBack => Paint(V.Cli switch { "claude" => "#D97757", "codex" => "#10A37F", "opencode" => "#5C6BC0", "grok" => "#546E7A", "qwen" => "#7E57C2", "agy" => "#4285F4", _ => "#78909C" });
+    public IBrush IconBack => Paint(V.Cli switch { "claude" => "#D97757", "codex" => "#10A37F", "opencode" => "#5F6368", "grok" => "#546E7A", "qwen" => "#00838F", "agy" => "#4285F4", _ => "#78909C" });
     public bool IsWindowOpen => V is { CanHide: true, Visible: true } && !IsAgent;
     public MaterialIconKind MainIcon => IsAgent ? MaterialIconKind.Console : Texts.Ended(V.Status) ? MaterialIconKind.Play : IsWindowOpen ? MaterialIconKind.EyeOffOutline : MaterialIconKind.OpenInNew;
     public string MainTip => IsAgent ? Texts.T("Open the conversation in a terminal", "Abrir a conversa num terminal") : Texts.Ended(V.Status) ? Texts.T("Open", "Abrir")
         : IsWindowOpen ? (V.Managed ? Texts.T("Hide the window; it keeps running", "Esconder a janela; continua rodando") : Texts.T("Hide its window, with the other tabs; everything keeps running", "Esconder a janela dele, com as outras abas; tudo continua rodando")) : Texts.T("Show the window", "Mostrar a janela");
     public string AutomationName => $"{V.Name}, {Status}";
 
-    public static string CliLabel(string id) => Cli.All.FirstOrDefault(c => c.Id == id)?.Label ?? id;
+    public static string CliLabel(string id) => id == Cli.Shell ? "Shell" : Cli.All.FirstOrDefault(c => c.Id == id)?.Label ?? id;
     public static IBrush Paint(string color, double opacity = 1) => Color.TryParse(color, out var c) ? new ImmutableSolidColorBrush(c, opacity) : Brushes.Gray;
 }
 
@@ -55,7 +55,7 @@ public sealed record Line(ActivityEntry E)
     public string When => E.At.LocalDateTime.Date == DateTime.Today ? $"{E.At.LocalDateTime:HH:mm}" : $"{E.At.LocalDateTime:dd/MM HH:mm}";
     public string Text => Said(E.Text).Replace("**", "");
     public HorizontalAlignment Side => E.Kind == "in" ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-    public IBrush Back => E.Kind switch { "in" => Row.Paint("#7C4DFF", 0.18), "error" => Row.Paint("#FF5252", 0.18), "out" => Row.Paint("#8A8A94", 0.18), _ => Brushes.Transparent };
+    public IBrush Back => E.Kind switch { "in" => Row.Paint("#1A73E8", 0.18), "error" => Row.Paint("#FF5252", 0.18), "out" => Row.Paint("#8A8A94", 0.18), _ => Brushes.Transparent };
     public double Size => E.Kind is "tool" or "info" ? 11.5 : 13;
 
     /// <summary>A WhatsApp message arrives as JSON for the agent; a person wants to see who said what.</summary>

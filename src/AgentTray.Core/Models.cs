@@ -25,7 +25,7 @@ public sealed class Settings
     public string TerminalPermission { get; set; } = Permissions.Safe;
     /// <summary>The Claude Code terminals that Agent Tray opens ask where the owner last spoke: in a box on the screen, or in writing to the conversation.</summary>
     public bool WrittenQuestions { get; set; } = true;
-    public string Theme { get; set; } = "system";
+    public string Theme { get; set; } = "light";
     public string Language { get; set; } = "system";
     public List<GroupConfig> Groups { get; set; } = [];
     /// <summary>Which agent answers each WhatsApp or Telegram conversation.</summary>
@@ -40,6 +40,14 @@ public sealed class Settings
     public int ReceivedAfter { get; set; } = 60;
     /// <summary>When the summary of the day goes to the conversation of the approvals, as 19:00. Empty: never.</summary>
     public string SummaryAt { get; set; } = "";
+    /// <summary>The web panel starts with Agent Tray. Off, it only starts when someone asks for it.</summary>
+    public bool WebPanel { get; set; }
+    /// <summary>Only on this computer: nothing of it listens on the network.</summary>
+    public int WebPort { get; set; } = 7391;
+    /// <summary>Names by which a proxy of the person, as Tailscale, takes others to the panel. Any other name is refused.</summary>
+    public List<string> WebHosts { get; set; } = [];
+    /// <summary>Other computers with Agent Tray, by their SSH names, whose panel is opened from here.</summary>
+    public List<string> Computers { get; set; } = [];
 }
 
 /// <summary>What Agent Tray says by itself, without a model, to who waits for an answer.</summary>
@@ -98,7 +106,7 @@ public sealed class ConversationView
 public sealed class GroupConfig
 {
     public string Name { get; set; } = "";
-    public string Color { get; set; } = "#7C4DFF";
+    public string Color { get; set; } = "#1A73E8";
     public List<string> Folders { get; set; } = [];
     public BrowserConfig? Browser { get; set; }
 }
@@ -142,6 +150,8 @@ public sealed class SavedSession
     public bool Blank { get; set; }
     /// <summary>Names of the options that are not kept, because they carry a secret or are not known.</summary>
     public List<string>? Omitted { get; set; }
+    /// <summary>What a plain shell runs first. Only Agent Tray writes it, never a request.</summary>
+    public string? Run { get; set; }
 }
 
 /// <summary>What was open, and in which boot of the computer it was seen.</summary>
@@ -409,6 +419,11 @@ public sealed class Response
     public TaskView? Task { get; set; }
     public List<Step>? Steps { get; set; }
     public List<ScheduledTask>? Scheduled { get; set; }
+    public WebView? Web { get; set; }
+    /// <summary>What another program answered, as it came.</summary>
+    public System.Text.Json.JsonElement? Data { get; set; }
+    /// <summary>The process of a terminal.</summary>
+    public int? Pid { get; set; }
     /// <summary>What a terminal shows.</summary>
     public string? Screen { get; set; }
     /// <summary>All of a message.</summary>
@@ -431,6 +446,7 @@ public sealed class Response
 [JsonSerializable(typeof(List<SaidNotice>))]
 [JsonSerializable(typeof(List<WrittenQuestion>))]
 [JsonSerializable(typeof(Dictionary<string, UsageMark>))]
+[JsonSerializable(typeof(List<WebDevice>))]
 public sealed partial class FileJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
@@ -440,4 +456,5 @@ public sealed partial class FileJson : JsonSerializerContext;
 [JsonSerializable(typeof(Step))]
 [JsonSerializable(typeof(Spent))]
 [JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject))]
 public sealed partial class WireJson : JsonSerializerContext;

@@ -132,9 +132,12 @@ public abstract class Cli
     public bool IsTerminal(IReadOnlyList<string> args) => !args.Skip(1).Any(a => Headless.Contains(a.Split('=')[0]));
 
     public static readonly IReadOnlyList<Cli> All = [new Claude(), new Codex(), new OpenCode(), new Grok(), new Qwen(), new Antigravity()];
-    public static Cli Get(string id) => All.FirstOrDefault(c => c.Id == id) ?? throw new ArgumentException($"Unknown CLI: {id}");
+    /// <summary>A terminal without an agent in it. It is not in <see cref="All"/>: it has no model, no account and no conversation.</summary>
+    public const string Shell = "shell";
+    private static readonly Cli Plain = new PlainShell();
+    public static Cli Get(string id) => id == Shell ? Plain : All.FirstOrDefault(c => c.Id == id) ?? throw new ArgumentException($"Unknown CLI: {id}");
 
-    public string? Find() => Programs.Find(Program);
+    public virtual string? Find() => Programs.Find(Program);
 
     protected string Exe => Find() ?? throw new InvalidOperationException($"{Label} was not found in PATH.");
 
@@ -180,6 +183,19 @@ public abstract class Cli
             default:
                 return new(session) { Model = Str(e, "subtype") == "init" ? Str(e, "model") : null };
         }
+    }
+
+    private sealed class PlainShell : Cli
+    {
+        public override string Id => Shell;
+        public override string Label => "Shell";
+        protected override string[] Headless => [];
+        public override string? Find() => Environment.GetEnvironmentVariable("SHELL") is { Length: > 0 } s && Path.IsPathFullyQualified(s) && File.Exists(s) ? s : Programs.Find("bash") ?? "/bin/sh";
+        public override RunCommand Run(AgentConfig a, string prompt, string? sessionId) => throw new ArgumentException("An agent needs a coding CLI, and not a shell.");
+        public override List<string> Open(string? sessionId, bool resumeLast, string? model, string permission, bool fork = false) => ["-l"];
+        public override (List<string> Args, Dictionary<string, string> Environment) Exactly(string permission) =>
+            permission == Permissions.Full ? Only() : throw new ArgumentException("A shell has no limits, so it can only be opened with the permission full.");
+        public override RunEvent Read(JsonElement line) => default;
     }
 
     private sealed class Claude : Cli

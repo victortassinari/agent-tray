@@ -1,18 +1,18 @@
 <Application x:Class="AgentTray.Window.App" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mi="using:Material.Icons.Avalonia" Name="Agent Tray">
   <Application.Resources>
-    <!-- Material 3 surfaces with a hint of the brand color; on dark the purple is lighter, to be read as text. -->
+    <!-- Neutral surfaces, with blue only for what can be pressed or is chosen. The web panel has the same colors, in app.css. -->
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="Page" Color="#141218" /><SolidColorBrush x:Key="Card" Color="#221F29" /><SolidColorBrush x:Key="Ink" Color="#E9E3EE" />
-          <SolidColorBrush x:Key="Quiet" Color="#B3ADBA" /><SolidColorBrush x:Key="Brand" Color="#B69DFF" /><SolidColorBrush x:Key="OnBrand" Color="#22124F" />
-          <SolidColorBrush x:Key="Line" Color="#6F6979" /><SolidColorBrush x:Key="Danger" Color="#FF8A80" /><SolidColorBrush x:Key="Toast" Color="#E9E3EE" /><SolidColorBrush x:Key="OnToast" Color="#1D1B20" />
+          <SolidColorBrush x:Key="Page" Color="#131314" /><SolidColorBrush x:Key="Card" Color="#1E1F20" /><SolidColorBrush x:Key="Ink" Color="#E3E3E3" />
+          <SolidColorBrush x:Key="Quiet" Color="#B0B5B2" /><SolidColorBrush x:Key="Brand" Color="#A8C7FA" /><SolidColorBrush x:Key="OnBrand" Color="#062E6F" />
+          <SolidColorBrush x:Key="Line" Color="#8E918F" /><SolidColorBrush x:Key="Danger" Color="#F2B8B5" /><SolidColorBrush x:Key="Toast" Color="#E3E3E3" /><SolidColorBrush x:Key="OnToast" Color="#1F1F1F" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="Page" Color="#F7F4FC" /><SolidColorBrush x:Key="Card" Color="#FFFFFF" /><SolidColorBrush x:Key="Ink" Color="#1D1B20" />
-          <SolidColorBrush x:Key="Quiet" Color="#5F5A66" /><SolidColorBrush x:Key="Brand" Color="#6A3DE8" /><SolidColorBrush x:Key="OnBrand" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="Line" Color="#8B8593" /><SolidColorBrush x:Key="Danger" Color="#C62828" /><SolidColorBrush x:Key="Toast" Color="#322F37" /><SolidColorBrush x:Key="OnToast" Color="#F5EFF7" />
+          <SolidColorBrush x:Key="Page" Color="#F8F9FA" /><SolidColorBrush x:Key="Card" Color="#FFFFFF" /><SolidColorBrush x:Key="Ink" Color="#1F1F1F" />
+          <SolidColorBrush x:Key="Quiet" Color="#5F6368" /><SolidColorBrush x:Key="Brand" Color="#0B57D0" /><SolidColorBrush x:Key="OnBrand" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="Line" Color="#747775" /><SolidColorBrush x:Key="Danger" Color="#B3261E" /><SolidColorBrush x:Key="Toast" Color="#303030" /><SolidColorBrush x:Key="OnToast" Color="#F2F2F2" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
       <CornerRadius x:Key="ControlCornerRadius">10</CornerRadius>
@@ -24,8 +24,8 @@
   <Application.Styles>
     <FluentTheme>
       <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#B69DFF" RegionColor="#141218" />
-        <ColorPaletteResources x:Key="Light" Accent="#6A3DE8" RegionColor="#F7F4FC" />
+        <ColorPaletteResources x:Key="Dark" Accent="#A8C7FA" RegionColor="#131314" />
+        <ColorPaletteResources x:Key="Light" Accent="#0B57D0" RegionColor="#F8F9FA" />
       </FluentTheme.Palettes>
     </FluentTheme>
     <mi:MaterialIconStyles />

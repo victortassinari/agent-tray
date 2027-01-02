@@ -397,7 +397,7 @@ public sealed class RoutesDialog : FormDialog
 
 public sealed class GroupDialog : FormDialog
 {
-    private static readonly string[] Colors = ["#7C4DFF", "#2979FF", "#00B0FF", "#00BFA5", "#43A047", "#FFB300", "#FB8C00", "#F4511E", "#EC407A", "#78909C"];
+    private static readonly string[] Colors = ["#1A73E8", "#2979FF", "#00B0FF", "#00BFA5", "#43A047", "#FFB300", "#FB8C00", "#F4511E", "#EC407A", "#78909C"];
     private readonly GroupConfig? _old;
     private readonly TextBox _name, _folders;
     private readonly ListBox _color;

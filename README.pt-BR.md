@@ -6,7 +6,7 @@ Um ícone ao lado do relógio para todos os seus agentes de código, no Windows,
 Codex, opencode, Grok, Antigravity e Qwen Code, esconde sem parar, traz cada um de volta para a própria conversa depois de reiniciar e dá a você uma pasta
 de agentes pessoais, que só gastam tokens quando alguém fala com eles.
 
-![Agent Tray com dois agentes e quatro terminais, em grupos](docs/images/window-dark.png)
+![Agent Tray com dois agentes e quatro terminais, em grupos](docs/images/window.png)
 
 ## O que faz
 
@@ -16,7 +16,9 @@ de agentes pessoais, que só gastam tokens quando alguém fala com eles.
   tinham trabalho em andamento são mandados continuar, e você fica sabendo como foi.
 - **Economiza memória.** Um terminal sem uso hiberna, e uma mensagem ou um clique traz de volta de onde parou. Nunca com algo rodando nele.
 - **Várias contas, se você quiser.** Com o [claude-swap](https://github.com/realiti4/claude-swap), cada terminal ou agente tem a sua conta e volta nela.
-- **Outros computadores.** Um terminal pode rodar num servidor, por SSH, com o agente instalado lá.
+- **No navegador.** O [painel web](docs/web-panel.md) tem tudo, inclusive os terminais, e funciona no celular. Ele só escuta no próprio computador.
+- **Servidores sem tela.** Instale num VPS e controle pela janela do seu computador, por SSH: nada é aberto para a internet.
+- **Outros computadores.** Um terminal também pode rodar num servidor, por SSH, com o agente instalado lá.
 - **Agentes.** Cada agente é uma pasta com regras, skills, modelo e permissões próprias. Enquanto espera, não há processo: um pedido o acorda, ele retoma
   a conversa, responde e volta a dormir.
 - **WhatsApp e Telegram.** Com o [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), você escolhe qual agente, ou qual
@@ -38,7 +40,7 @@ de agentes pessoais, que só gastam tokens quando alguém fala com eles.
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-**macOS 12 ou mais novo, e Linux.** No macOS não precisa de mais nada; no Linux, do `tmux`.
+**macOS 12 ou mais novo, e Linux.** No macOS não precisa de mais nada; no Linux, o `tmux` e o ICU são instalados junto, se faltarem.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/victortassinari/agent-tray/main/scripts/install.sh | bash
@@ -57,9 +59,11 @@ permita que o Agent Tray controle o Terminal: é assim que ele abre, esconde e m
 | retomar uma conversa antiga | Adicionar, Retomar uma conversa antiga | `atray recent` |
 | criar um agente e o grupo dele no WhatsApp | Adicionar, Novo agente | `atray new-agent Casa --new-group "Casa"` |
 | escolher quem responde uma conversa | Conversas | `atray route <conta> <conversa> <agente>` |
+| ver no navegador | No navegador | `atray web` |
+| controlar um servidor sem tela | Computadores | `atray connect <nome no SSH>` |
 | escolher o modelo padrão de um CLI | Configurações | `atray settings model <cli> <modelo>` |
 
-`atray help` mostra o resto. A documentação completa está em inglês: [agentes](docs/creating-agents.md), [um agente que comanda outros](docs/orchestrating.md), [WhatsApp e Telegram](docs/whatsapp.md) e
+`atray help` mostra o resto. A documentação completa está em inglês: [painel web e servidores](docs/web-panel.md), [agentes](docs/creating-agents.md), [um agente que comanda outros](docs/orchestrating.md), [WhatsApp e Telegram](docs/whatsapp.md) e
 [como funciona em cada sistema](docs/reference.md).
 
 [MIT](LICENSE). O Agent Tray não é afiliado aos fabricantes dos agentes que abre.

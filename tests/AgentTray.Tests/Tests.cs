@@ -159,8 +159,8 @@ public sealed class NativeTests
         using var p = Process.Start(s)!;
         try
         {
-            var d = Desktop.Current.Details(p.Id);
-            for (var i = 0; d is null && i < 20; i++) { Thread.Sleep(50); d = Desktop.Current.Details(p.Id); }
+            var d = Desktop.Current.Details(p.Id); // just born, its variables may not be in their place yet
+            for (var i = 0; d?.TrayId is null && i < 100; i++) { Thread.Sleep(50); d = Desktop.Current.Details(p.Id); }
             Assert.Equal("abc123", d!.TrayId);
             Assert.Contains(args[^1], d.Args);
             Assert.EndsWith(folder, d.Folder, StringComparison.OrdinalIgnoreCase); // on macOS it is a link inside /private

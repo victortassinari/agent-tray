@@ -6,7 +6,7 @@ One icon next to the clock for all your coding agents, on Windows, macOS and Lin
 Grok, Antigravity and Qwen Code at hand, hides them without stopping them, brings each one back to its own conversation after a restart, and gives you a
 folder of personal agents that only spend tokens when someone talks to them.
 
-![Agent Tray showing two agents and four terminals, in groups](docs/images/window-dark.png)
+![Agent Tray showing two agents and four terminals, in groups](docs/images/window.png)
 
 ## What it does
 
@@ -16,7 +16,9 @@ folder of personal agents that only spend tokens when someone talks to them.
   work going on are told to go on, and you hear how it went.
 - **Saves memory.** A terminal without use hibernates, and a message or a click brings it back where it was. Never with something running in it.
 - **Several accounts, if you want.** With [claude-swap](https://github.com/realiti4/claude-swap), each terminal or agent has its account and returns to it. Codex has [accounts](docs/reference.md#accounts) too.
-- **Other computers.** A terminal can run on a server through SSH, with the agent that is installed there.
+- **In the browser.** The [web panel](docs/web-panel.md) has everything, terminals included, also on a phone. It listens only on the computer itself.
+- **Servers without a screen.** Install it on a VPS and control it from the window of your computer, by SSH: nothing is opened to the internet.
+- **Other computers.** A terminal can also run on a server through SSH, with the agent that is installed there.
 - **Agents.** Each agent is a folder with its own rules, skills, model and permissions. It has no process while it waits: a request wakes it up, it
   resumes its conversation, answers and goes back to sleep.
 - **WhatsApp and Telegram.** With [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), you choose which agent, or which
@@ -41,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 The same command updates it: run it in a terminal that you opened yourself, since Agent Tray does not end when an agent asks. If it fails on the way, the version you
 had stays.
 
-**macOS 12 or later, and Linux.** Nothing else is needed on macOS; Linux needs `tmux`.
+**macOS 12 or later, and Linux.** Nothing else is needed on macOS; on Linux, `tmux` and ICU are installed with it if they are missing.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/victortassinari/agent-tray/main/scripts/install.sh | bash
@@ -66,11 +68,13 @@ agents and settings stay.
 | choose who answers a conversation | Conversations | `atray route <account> <conversation> <agent>` |
 | see what is left of each account | Quotas | `atray quotas` |
 | see what each agent, terminal, model and account spent, and how fast each model is | | `atray stats --by cli,model` |
+| see it in a browser | In the browser | `atray web` |
+| control a server without a screen | Computers | `atray connect <SSH name>` |
 | choose the default model of a CLI | Settings | `atray settings model <cli> <model>` |
 
 `atray help` lists the rest, and `--json` makes the answers easy to read for a program or an agent.
 
-More: [agents](docs/creating-agents.md), [an agent that leads others](docs/orchestrating.md), [WhatsApp and Telegram](docs/whatsapp.md), [how it works on each system](docs/reference.md).
+More: [web panel and servers](docs/web-panel.md), [agents](docs/creating-agents.md), [an agent that leads others](docs/orchestrating.md), [WhatsApp and Telegram](docs/whatsapp.md), [how it works on each system](docs/reference.md).
 
 ## Which agents work
 
@@ -89,7 +93,8 @@ More: [agents](docs/creating-agents.md), [an agent that leads others](docs/orche
 | Trust new folders without asking (off by default) | yes | no | yes |
 | Approve what a terminal asks by message (off by default) | yes | only warns | yes |
 | Hide a browser | yes | yes | no |
-| Without a screen, on a server | no | no | yes, with `atray attach` |
+| Without a screen, on a server | no | no | yes, with the [web panel](docs/web-panel.md) or `atray attach` |
+| Plain shell in the panel | no | no | yes |
 
 ## Contributing
 

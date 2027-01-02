@@ -18,6 +18,8 @@ public sealed class Store
         Folder = folder ?? Environment.GetEnvironmentVariable("AGENT_TRAY_HOME")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentTray");
         Directory.CreateDirectory(Folder);
+        // What is here is of this person only, whatever the system gives to new files.
+        if (!OperatingSystem.IsWindows()) try { File.SetUnixFileMode(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         Trail = new(this);
         Usage = new(this);
     }
@@ -60,7 +62,7 @@ public sealed class Store
     /// On Windows, a file that an antivirus, a backup or an editor is reading cannot be replaced at that moment: it tries again for up to a second, no more,
     /// because whoever writes holds a lock. If it does not work, the file is as it was, and the caller hears about it.
     /// </summary>
-    public static void WriteText(string path, string text)
+    public static void WriteText(string path, string text, UnixFileMode? mode = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var (temp, made, tries) = (path + ".tmp", false, 1);
@@ -75,7 +77,9 @@ public sealed class Store
         {
             Insist(() =>
             {
-                using var f = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+                var how = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+                if (mode is not null && !OperatingSystem.IsWindows()) { how.UnixCreateMode = mode; File.Delete(temp); }
+                using var f = new FileStream(temp, how);
                 made = true;
                 f.Write(new UTF8Encoding(false).GetBytes(text));
                 f.Flush(true);
