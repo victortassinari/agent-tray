@@ -213,7 +213,9 @@ public sealed class WindowTests
         var ended = w.Dialog(d);
         d.Send = r =>
         {
-            if (r.Command == "settings") s.Settings = r.Settings!;
+            Assert.Equal("accounts", r.Command);
+            var at = s.Settings.CopyBetween!.FindIndex(g => g.Name == r.Id);
+            if (r.Flag) s.Settings.CopyBetween.RemoveAt(at); else if (r.Trust is { } made) s.Settings.CopyBetween[at] = made;
             return Task.FromResult(new Response { State = s, Accounts = new()
             {
                 Groups = s.Settings.CopyBetween!, May = true, Known = new() { ["ann@work.example"] = "Work", ["bob@work.example"] = "Work", ["me@home.example"] = "", ["z@bank.example"] = "Bank" },

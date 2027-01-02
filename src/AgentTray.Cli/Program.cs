@@ -464,12 +464,10 @@ try
             var (name, its) = (args[1], args.Skip(2).Where(a => !a.StartsWith("--")).ToList());
             var what = args.Skip(2).Where(a => a.StartsWith("--")).ToList();
             if (name.StartsWith("--") || what.Count + (its.Count > 0 ? 1 : 0) != 1 || what.Contains("--log")) throw new ArgumentException("Use: atray accounts <group> <e-mail or @domain>..., or one of --on, --off and --remove after the name");
-            var s = (await State()).Settings;
-            var old = s.CopyBetween?.FirstOrDefault(g => g.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            var old = (await Ask(new() { Command = "accounts" })).Accounts?.Groups.FirstOrDefault(g => g.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (its.Count == 0 && old is null) throw new ArgumentException($"There is no group of accounts called {name}. See: atray accounts");
-            s.CopyBetween = what.Contains("--remove") ? [.. s.CopyBetween!.Where(g => g != old)]
-                : AccountGroup.With(s.CopyBetween, new() { Name = old?.Name ?? name, Accounts = its.Count > 0 ? its : old!.Accounts, Off = what.Count > 0 ? what[0] == "--off" : old?.Off == true });
-            return Print(await Ask(new() { Command = "settings", Settings = s }));
+            return Print(await Ask(what.Contains("--remove") ? new() { Command = "accounts", Id = old!.Name, Flag = true }
+                : new() { Command = "accounts", Id = old?.Name, Trust = new() { Name = old?.Name ?? name, Accounts = its.Count > 0 ? its : old!.Accounts, Off = what.Count > 0 ? what[0] == "--off" : old?.Off == true } }));
         }
         case "walls":
         {

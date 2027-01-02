@@ -192,8 +192,8 @@ atray accounts --log                                    # what was copied withou
 - What the screen says has to be what Claude Code keeps on disk: whose the conversation is, in its record, and which account is signed in. If it was of more than one account, all of them have to be in the
   group. With anything else on the screen, as an API key, an expired login or a warning of the organization, or in any doubt, you are asked.
 - It answers that one time, and never takes "don't ask again". The record says when, which terminal, and from which account to which.
-- Only you change it: an agent or a terminal is refused, whatever its permission. In the web panel, it takes a browser that came in with a code given to you, and not to an agent: open the panel from the
-  window of Agent Tray, or with `atray web` in a terminal of yours. A browser that came in before version 0.17 only sees the groups, until it comes in again. As the rules between groups, it is not a wall
+- Only you change it: an agent or a terminal of Agent Tray is refused, whatever its permission, and so is, on Linux, a plain shell opened by it, where an agent may type. In the web panel, it takes a browser that came in with a code given to you, and not to an agent: open the panel from the
+  window of Agent Tray, or with `atray web` in a terminal of yours, outside Agent Tray. A browser that came in before version 0.17 only sees the groups, until it comes in again. As the rules between groups, it is not a wall
   of the system: a program that runs as you, away from the terminal that started it, can ask as you do, or write your files.
 
 ### What is left of each one

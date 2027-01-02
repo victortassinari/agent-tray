@@ -417,9 +417,11 @@ public sealed class Request
     /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
     public string? FromAgent { get; set; }
     public string? FromTerminal { get; set; }
+    /// <summary>A group of accounts, made or changed. The name it had goes in the id, and the flag removes it.</summary>
+    public AccountGroup? Trust { get; set; }
     /// <summary>The key of the browser that asks, put there by the web panel.</summary>
     public string? Device { get; set; }
-    /// <summary>It is the person: nobody else is behind it, nor a browser that came in with a code of an agent. Agent Tray finds it out, and nobody says it.</summary>
+    /// <summary>It is the person: nobody else is behind it, nor a browser that came in with a code of an agent. Agent Tray finds it out when that matters, and nobody says it.</summary>
     [JsonIgnore] internal bool Owner { get; set; }
 }
 

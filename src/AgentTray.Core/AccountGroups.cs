@@ -38,15 +38,6 @@ public sealed partial class AccountGroup
         return [.. groups.Where(g => g.Accounts.Count > 0)];
     }
 
-    /// <summary>These groups with this one in them, in the place of the one that had its name, or the old name of it.</summary>
-    public static List<AccountGroup> With(IEnumerable<AccountGroup>? all, AccountGroup made, string? old = null)
-    {
-        var list = (all ?? []).ToList();
-        var at = list.FindIndex(g => g.Name.Equals(old ?? made.Name, StringComparison.OrdinalIgnoreCase));
-        if (at < 0) list.Add(made); else list[at] = made;
-        return list;
-    }
-
     /// <summary>The group of an e-mail: the one that names it, or else the one of its domain, which is the whole of it.</summary>
     internal static AccountGroup? Of(string email, IReadOnlyList<AccountGroup> groups)
     {

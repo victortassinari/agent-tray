@@ -54,35 +54,23 @@ public sealed class AccountsDialog : FormDialog
         (_name.Text, _accounts.Text) = (g?.Name ?? "", string.Join('\n', g?.Accounts ?? []));
     }
 
-    /// <summary>Over the groups that there are now: something else may have changed them.</summary>
-    private async Task<Request> With(Func<List<AccountGroup>, List<AccountGroup>> change)
+    protected internal override Task<(Request, string)> Build()
     {
-        var x = (await Send(new() { Command = "state" })).State!.Settings;
-        x.CopyBetween = change(x.CopyBetween ?? []);
-        return new() { Command = "settings", Settings = x };
-    }
-
-    protected internal override async Task<(Request, string)> Build()
-    {
-        var made = new AccountGroup { Name = (_name.Text ?? "").Trim(), Accounts = [.. (_accounts.Text ?? "").Split(['\n', '\r', ',', ';', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)] };
+        var made = new AccountGroup { Name = (_name.Text ?? "").Trim(), Accounts = [.. (_accounts.Text ?? "").Split(['\n', '\r', ',', ';', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)], Off = _all.Groups.FirstOrDefault(g => g.Name == _old)?.Off == true };
         if (made.Name.Length == 0) throw new ArgumentException(Texts.T("The group needs a name.", "Falta o nome do grupo."));
         if (made.Accounts.Count == 0) throw new ArgumentException(Texts.T("The group needs an account.", "Falta uma conta no grupo."));
-        var old = _old;
-        return (await With(all =>
-        {
-            if (old is null && all.Any(g => g.Name.Equals(made.Name, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException(Texts.T("There is a group with this name: change that one.", "Já existe um grupo com esse nome: mude aquele."));
-            made.Off = all.FirstOrDefault(g => g.Name == old)?.Off == true;
-            return AccountGroup.With(all, made, old);
-        }), "");
+        return Task.FromResult((new Request { Command = "accounts", Id = _old, Trust = made }, ""));
     }
 
     protected override bool Shows(Response a) { Edit(null); _ = Load(); return true; }
 
-    private async Task Do(Func<List<AccountGroup>, List<AccountGroup>> change)
+    private async Task Do(Request change)
     {
-        try { if (await Send(await With(change)) is { Ok: false, Error: { } why }) Fail(why); }
-        catch (Exception e) when (e is TimeoutException or IOException) { Fail(Texts.T("Agent Tray is not running.", "O Agent Tray não está ligado.")); }
+        string? why;
+        try { why = (await Send(change)).Error; } catch (Exception e) when (e is TimeoutException or IOException) { why = Texts.T("Agent Tray is not running.", "O Agent Tray não está ligado."); }
+        Clear();
         await Load();
+        if (why is not null) Fail(why);
     }
 
     private static TextBlock Quiet(string text) => new() { Text = text, Classes = { "quiet" }, TextTrimming = TextTrimming.None, TextWrapping = TextWrapping.Wrap };
@@ -123,14 +111,14 @@ public sealed class AccountsDialog : FormDialog
         }
         var on = new ToggleSwitch { IsChecked = !g.Off, OnContent = "", OffContent = "", Margin = new(8, 0, 0, 0) };
         AutomationProperties.SetName(on, $"{Texts.T("On", "Ligado")}: {g.Name}");
-        on.IsCheckedChanged += async (_, _) => { var off = on.IsChecked != true; await Do(all => { foreach (var x in all.Where(x => x.Name == g.Name)) x.Off = off; return all; }); };
+        on.IsCheckedChanged += async (_, _) => await Do(new() { Command = "accounts", Id = g.Name, Trust = new() { Name = g.Name, Accounts = g.Accounts, Off = on.IsChecked != true } });
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top,
             Children =
             {
                 on, Small(MaterialIconKind.PencilOutline, Texts.T("Change", "Mudar"), () => { Edit(g); _name.BringIntoView(); _accounts.Focus(); }),
-                Small(MaterialIconKind.TrashCanOutline, Texts.T("Remove", "Remover"), async () => { if (_old == g.Name) Edit(null); await Do(all => [.. all.Where(x => x.Name != g.Name)]); }),
+                Small(MaterialIconKind.TrashCanOutline, Texts.T("Remove", "Remover"), async () => { if (_old == g.Name) Edit(null); await Do(new() { Command = "accounts", Id = g.Name, Flag = true }); }),
             },
         };
         DockPanel.SetDock(right, Dock.Right);

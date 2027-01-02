@@ -72,10 +72,7 @@ def panel():
     assert post("/api/do", {"command": "state"}, key, "http://evil.example")[0] == 403
     assert len(post("/api/do", {"command": "state"}, key)[1]["state"]["items"]) >= 2
     # The code was asked for by the person, in a terminal of theirs: this browser may change what only they change.
-    groups = [{"name": "Work", "accounts": ["@work.example"], "off": True}]
-    settings = post("/api/do", {"command": "state"}, key)[1]["state"]["settings"]
-    assert post("/api/do", {"command": "settings", "settings": {**settings, "copyBetween": groups}}, key)[1]["ok"]
-    seen = post("/api/do", {"command": "accounts"}, key)[1]["accounts"]
+    seen = post("/api/do", {"command": "accounts", "trust": {"name": "Work", "accounts": ["@work.example"], "off": True}}, key)[1]["accounts"]
     assert seen["may"] and seen["groups"][0]["off"], seen
     assert atray("accounts", "work", "--on")["ok"] and not atray("accounts")["accounts"]["groups"][0].get("off")
     atray("accounts", "Work", "--remove")
@@ -84,6 +81,12 @@ def panel():
         assert "127.0.0.1" in listening and "0.0.0.0:" + str(web["port"]) not in listening and "[::]" not in listening.split()[3], listening
         shell = atray("open", str(shop), "--name", "plain", "--cli", "shell")["id"]
         until("a plain shell opens", lambda: shell in terminals())
+        # An agent may type in this shell, so what runs in it is not the person.
+        said = base / "said.json"
+        server = next(pathlib.Path(f"/tmp/tmux-{os.getuid()}").glob("agent-tray-*")).name
+        subprocess.run(["tmux", "-L", server, "send-keys", "-t", shell, f"'{app / 'atray'}' accounts Evil @evil.example --json > '{said}' 2>&1", "Enter"], check=True)
+        until("the shell is refused", lambda: said.exists() and "Only the owner" in said.read_text(), 30)
+        assert not atray("accounts")["accounts"]["groups"]
         atray("close", shell)
     atray("web", "revoke", "all")
     until("who was taken away does not come back", lambda: post("/api/do", {"command": "state"}, key)[0] == 401, 20)
