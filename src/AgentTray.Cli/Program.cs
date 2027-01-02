@@ -443,16 +443,31 @@ try
             return 0;
         case "accounts":
         {
-            var s = (await State()).Settings;
-            if (args.Length == 1) return Print(new() { State = new() { Settings = s } }, () => Console.WriteLine(s.CopyBetween is { Count: > 0 } all ? string.Join('\n', all) : "No groups, or none that you may see. Without one, you are always asked before a conversation goes on in another account."));
-            Known(1, "--remove");
-            var its = args.Skip(2).Where(a => a != "--remove").ToList();
-            var gone = args.Contains("--remove");
-            if (gone ? its.Count > 0 : its.Count == 0) throw new ArgumentException("Use: atray accounts <group> <e-mail or @domain>..., or atray accounts <group> --remove");
-            s.CopyBetween ??= [];
-            if (s.CopyBetween.RemoveAll(g => g.Name.Equals(args[1], StringComparison.OrdinalIgnoreCase)) == 0 && gone) throw new ArgumentException($"There is no group of accounts called {args[1]}. See: atray accounts");
-            if (!gone) s.CopyBetween.Add(new() { Name = args[1], Accounts = its });
-            return Print(await Ask(new() { Command = "settings", Settings = s }));
+            Known(1, "--remove", "--on", "--off", "--log");
+            if (args.Length == 1 || args[1] == "--log")
+            {
+                var r = await Ask(new() { Command = "accounts" });
+                return Print(r, () =>
+                {
+                    if (r.Accounts is not { } a) return;
+                    foreach (var c in args.Length == 1 ? [] : a.Copied) Console.WriteLine($"{c.At.LocalDateTime:yyyy-MM-dd HH:mm}  {c.From} -> {c.To}  ({c.Group})  {c.Terminal} {c.Name}");
+                    if (args.Length > 1) { if (a.Copied.Count == 0) Console.WriteLine("Nothing was copied without asking."); return; }
+                    if (a.Groups.Count == 0) Console.WriteLine("No groups: you are always asked before a conversation goes on in another account. See: atray help accounts");
+                    foreach (var g in a.Groups)
+                    {
+                        Console.WriteLine($"{g}{(g.Off ? "  [off]" : "")}");
+                        foreach (var k in a.Known.Where(k => k.Value == g.Name)) Console.WriteLine($"    {k.Key}");
+                    }
+                    if (a.Known.Where(k => k.Value.Length == 0).Select(k => k.Key).ToList() is { Count: > 0 } none) Console.WriteLine($"In no group, always asked:\n    {string.Join("\n    ", none)}");
+                });
+            }
+            var (name, its) = (args[1], args.Skip(2).Where(a => !a.StartsWith("--")).ToList());
+            var what = args.Skip(2).Where(a => a.StartsWith("--")).ToList();
+            if (name.StartsWith("--") || what.Count + (its.Count > 0 ? 1 : 0) != 1 || what.Contains("--log")) throw new ArgumentException("Use: atray accounts <group> <e-mail or @domain>..., or one of --on, --off and --remove after the name");
+            var old = (await Ask(new() { Command = "accounts" })).Accounts?.Groups.FirstOrDefault(g => g.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (its.Count == 0 && old is null) throw new ArgumentException($"There is no group of accounts called {name}. See: atray accounts");
+            return Print(await Ask(what.Count > 0 ? new() { Command = "accounts", Id = old!.Name, Flag = what[0] == "--remove", Text = what[0][2..] }
+                : new() { Command = "accounts", Id = old?.Name, Trust = new() { Name = old?.Name ?? name, Accounts = its } }));
         }
         case "walls":
         {

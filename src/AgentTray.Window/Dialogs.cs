@@ -67,6 +67,7 @@ public abstract class FormDialog : UserControl
         finally { _ok.IsEnabled = true; }
     }
 
+    protected void Clear() => _error.IsVisible = false;
     protected void Fail(string text) { _error.Text = text; _error.IsVisible = true; }
 
     // ---------------------------------------------------------------- fields
@@ -547,7 +548,7 @@ public sealed class QuotasDialog : FormDialog
 public sealed class SettingsDialog : FormDialog
 {
     private readonly CheckBox _windows, _restore, _hidden, _continue, _rest, _new, _trust, _written, _received;
-    private readonly TextBox _agents, _courier, _accounts;
+    private readonly TextBox _agents, _courier;
     private readonly ComboBox _theme, _language, _permission;
     private readonly Dictionary<string, ComboBox> _models = [];
 
@@ -573,9 +574,6 @@ public sealed class SettingsDialog : FormDialog
         _courier = FolderField(Texts.T("whatsapp-agent-courier folder (optional)", "Pasta do whatsapp-agent-courier (opcional)"), x.CourierFolder);
         _received = Check(Texts.T("Tell who writes that the message arrived", "Avisar quem escreve que a mensagem chegou"), x.ReceivedAfter > 0);
         Note(Texts.T("In WhatsApp and Telegram: at once when the agent or the terminal is busy, or after a minute without an answer. Once for each queue, and it uses no model.", "No WhatsApp e no Telegram: na hora, se o agente ou o terminal estiver ocupado, ou depois de um minuto sem resposta. Uma vez por fila, e não gasta modelo."));
-        _accounts = Text(Texts.T("Accounts of Claude that share conversations", "Contas do Claude que compartilham conversas"), string.Join('\n', x.CopyBetween ?? []),
-            Texts.T("One group in each line, as Work: me@example.com, @example.org. Inside a group, a conversation goes on in the other account without asking you. In any other case you are asked. Empty: always asks.",
-                "Um grupo por linha, como Trabalho: eu@exemplo.com, @exemplo.org. Dentro de um grupo, a conversa continua na outra conta sem perguntar. Em qualquer outro caso, você é perguntado. Vazio: pergunta sempre."), true);
         Heading(Texts.T("Default models", "Modelos padrão"));
         Note(Texts.T("For agents and new terminals that do not choose one.", "Para agentes e terminais novos que não escolhem um."));
         foreach (var c in State.Clis)
@@ -596,7 +594,6 @@ public sealed class SettingsDialog : FormDialog
         x.ContinueWork = _continue.IsChecked == true;
         x.TerminalPermission = ValueOf(_permission);
         x.WrittenQuestions = _written.IsChecked == true;
-        x.CopyBetween = AccountGroup.Read(_accounts.Text ?? "");
         (x.OpenHidden, x.TrustFolders) = (_new.IsChecked == true, _trust.IsChecked == true);
         (x.AgentsFolder, x.CourierFolder) = (_agents.Text!.Trim(), _courier.Text!.Trim());
         // A time chosen in the command line stays.

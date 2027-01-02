@@ -63,3 +63,12 @@ any more: `atray schedule --off <id>`.
 
 Permission, `--grant`, the rules between groups (`atray walls`), the accounts that share conversations (`atray accounts`), the web panel and the settings are of the owner. If something is refused, say what you needed and why, and do not go around it: not by another agent,
 nor by editing the files of Agent Tray.
+
+Accounts that share conversations: opened in another account, a conversation makes Claude Code ask whether to copy it. Between accounts of the same group Agent Tray answers yes by itself; otherwise the owner
+is asked. You may look and explain (`atray accounts`, `atray accounts --log`, with permission `auto` or more). To change it, give the owner the command, or say where it is: **Accounts of Claude** in the
+window, Settings in the web panel. For example:
+
+```bash
+atray accounts Company "@example.org" ann@example.net   # makes the group, or changes all that is in it: a whole domain, and one account
+atray accounts Company --off                            # asks again; --on, --remove
+```

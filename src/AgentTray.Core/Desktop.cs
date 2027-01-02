@@ -101,6 +101,8 @@ public abstract class Desktop
     }
     /// <summary>A terminal starts without a window, which comes with <see cref="Show"/>.</summary>
     public virtual bool OpensHidden => false;
+    /// <summary>The process that every terminal opened here runs under, where there is one. 0 when there is none, and null when it is not known.</summary>
+    public virtual int? TerminalServer() => 0;
     /// <summary>Whether this argument reaches the program as it is, on the way that <see cref="OpenTerminal"/> takes.</summary>
     public virtual bool Fits(string exe, string argument) => true;
     /// <summary>How to see a terminal inside the one where the person already is, or null where that does not exist.</summary>

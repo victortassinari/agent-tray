@@ -91,6 +91,7 @@ public sealed partial class Hub : IDisposable
         _hibernation = NewHibernation();
         _copies = new(store)
         {
+            NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
             Groups = () => _settings.CopyBetween, Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
             Facts = l => AccountFacts.Read(l.SessionId is { Length: > 0 } id && Conversations.IsId(id) ? _answers.ClaudeFiles(id, l.ConfigFolder) : [], l.ConfigFolder),
@@ -1051,12 +1052,12 @@ public sealed partial class Hub : IDisposable
         try
         {
             var by = CallerOf(r, caller);
-            if (by is null && caller > 0 && caller == PanelPid && r is { Command: "settings", Settings: { } sent }) KeepAccounts(sent);
+            r.Owner = r.Command is "accounts" or "web-code" or "web-start" && by is null && IsOwner(r, caller);
             if (by is not null) Wall(by, r); // first: what it may not see is not there, whatever permission it has
             if (by is not null && !Free(r.Command)) Allow(by, r);
             var response = await Do(r, by);
             if (by is not null) response = Shown(by, r, response);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "scheduled" or "task" or "peek" or "message" or "web" or "web-check" or "web-code" or "courier" or "reach")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "scheduled" or "task" or "peek" or "message" or "web" or "accounts" or "web-check" or "web-code" or "courier" or "reach")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -1322,7 +1323,6 @@ public sealed partial class Hub : IDisposable
                     if ((_settings.Approvals?.Account, _settings.Approvals?.Conversation) != (place.Account, place.Conversation) && !(await new Courier(n2.CourierFolder, _store).Conversations()).Any(c => c.Account == place.Account && c.Alias == place.Conversation))
                         throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
                 }
-                if (n2.CopyBetween is { } copies) n2.CopyBetween = AccountGroup.Clean(copies);
                 n2.TerminalPermission = Permissions.Clean(n2.TerminalPermission);
                 n2.SummaryAt = n2.SummaryAt.Length == 0 ? "" : Agenda.Time(n2.SummaryAt) ?? throw new ArgumentException("The time of the summary is as 19:00.");
                 if (n2.SummaryAt.Length > 0 && n2.SummaryAt != _settings.SummaryAt && n2.Approvals is not { Conversation.Length: > 0 }) throw new ArgumentException("First choose the conversation of the approvals: the summary goes there.");
@@ -1340,8 +1340,9 @@ public sealed partial class Hub : IDisposable
                     var (was, to) = r.Text is { Length: > 0 } o && r.Id is { Length: > 0 } i && o != i ? (Walls.Group + o, Walls.Group + i) : ("", "");
                     // What an agent was not shown is still there.
                     if (by is not null && Walled) (n2.Groups, n2.Routes) = (_settings.Groups, _settings.Routes);
-                    // Who says nothing about the accounts or the walls leaves them as they are.
-                    n2.CopyBetween ??= _settings.CopyBetween;
+                    // The accounts are changed only by themselves: what was read a moment ago does not bring back a group that was turned off since.
+                    n2.CopyBetween = _settings.CopyBetween;
+                    // Who says nothing about the walls leaves them as they are.
                     n2.Walls = (n2.Walls ?? _settings.Walls) is { } walls ? Walls.Clean(walls.Select(w => new Wall { Of = w.Of == was ? to : w.Of, From = w.From == was ? to : w.From, Allow = w.Allow }), [.. n2.Groups.Select(g => g.Name)]) : null;
                     _chosen |= n2.AgentsFolder != _settings.AgentsFolder; // choosing it is saying yes to what is there
                     _settings = n2;
@@ -1359,6 +1360,9 @@ public sealed partial class Hub : IDisposable
                 if (!follow && Fixed && _panel.Running && _panel.Port != n2.WebPort) { _panel.Stop(); _ = Task.Run(async () => { try { await _panel.Start(n2.WebPort, true); } catch (Exception e) { _store.LogOnce("web panel", e); } }); }
                 if (follow) { if (_panel.Running && n2.WebPanel && _panel.Port != n2.WebPort) _panel.Stop(); FollowPanel(); }
                 return new();
+            case "accounts":
+                if (r.Trust is not null || r.Flag || r.Text is "on" or "off") Trust(r);
+                return new() { Accounts = AccountsView.Of(_settings.CopyBetween, AccountFacts.Known(), _copies.Made(), r.Owner) };
             case "startup": Desktop.Current.StartsWithComputer = r.Flag; return new();
             case "recent": return new() { Recent = Recent.Claude(40) };
             case "quit": QuitAsked?.Invoke(); return new();

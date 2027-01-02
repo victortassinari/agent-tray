@@ -99,9 +99,12 @@ internal static partial class Help
       atray connect <SSH name> --setup             leaves that computer ready: key, installation and the rest
 
     Accounts of Claude
-      atray accounts                               between which ones a conversation is copied without asking you. Without any, you are always asked
-      atray accounts <group> <e-mail or @domain>... [--remove]
-                                                   the accounts of a group, all at once. Only you change it
+      atray accounts                               the groups that trust each other, which accounts of this computer are in each one, and which are in none
+      atray accounts <group> <e-mail or @domain>...
+                                                   makes the group, or changes who is in it: say all of them. A conversation goes from one to another without asking you
+      atray accounts <group> --off | --on | --remove
+      atray accounts --log                         what was copied without asking: when, which terminal, from which account to which
+                                                   only you change the groups. Also in the window and in the web panel
 
     Groups
       atray groups
@@ -235,7 +238,9 @@ internal static partial class Help
             Examples
               atray accounts Work me@example.com other@example.com   # these two
               atray accounts Company "@example.org" "@example.net"   # everybody of these domains, also the accounts to come. PowerShell needs the quotes
-              atray accounts Company --remove
+              atray accounts                                        # who ended up in each one
+              atray accounts Company --off                          # asks again, without losing the group
+              atray accounts --log
 
             When a conversation of one account is opened in another, Claude Code asks twice whether to copy it. Inside a group Agent Tray answers yes, that one time, and writes it in
             its log. Between groups, with an account that is in none, or in any doubt about which accounts they are, the question goes to you.

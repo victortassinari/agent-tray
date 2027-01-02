@@ -76,7 +76,7 @@ public static partial class Channel
         {
             using var r = new StreamReader(pipe, Encoding.UTF8, false, 4096, true);
             if (await r.ReadLineAsync() is not { } line) return;
-            var answer = JsonSerializer.Deserialize(line, WireJson.Default.Request) is { } q ? Caller(pipe) is var who && who <= 0 && (hub.Walled || Hub.Opens(q.Command)) ? new Response { Ok = false, Error = "It is not known who asks." } : await hub.Handle(q, who) : new Response { Ok = false, Error = "empty" };
+            var answer = JsonSerializer.Deserialize(line, WireJson.Default.Request) is { } q ? Caller(pipe) is var who && who <= 0 && (hub.Walled || Hub.Opens(q.Command) || q.Command is "settings" or "accounts") ? new Response { Ok = false, Error = "It is not known who asks." } : await hub.Handle(q, who > 0 ? who : -1) : new Response { Ok = false, Error = "empty" };
             await pipe.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(answer, WireJson.Default.Response) + "\n"));
             if (OperatingSystem.IsWindows()) pipe.WaitForPipeDrain();
         }

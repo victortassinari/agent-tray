@@ -27,14 +27,14 @@ public sealed partial class Hub
         if (!Walled && Free(r.Command)) return null;
         // The panel passes on what the person asks there, and who started Agent Tray is above it.
         if (pid > 0 && pid == PanelPid && (FromWeb(r.Command) || r.Command is "web-login" or "web-check")) return null;
-        if (pid > 0 && Walled && IsWindow(pid)) return null;
+        if (pid > 0 && (Walled || r.Command is "accounts" or "web-start") && IsWindow(pid)) return null;
         var found = new List<Caller>();
         lock (_lock)
         {
             if (pid > 0)
             {
                 var all = Desktop.Current.Processes();
-                if (!all.ContainsKey(pid) && (Walled || Opens(r.Command) || r.Command == "settings" || r is { Command: "open", Session.Cli: Cli.Shell })) throw new UnauthorizedAccessException("It is not known who asks.");
+                if (!all.ContainsKey(pid) && (Walled || Opens(r.Command) || r.Command is "settings" or "accounts" || r is { Command: "open", Session.Cli: Cli.Shell })) throw new UnauthorizedAccessException("It is not known who asks.");
                 found.AddRange(Above(pid, all));
             }
             if (r.FromAgent is { Length: > 0 } agent && !found.Any(c => c.Who == "agent:" + agent)) found.Add(_agents.TryGetValue(agent, out var a) ? Of(a) : new("agent:" + agent, Plain(agent), Permissions.Safe, "", true, null));
@@ -167,6 +167,7 @@ public sealed partial class Hub
             case "view": Terminal(r.Id ?? ""); break;
             case "web" or "web-start" or "web-code" or "web-login" or "web-check" or "web-revoke": Needs(Permissions.Full, "The web panel"); break;
             case "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal": Needs(Permissions.Full, "The control of the courier"); break;
+            case "accounts": Needs(Permissions.Auto, "The accounts"); break;
             case "quit" or "startup": Needs(Permissions.Full, "Agent Tray itself"); break;
         }
     }

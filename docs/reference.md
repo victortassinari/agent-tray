@@ -174,13 +174,15 @@ another account. On another computer, by SSH, Codex uses the account that is the
 ### Conversations in another account
 
 When a conversation that began in one account of Claude is opened in another, Claude Code asks twice whether to copy it there. You may say between which accounts Agent Tray answers yes by
-itself, in Settings or with:
+itself: in the window, **Accounts of Claude**; in the web panel, in Settings; or with:
 
 ```bash
 atray accounts Work me@example.com other@example.com    # these two
 atray accounts Company "@example.org" "@example.net"    # everybody of these domains, also the accounts to come
-atray accounts                                          # what there is
+atray accounts                                          # the groups, which accounts of this computer are in each one, and which are in none
+atray accounts Company --off                            # asks again, and keeps the group; --on turns it on
 atray accounts Company --remove
+atray accounts --log                                    # what was copied without asking
 ```
 
 - It is of this computer, and begins empty: you are always asked.
@@ -189,9 +191,10 @@ atray accounts Company --remove
   the whole e-mail.
 - What the screen says has to be what Claude Code keeps on disk: whose the conversation is, in its record, and which account is signed in. If it was of more than one account, all of them have to be in the
   group. With anything else on the screen, as an API key, an expired login or a warning of the organization, or in any doubt, you are asked.
-- It answers that one time, and never takes "don't ask again". Each step is written in the log of Agent Tray.
-- Only you change it, in the window or in the command line: an agent or a terminal is refused, whatever its permission, and so is the web panel. As the rules between groups, it is not a wall of the
-  system: a program that runs as you, away from the terminal that started it, can ask as you do, or write your files.
+- It answers that one time, and never takes "don't ask again". The record says when, which terminal, and from which account to which.
+- Only you change it: an agent or a terminal of Agent Tray is refused, whatever its permission, and so is, on Linux, a plain shell opened by it, where an agent may type. In the web panel, it takes a browser that came in with a code given to you, and not to an agent: open the panel from the
+  window of Agent Tray, or with `atray web` in a terminal of yours, outside Agent Tray. A browser that came in before version 0.17 only sees the groups, until it comes in again. As the rules between groups, it is not a wall
+  of the system: a program that runs as you, away from the terminal that started it, can ask as you do, or write your files.
 
 ### What is left of each one
 

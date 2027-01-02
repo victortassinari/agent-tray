@@ -284,6 +284,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     private async void OpenComputers(object? s, RoutedEventArgs e) => await Dialog(new ComputersDialog(_state));
     private async void OpenPanel(object? s, RoutedEventArgs e) { if (await Send(new() { Command = "web-start" }) is { Web: { } w }) Desktop.Browse(RemotePanel.Link(w.Port, w.Code)); }
     private async void OpenQuotas(object? s, RoutedEventArgs e) => await Dialog(new QuotasDialog(_state));
+    private async void OpenAccounts(object? s, RoutedEventArgs e) => await Dialog(new AccountsDialog(_state));
     private async void OpenWalls(object? s, RoutedEventArgs e) => await Dialog(new WallsDialog(_state, _group));
     private async void OpenSettings(object? s, RoutedEventArgs e) => await Dialog(new SettingsDialog(_state));
 

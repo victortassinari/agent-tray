@@ -7,7 +7,7 @@
     <Style Selector="DockPanel.content"><Setter Property="Margin" Value="10,18,18,0" /></Style>
     <Style Selector="TextBox.search"><Setter Property="Width" Value="230" /></Style>
     <Style Selector="StackPanel.tools > Button"><Setter Property="Padding" Value="14,10" /></Style>
-    <Style Selector="Panel.low StackPanel.tools > Button"><Setter Property="Padding" Value="14,7" /></Style>
+    <Style Selector="Panel.low StackPanel.tools > Button"><Setter Property="Padding" Value="14,4" /></Style>
     <Style Selector="Border.side"><Setter Property="Width" Value="372" /><Setter Property="Grid.Column" Value="2" /></Style>
     <Style Selector="Border#Sheet"><Setter Property="Margin" Value="24" /></Style>
     <!-- a small window, or a phone looking at this screen from far away: the groups become icons and the agent takes the whole window -->
@@ -51,6 +51,9 @@
           </Button>
           <Button x:Name="WallsButton" Classes="flat" HorizontalAlignment="Stretch" Click="OpenWalls" ToolTip.Tip="{local:T 'Between groups', 'Entre grupos'}" AutomationProperties.Name="{local:T 'Between groups', 'Entre grupos'}">
             <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="ShieldLockOutline" /><TextBlock Classes="label" Text="{local:T 'Between groups', 'Entre grupos'}" VerticalAlignment="Center" /></StackPanel>
+          </Button>
+          <Button x:Name="AccountsButton" Classes="flat" HorizontalAlignment="Stretch" Click="OpenAccounts" ToolTip.Tip="{local:T 'Accounts of Claude', 'Contas do Claude'}" AutomationProperties.Name="{local:T 'Accounts of Claude', 'Contas do Claude'}">
+            <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="AccountMultipleCheckOutline" /><TextBlock Classes="label" Text="{local:T 'Accounts of Claude', 'Contas do Claude'}" VerticalAlignment="Center" /></StackPanel>
           </Button>
           <Button x:Name="AddGroup" Classes="flat" HorizontalAlignment="Stretch" Click="NewGroup" ToolTip.Tip="{local:T 'New group', 'Novo grupo'}" AutomationProperties.Name="{local:T 'New group', 'Novo grupo'}">
             <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="FolderPlusOutline" /><TextBlock Classes="label" Text="{local:T 'New group', 'Novo grupo'}" VerticalAlignment="Center" /></StackPanel>

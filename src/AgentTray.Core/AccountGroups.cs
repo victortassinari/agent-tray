@@ -9,6 +9,8 @@ public sealed partial class AccountGroup
     public string Name { get; set; } = "";
     /// <summary>Whole e-mails, or @domain for all the accounts of a company, also the ones to come.</summary>
     public List<string> Accounts { get; set; } = [];
+    /// <summary>It is kept, and counts as if it were not there.</summary>
+    public bool Off { get; set; }
 
     /// <summary>Anybody may have an e-mail there: it is not a company.</summary>
     private static readonly HashSet<string> Open = ["gmail.com", "googlemail.com", "outlook.com", "outlook.com.br", "hotmail.com", "hotmail.com.br", "live.com", "msn.com", "icloud.com", "me.com", "mac.com", "yahoo.com",
@@ -24,7 +26,7 @@ public sealed partial class AccountGroup
     /// <summary>As it is kept, or an error: what is not clear would let a conversation go where nobody said.</summary>
     internal static List<AccountGroup> Clean(IEnumerable<AccountGroup> all)
     {
-        var groups = all.Select(g => new AccountGroup { Name = new string([.. g.Name.Where(c => !char.IsControl(c))]).Trim(), Accounts = [.. (g.Accounts ?? []).Select(a => a.Trim().ToLowerInvariant()).Where(a => a.Length > 0).Distinct()] }).ToList();
+        var groups = all.Select(g => new AccountGroup { Name = new string([.. g.Name.Where(c => !char.IsControl(c))]).Trim(), Accounts = [.. (g.Accounts ?? []).Select(a => a.Trim().ToLowerInvariant()).Where(a => a.Length > 0).Distinct()], Off = g.Off }).ToList();
         foreach (var g in groups)
         {
             if (g.Name.Length is 0 or > 60) throw new ArgumentException(Texts.T("A group of accounts needs a name of up to 60 letters.", "Um grupo de contas precisa de um nome de até 60 letras."));
@@ -46,6 +48,32 @@ public sealed partial class AccountGroup
     [GeneratedRegex(@"^([a-z0-9._%+'-]+)?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\z")] private static partial Regex Entry();
 }
 
+/// <summary>A conversation that was copied to another account without asking.</summary>
+public sealed class CopyMade
+{
+    public DateTimeOffset At { get; set; }
+    public string Terminal { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Session { get; set; } = "";
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
+    public string Group { get; set; } = "";
+}
+
+/// <summary>The groups, which accounts of this computer are in each one, and what was done.</summary>
+public sealed class AccountsView
+{
+    public List<AccountGroup> Groups { get; set; } = [];
+    /// <summary>For each account known here, the name of its group, or nothing.</summary>
+    public Dictionary<string, string> Known { get; set; } = [];
+    public List<CopyMade> Copied { get; set; } = [];
+    /// <summary>Whether who asks may change the groups.</summary>
+    public bool May { get; set; }
+
+    internal static AccountsView Of(List<AccountGroup>? groups, List<string> known, List<CopyMade> copied, bool may) =>
+        new() { Groups = groups ?? [], Known = known.ToDictionary(k => k, k => AccountGroup.Of(k, groups ?? [])?.Name ?? ""), Copied = copied, May = may };
+}
+
 /// <summary>An account as Claude Code writes it: the person, and the organization where it was used.</summary>
 internal readonly record struct AccountId(string Person, string Organization);
 
@@ -54,20 +82,29 @@ internal sealed record AccountFacts(List<string>? Owners, string? Now)
 {
     public static AccountFacts Read(IEnumerable<string> conversation, string? configFolder, string? home = null)
     {
+        var (signed, known) = Accounts(configFolder, home);
+        // Two e-mails for the same account: one of them is old, and it is not known which.
+        string? Email(AccountId id) => known.Where(k => k.Id == id).Select(k => k.Email).Distinct().ToList() is [var one] ? one : null;
+        var now = signed is { } s ? Email(s.Id) : null;
+        // In more than one file, each of them counts, and the last owner is the one of the first.
+        var all = conversation.Select(Belonged).Reverse().ToList();
+        var owners = all.Any(o => o is not { Count: > 0 }) ? null : all.SelectMany(o => o!).Select(Email).ToList();
+        return new(owners is { Count: > 0 } && !owners.Contains(null) ? [.. owners.OfType<string>()] : null, now);
+    }
+
+    /// <summary>The e-mails of the accounts of this computer: the ones of cswap, and who is signed in.</summary>
+    internal static List<string> Known(string? home = null) => [.. Accounts(null, home).Known.Select(k => k.Email).Distinct().Order()];
+
+    /// <summary>Who is signed in with this folder of settings, and every account that is known here.</summary>
+    private static ((AccountId Id, string Email)? Now, List<(AccountId Id, string Email)> Known) Accounts(string? configFolder, string? home)
+    {
         home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var swap = Path.Combine(home, ".claude-swap-backup");
         var here = configFolder is { Length: > 0 } ? Path.Combine(configFolder, ".claude.json") : Path.Combine(home, ".claude.json");
         var sessions = Path.Combine(swap, "sessions");
         IEnumerable<string> files = [here, Path.Combine(home, ".claude.json"), .. Directory.Exists(sessions) ? Directory.EnumerateDirectories(sessions).Select(d => Path.Combine(d, ".claude.json")) : []];
-        var signed = files.Distinct().Select(f => (File: f, Is: SignedIn(f))).ToList();
-        var known = signed.Select(s => s.Is).OfType<(AccountId Id, string Email)>().Concat(Swapped(Path.Combine(swap, "sequence.json"))).ToList();
-        // Two e-mails for the same account: one of them is old, and it is not known which.
-        string? Email(AccountId id) => known.Where(k => k.Id == id).Select(k => k.Email).Distinct().ToList() is [var one] ? one : null;
-        var now = signed[0].Is is { } s ? Email(s.Id) : null;
-        // In more than one file, each of them counts, and the last owner is the one of the first.
-        var all = conversation.Select(Belonged).Reverse().ToList();
-        var owners = all.Any(o => o is not { Count: > 0 }) ? null : all.SelectMany(o => o!).Select(Email).ToList();
-        return new(owners is { Count: > 0 } && !owners.Contains(null) ? [.. owners.OfType<string>()] : null, now);
+        var signed = files.Distinct().Select(SignedIn).ToList();
+        return (signed[0], [.. signed.OfType<(AccountId Id, string Email)>(), .. Swapped(Path.Combine(swap, "sequence.json"))]);
     }
 
     private static string? Str(JsonElement e, string n) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
@@ -126,6 +163,7 @@ internal sealed partial class Copies(Store store)
     internal Func<IReadOnlyList<AccountGroup>?> Groups { get; init; } = () => null;
     internal Func<LiveSession, string> Screen { get; init; } = _ => "";
     internal Func<LiveSession, string, int, bool> Choose { get; init; } = (_, _, _) => false;
+    internal Func<LiveSession, string> NameOf { get; init; } = l => l.Name ?? l.Folder;
     internal Func<LiveSession, AccountFacts> Facts { get; init; } = _ => new(null, null);
     private readonly Dictionary<int, (DateTime Started, int Times, string? Asked, DateTime At)> _tried = [];
     private static readonly TimeSpan Again = TimeSpan.FromMinutes(1);
@@ -155,6 +193,7 @@ internal sealed partial class Copies(Store store)
         {
             var its = AccountGroup.Of(owner, groups);
             if (its is null) return (null, from, Texts.T($"{owner} is in none of your groups of accounts.", $"{owner} não está em nenhum dos seus grupos de contas."));
+            if (its.Off) return (null, from, Texts.T($"The group {its.Name} is turned off.", $"O grupo {its.Name} está desligado."));
             if (its != to) return (null, from, Texts.T($"They are of different groups: {its.Name} and {to.Name}.", $"São de grupos diferentes: {its.Name} e {to.Name}."));
         }
         return (to, from, "");
@@ -188,7 +227,32 @@ internal sealed partial class Copies(Store store)
         if (same is null) return false;
         var chose = Choose(l, c.Print, a.Option);
         store.Log($"copy of a conversation between accounts, step {(a.From is null ? 2 : 1)} of 2, {(chose ? "answered" : "not answered, the screen changed")}: {l.TrayId ?? $"p{l.Pid}"}, conversation {l.SessionId}, from {from} to {a.To}, both in the group {same.Name}");
+        // The first step copies nothing yet.
+        if (chose && a.From is null) Keep(new() { At = DateTimeOffset.Now, Terminal = l.TrayId ?? $"p{l.Pid}", Name = NameOf(l), Session = l.SessionId ?? "", From = from!, To = a.To, Group = same.Name });
         return chose;
+    }
+
+    private string FileName => store.PathOf("copies.jsonl");
+
+    private void Keep(CopyMade made)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FileName)!);
+            if (File.Exists(FileName) && new FileInfo(FileName).Length > 1 << 20) File.Move(FileName, FileName + ".old", true);
+            File.AppendAllText(FileName, JsonSerializer.Serialize(made, WireJson.Default.CopyMade) + "\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { store.LogOnce("record of the copies between accounts", e); }
+    }
+
+    /// <summary>What was copied without asking, the last one first.</summary>
+    internal List<CopyMade> Made(int most = 100)
+    {
+        List<CopyMade> all = [];
+        foreach (var file in new[] { FileName + ".old", FileName }.Where(File.Exists))
+            foreach (var line in Store.ReadShared(file).Split('\n').Where(x => x.Length > 1))
+                try { if (JsonSerializer.Deserialize(line, WireJson.Default.CopyMade) is { } c) all.Add(c); } catch (JsonException) { /* cut by a power failure */ }
+        return [.. all.TakeLast(most).Reverse()];
     }
 
     /// <summary>For the message to the owner: from which account to which, and why it was not answered here. Null for any other question.</summary>

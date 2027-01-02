@@ -233,13 +233,42 @@ public sealed partial class Hub
     private static UnauthorizedAccessException OnlyOwner(string what) => new($"With groups set apart, only the owner {what}.");
 
     /// <summary>
-    /// Between which accounts a conversation is copied is said in the window or in the command line. Not by an agent, and not in the web panel, which one with full permission may enter.
+    /// Whether it is the person. An agent with full permission may enter the web panel with a code that it asked for, so what comes from a browser counts by who got its code, also while the panel is ending and its
+    /// process is not known any more. And in Linux it may type in a plain shell that Agent Tray opened, where no agent is seen above.
     /// </summary>
-    private void KeepAccounts(Settings n)
+    private bool IsOwner(Request r, int caller)
     {
-        static string Text(List<AccountGroup>? all) => JsonSerializer.Serialize(new() { AgentsFolder = "", CopyBetween = all ?? [] }, FileJson.Default.Settings);
-        if (n.CopyBetween is not null && Text(n.CopyBetween) != Text(_settings.CopyBetween)) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking, in the window or in the command line.");
-        n.CopyBetween = null; // as it is when this is saved
+        if (r.Device is { } d) return _web.Owns(d);
+        if (caller == 0) return true; // the menu, in this same program
+        if (caller < 0 || caller == PanelPid || Desktop.Current.TerminalServer() is not { } ours) return false;
+        var all = Desktop.Current.Processes(); // after that: one that ended meanwhile is not known
+        return all.ContainsKey(caller) && !(ours > 0 && Desktop.Ancestors(caller, all).Contains(ours));
+    }
+
+    /// <summary>Only the person says between which accounts a conversation is copied. One group at a time, over the ones that there are now.</summary>
+    private void Trust(Request r)
+    {
+        if (!r.Owner) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking: in the window, or in a terminal outside Agent Tray. In the web panel, it takes a browser that came in with a code given to you: open it from the window.");
+        lock (_lock)
+        {
+            var all = (_settings.CopyBetween ?? []).ToList();
+            int At(string name) => all.FindIndex(g => g.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            var at = r.Id is { Length: > 0 } old ? At(old) : -1;
+            if (r.Id is { Length: > 0 } && at < 0 || r.Trust is null && at < 0) throw new ArgumentException(Texts.T($"There is no group of accounts called {r.Id}.", $"Não há grupo de contas chamado {r.Id}."));
+            if (r.Flag) all.RemoveAt(at);
+            else if (r.Trust is null) all[at] = new() { Name = all[at].Name, Accounts = all[at].Accounts, Off = r.Text == "off" };
+            else
+            {
+                var made = r.Trust!;
+                if (string.IsNullOrWhiteSpace(made.Name)) throw new ArgumentException(Texts.T("The group needs a name.", "Falta o nome do grupo."));
+                if (!made.Accounts.Any(a => a.Trim().Length > 0)) throw new ArgumentException(Texts.T("The group needs an account.", "Falta uma conta no grupo."));
+                if (At(made.Name.Trim()) is >= 0 and var same && same != at) throw new ArgumentException(Texts.T("There is a group with this name: change that one.", "Já existe um grupo com esse nome: mude aquele."));
+                if (at < 0) all.Add(made); else { made.Off = all[at].Off; all[at] = made; } // a screen that is old does not turn it on again
+            }
+            _settings.CopyBetween = AccountGroup.Clean(all);
+            Store.Write(SettingsFile, _settings, FileJson.Default.Settings);
+        }
+        Changed?.Invoke();
     }
 
     /// <summary>The walls are of the owner, whatever the permission of who asks; and so is, while there are any, what decides on which side each one is.</summary>
@@ -248,7 +277,6 @@ public sealed partial class Hub
         if (r.Settings is not { } n) return;
         static string Text(Settings s) => JsonSerializer.Serialize(s, FileJson.Default.Settings);
         if (n.Walls is not null && Text(new() { AgentsFolder = "", Walls = n.Walls }) != Text(new() { AgentsFolder = "", Walls = _settings.Walls ?? [] })) throw new UnauthorizedAccessException("Only the owner changes what agents may do with each other.");
-        KeepAccounts(n);
         n.Walls = null; // as they are when this is saved
         if (!Walled) return;
         var seen = Seen(by);

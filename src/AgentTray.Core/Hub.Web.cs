@@ -8,7 +8,7 @@ public sealed partial class Hub
     /// <summary>What the web panel may ask for. Ending Agent Tray would end the panel with it, and the rest is not of a person.</summary>
     public static bool FromWeb(string command) => command is "state" or "show" or "hide" or "hide-all" or "close" or "open" or "save" or "forget" or "send" or "task" or "peek" or "view" or "messages" or "message"
         or "models" or "quotas" or "stats" or "ask" or "scheduled" or "schedule" or "unschedule" or "routine" or "stop" or "new-conversation" or "agent" or "create-agent" or "save-agent" or "conversations" or "route" or "browser"
-        or "close-browser" or "settings" or "startup" or "recent" or "web" or "web-code" or "web-revoke" or "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal";
+        or "close-browser" or "settings" or "accounts" or "startup" or "recent" or "web" or "web-code" or "web-revoke" or "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal";
 
     private WebView Panel(string? code = null)
     {
@@ -20,8 +20,8 @@ public sealed partial class Hub
         switch (r.Command)
         {
             case "web": return new() { Web = Panel() };
-            case "web-start": await _panel.Start(_settings.WebPort, Fixed); return new() { Web = Panel(_web.NewCode(r.Flag)) };
-            case "web-code": return new() { Web = Panel(_web.NewCode()) };
+            case "web-start": await _panel.Start(_settings.WebPort, Fixed); return new() { Web = Panel(_web.NewCode(r.Flag, r.Owner)) };
+            case "web-code": return new() { Web = Panel(_web.NewCode(own: r.Owner)) };
             case "web-login":
                 if (_web.Login(r.Text ?? "", r.Id ?? "") is { } key) { _store.Log($"web panel: a browser signed in ({Agent.Short(r.Id ?? "", 60)})"); return new() { Text = key }; }
                 _store.LogOnce("web panel", new UnauthorizedAccessException("a code that is not good was refused"));
