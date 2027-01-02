@@ -190,7 +190,8 @@ atray accounts Company --remove
 - What the screen says has to be what Claude Code keeps on disk: whose the conversation is, in its record, and which account is signed in. If it was of more than one account, all of them have to be in the
   group. With anything else on the screen, as an API key, an expired login or a warning of the organization, or in any doubt, you are asked.
 - It answers that one time, and never takes "don't ask again". Each step is written in the log of Agent Tray.
-- Only you change it: an agent or a terminal is refused, whatever its permission. As the rules between groups, it is not a wall of the system: a program that runs as you can write your files.
+- Only you change it, in the window or in the command line: an agent or a terminal is refused, whatever its permission, and so is the web panel. As the rules between groups, it is not a wall of the
+  system: a program that runs as you, away from the terminal that started it, can ask as you do, or write your files.
 
 ### What is left of each one
 

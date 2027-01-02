@@ -28,6 +28,7 @@ public sealed partial class Hub : IDisposable
     private readonly Marks _marks;
     private readonly Approvals _approvals;
     private readonly Copies _copies;
+    private readonly SemaphoreSlim _copying = new(1);
     private readonly Orders _orders;
     private readonly Agenda _agenda;
     private int _ticking;
@@ -92,7 +93,7 @@ public sealed partial class Hub : IDisposable
         {
             Groups = () => _settings.CopyBetween, Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
-            Facts = l => AccountFacts.Read(l.SessionId is { Length: > 0 } id && Conversations.IsId(id) ? _answers.FileOf("claude", id, l.ConfigFolder) : null, l.ConfigFolder),
+            Facts = l => AccountFacts.Read(l.SessionId is { Length: > 0 } id && Conversations.IsId(id) ? _answers.ClaudeFiles(id, l.ConfigFolder) : [], l.ConfigFolder),
         };
         _approvals = new(store)
         {
@@ -464,10 +465,18 @@ public sealed partial class Hub : IDisposable
         return l.Still = DateTime.UtcNow - s.Since > TimeSpan.FromMinutes(1);
     }
 
+    /// <summary>One round at a time: two would press the keys of the same question.</summary>
+    private async Task Copied(List<LiveSession> live)
+    {
+        if (!_copying.Wait(0)) return;
+        try { var copied = await Task.Run(() => _copies.Answer(live)); await _approvals.Watch([.. live.Where(l => !copied.Contains(l.Pid))]); }
+        finally { _copying.Release(); }
+    }
+
     private async Task Approve(List<LiveSession> live)
     {
         var before = _approvals.Problem;
-        try { See(live); await _approvals.Fields(MaySecret(live)); var copied = await Task.Run(() => _copies.Answer(live)); await _approvals.Watch([.. live.Where(l => !copied.Contains(l.Pid))]); if (_approvals.Problem != before) Changed?.Invoke(); }
+        try { See(live); await _approvals.Fields(MaySecret(live)); await Copied(live); if (_approvals.Problem != before) Changed?.Invoke(); }
         catch (Exception e) { _store.Log($"approvals: {e}"); }
     }
 
@@ -1033,11 +1042,16 @@ public sealed partial class Hub : IDisposable
 
     // ---------------------------------------------------------------- commands
 
+    /// <summary>For the tests, that have no web panel.</summary>
+    internal int? AsPanel { get; init; }
+    private int PanelPid => AsPanel ?? _panel.Pid;
+
     public async Task<Response> Handle(Request r, int caller = 0)
     {
         try
         {
             var by = CallerOf(r, caller);
+            if (by is null && caller > 0 && caller == PanelPid && r is { Command: "settings", Settings: { } sent }) KeepAccounts(sent);
             if (by is not null) Wall(by, r); // first: what it may not see is not there, whatever permission it has
             if (by is not null && !Free(r.Command)) Allow(by, r);
             var response = await Do(r, by);

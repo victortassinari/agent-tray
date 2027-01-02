@@ -232,14 +232,24 @@ public sealed partial class Hub
 
     private static UnauthorizedAccessException OnlyOwner(string what) => new($"With groups set apart, only the owner {what}.");
 
+    /// <summary>
+    /// Between which accounts a conversation is copied is said in the window or in the command line. Not by an agent, and not in the web panel, which one with full permission may enter.
+    /// </summary>
+    private void KeepAccounts(Settings n)
+    {
+        static string Text(List<AccountGroup>? all) => JsonSerializer.Serialize(new() { AgentsFolder = "", CopyBetween = all ?? [] }, FileJson.Default.Settings);
+        if (n.CopyBetween is not null && Text(n.CopyBetween) != Text(_settings.CopyBetween)) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking, in the window or in the command line.");
+        n.CopyBetween = null; // as it is when this is saved
+    }
+
     /// <summary>The walls are of the owner, whatever the permission of who asks; and so is, while there are any, what decides on which side each one is.</summary>
     private void WallSettings(Caller by, Request r)
     {
         if (r.Settings is not { } n) return;
         static string Text(Settings s) => JsonSerializer.Serialize(s, FileJson.Default.Settings);
         if (n.Walls is not null && Text(new() { AgentsFolder = "", Walls = n.Walls }) != Text(new() { AgentsFolder = "", Walls = _settings.Walls ?? [] })) throw new UnauthorizedAccessException("Only the owner changes what agents may do with each other.");
-        if (n.CopyBetween is not null && Text(new() { AgentsFolder = "", CopyBetween = n.CopyBetween }) != Text(new() { AgentsFolder = "", CopyBetween = _settings.CopyBetween ?? [] })) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking.");
-        (n.Walls, n.CopyBetween) = (null, null); // as they are when this is saved
+        KeepAccounts(n);
+        n.Walls = null; // as they are when this is saved
         if (!Walled) return;
         var seen = Seen(by);
         if (r.Text is { Length: > 0 } || Text(new() { AgentsFolder = "", Groups = n.Groups }) != Text(new() { AgentsFolder = "", Groups = seen.Groups })) throw OnlyOwner("changes the groups");

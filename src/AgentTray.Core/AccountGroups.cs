@@ -24,7 +24,7 @@ public sealed partial class AccountGroup
     /// <summary>As it is kept, or an error: what is not clear would let a conversation go where nobody said.</summary>
     internal static List<AccountGroup> Clean(IEnumerable<AccountGroup> all)
     {
-        var groups = all.Select(g => new AccountGroup { Name = new string([.. g.Name.Where(c => !char.IsControl(c))]).Trim(), Accounts = [.. g.Accounts.Select(a => a.Trim().ToLowerInvariant()).Where(a => a.Length > 0).Distinct()] }).ToList();
+        var groups = all.Select(g => new AccountGroup { Name = new string([.. g.Name.Where(c => !char.IsControl(c))]).Trim(), Accounts = [.. (g.Accounts ?? []).Select(a => a.Trim().ToLowerInvariant()).Where(a => a.Length > 0).Distinct()] }).ToList();
         foreach (var g in groups)
         {
             if (g.Name.Length is 0 or > 60) throw new ArgumentException(Texts.T("A group of accounts needs a name of up to 60 letters.", "Um grupo de contas precisa de um nome de até 60 letras."));
@@ -52,7 +52,7 @@ internal readonly record struct AccountId(string Person, string Organization);
 /// <summary>Whose a conversation is, and which account is signed in now, by what Claude Code keeps on disk. Null where it is not certain.</summary>
 internal sealed record AccountFacts(List<string>? Owners, string? Now)
 {
-    public static AccountFacts Read(string? conversation, string? configFolder, string? home = null)
+    public static AccountFacts Read(IEnumerable<string> conversation, string? configFolder, string? home = null)
     {
         home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var swap = Path.Combine(home, ".claude-swap-backup");
@@ -64,7 +64,9 @@ internal sealed record AccountFacts(List<string>? Owners, string? Now)
         // Two e-mails for the same account: one of them is old, and it is not known which.
         string? Email(AccountId id) => known.Where(k => k.Id == id).Select(k => k.Email).Distinct().ToList() is [var one] ? one : null;
         var now = signed[0].Is is { } s ? Email(s.Id) : null;
-        var owners = conversation is null ? null : Belonged(conversation)?.Select(Email).ToList();
+        // In more than one file, each of them counts, and the last owner is the one of the first.
+        var all = conversation.Select(Belonged).Reverse().ToList();
+        var owners = all.Any(o => o is not { Count: > 0 }) ? null : all.SelectMany(o => o!).Select(Email).ToList();
         return new(owners is { Count: > 0 } && !owners.Contains(null) ? [.. owners.OfType<string>()] : null, now);
     }
 
@@ -125,7 +127,8 @@ internal sealed partial class Copies(Store store)
     internal Func<LiveSession, string> Screen { get; init; } = _ => "";
     internal Func<LiveSession, string, int, bool> Choose { get; init; } = (_, _, _) => false;
     internal Func<LiveSession, AccountFacts> Facts { get; init; } = _ => new(null, null);
-    private readonly Dictionary<int, (DateTime Started, int Times)> _tried = [];
+    private readonly Dictionary<int, (DateTime Started, int Times, string? Asked, DateTime At)> _tried = [];
+    private static readonly TimeSpan Again = TimeSpan.FromMinutes(1);
 
     /// <summary>What is on the screen: who began it, when the screen says so, where it would go, and the option that does it.</summary>
     internal sealed record Asked(string? From, string To, int Option);
@@ -165,19 +168,27 @@ internal sealed partial class Copies(Store store)
         if (Groups() is not { Count: > 0 } groups) return done;
         foreach (var l in live.Where(l => l is { Status: "waiting", Cli: "claude", Remote: null }))
         {
-            // Two steps, and a little more for a screen that changed meanwhile. One that goes round is for the owner.
-            var times = _tried.GetValueOrDefault(l.Pid).Times;
-            if (times >= 4) continue;
-            var c = ScreenChoice.Read(Screen(l));
-            if (Read(c) is not { } a) continue;
-            var (same, from, _) = Weigh(a, Facts(l), groups);
-            if (same is null) continue;
-            _tried[l.Pid] = (l.Started, times + 1);
-            done.Add(l.Pid);
-            var chose = Choose(l, c!.Print, a.Option);
-            store.Log($"copy of a conversation between accounts, step {(a.From is null ? 2 : 1)} of 2, {(chose ? "answered" : "not answered, the screen changed")}: {l.TrayId ?? $"p{l.Pid}"}, conversation {l.SessionId}, from {from} to {a.To}, both in the group {same.Name}");
+            // One that fails is for the owner, and does not keep the questions of the others waiting.
+            try { if (Answer(l, groups)) done.Add(l.Pid); }
+            catch (Exception e) { store.LogOnce("copy of a conversation between accounts", e); }
         }
         return done;
+    }
+
+    private bool Answer(LiveSession l, IReadOnlyList<AccountGroup> groups)
+    {
+        // Two steps, and a little more for a screen that changed meanwhile. One that goes round is for the owner.
+        var t = _tried.GetValueOrDefault(l.Pid);
+        if (t.Times >= 4) return false;
+        var c = ScreenChoice.Read(Screen(l));
+        // While the owner thinks, the record of the conversation, that may be long, is not read at each round.
+        if (Read(c) is not { } a || t.Asked == c!.Print && DateTime.UtcNow - t.At < Again) return false;
+        var (same, from, _) = Weigh(a, Facts(l), groups);
+        _tried[l.Pid] = (l.Started, t.Times + (same is null ? 0 : 1), same is null ? c.Print : null, DateTime.UtcNow);
+        if (same is null) return false;
+        var chose = Choose(l, c.Print, a.Option);
+        store.Log($"copy of a conversation between accounts, step {(a.From is null ? 2 : 1)} of 2, {(chose ? "answered" : "not answered, the screen changed")}: {l.TrayId ?? $"p{l.Pid}"}, conversation {l.SessionId}, from {from} to {a.To}, both in the group {same.Name}");
+        return chose;
     }
 
     /// <summary>For the message to the owner: from which account to which, and why it was not answered here. Null for any other question.</summary>
@@ -185,7 +196,10 @@ internal sealed partial class Copies(Store store)
     {
         if (l is not { Cli: "claude", Remote: null } || Read(c) is not { } a) return null;
         var groups = Groups() ?? [];
-        var (same, from, why) = Weigh(a, Facts(l), groups);
+        AccountFacts facts;
+        try { facts = Facts(l); }
+        catch (Exception e) { store.LogOnce("accounts of a conversation", e); facts = new(null, null); }
+        var (same, from, why) = Weigh(a, facts, groups);
         var way = from is null ? Texts.T($"To the account {a.To}.", $"Para a conta {a.To}.") : Texts.T($"From the account {from} to the account {a.To}.", $"Da conta {from} para a conta {a.To}.");
         return groups.Count == 0 || same is not null ? way : $"{way} {why}";
     }

@@ -78,6 +78,13 @@ public sealed class Answers(string? home = null)
         return all;
     }
 
+    /// <summary>Where this conversation is. More than one when it is in two projects, or when a folder is a link to another.</summary>
+    internal IEnumerable<string> ClaudeFiles(string session, string? configFolder)
+    {
+        var roots = home is not null ? [Path.Combine(_home, ".claude", "projects")] : Recent.Roots;
+        return (configFolder is { Length: > 0 } ? roots.Prepend(Path.Combine(configFolder, "projects")) : roots).Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories).Select(d => Path.Combine(d, session + ".jsonl")).Where(File.Exists);
+    }
+
     internal string? FileOf(string cli, string session, string? configFolder)
     {
         // One folder for each project, and in it the conversation.
@@ -85,8 +92,7 @@ public sealed class Answers(string? home = null)
         switch (cli)
         {
             case "claude":
-                var roots = home is not null ? [Path.Combine(_home, ".claude", "projects")] : Recent.Roots;
-                return (configFolder is { Length: > 0 } ? roots.Prepend(Path.Combine(configFolder, "projects")) : roots).Select(r => In(r, session + ".jsonl")).FirstOrDefault(f => f is not null);
+                return ClaudeFiles(session, configFolder).FirstOrDefault();
             case "qwen": return In(Path.Combine(_home, ".qwen", "projects"), "chats", session + ".jsonl");
             case "grok":
                 return In(Path.Combine(_home, ".grok", "agent-host", "projects"), "agent-transcripts", session, session + ".jsonl") ?? In(Path.Combine(_home, ".grok", "projects"), "agent-transcripts", session, session + ".jsonl");

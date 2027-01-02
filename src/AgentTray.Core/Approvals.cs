@@ -382,7 +382,6 @@ internal sealed partial class Approvals(Store store)
                     if (c is { Whole: false } && Pending.Whole(l.Cli, screen, Waiting(l)) is { } all) (c, about) = (c with { Text = all.Text, Whole = true }, all.Id);
                     if (c is { Trust: true }) c = c with { Text = $"{c.Text}\n\n{l.Folder}" }; // the screen may cut it
                 }
-                if (c is not null && Copying(l, c) is { } way) c = c with { Way = way };
                 var seen = q?.Print ?? c?.Print;
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
@@ -394,6 +393,7 @@ internal sealed partial class Approvals(Store store)
                 {
                     if (c is not null)
                     {
+                        if (Copying(l, c) is { } way) c = c with { Way = way };
                         var (at, print) = (s.At, c.Print);
                         var call = behind?.Id ?? about;
                         if (l.Cli == "claude" && c is { Whole: false } or { Kind: ChoiceKind.Ask } && Pending.Of(c, Waiting(l)) is { } full) (c, call) = (c with { Text = full.Text, Whole = true }, full.Id);

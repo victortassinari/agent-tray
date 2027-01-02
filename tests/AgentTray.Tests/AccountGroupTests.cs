@@ -128,6 +128,21 @@ public sealed class AccountGroupTests : IDisposable
     }
 
     [Fact]
+    public void One_that_fails_does_not_stop_the_others_and_the_record_is_not_read_all_the_time()
+    {
+        const string A = "ann@work.example", B = "bob@work.example";
+        var read = 0;
+        LiveSession Of(int pid) => new() { Pid = pid, Cli = "claude", Folder = "/code", Args = [], Status = "waiting", Started = new(2027, 1, 2) };
+        var c = new Copies(_store)
+        {
+            Groups = () => Groups, Screen = l => l.Pid == 1 ? throw new InvalidOperationException("gone") : l.Pid == 2 ? First(A, "x@bank.example") : First(A, B), Choose = (l, _, _) => { _chosen.Add(l.Pid); return true; },
+            Facts = l => { if (l.Pid == 2) read++; return new([A], l.Pid == 2 ? "x@bank.example" : B); },
+        };
+        for (var i = 0; i < 3; i++) Assert.Equal([3], c.Answer([Of(1), Of(2), Of(3)]));
+        Assert.Equal(1, read);
+    }
+
+    [Fact]
     public void The_accounts_come_from_the_ids_that_Claude_Code_keeps()
     {
         void Put(string file, string text) { var f = Path.Combine(_dir, file); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, text); }
@@ -137,15 +152,20 @@ public sealed class AccountGroupTests : IDisposable
         Put(".claude-swap-backup/sequence.json", """{"accounts":{"1":{"uuid":"u2","email":"bob@work.example","alias":"the-bank","organizationUuid":"o1"}}}""");
         Put("own/.claude.json", Signed("u2", "bob@work.example"));
         var file = Path.Combine(_dir, "c.jsonl");
-        AccountFacts Of(string text, string? folder = null) { File.WriteAllText(file, text); return AccountFacts.Read(file, folder, _dir); }
+        AccountFacts Of(string text, string? folder = null) { File.WriteAllText(file, text); return AccountFacts.Read([file], folder, _dir); }
 
         var f = Of("{\"type\":\"user\"}\n" + Owner("u1") + Owner("u1"), Path.Combine(_dir, "own"));
         Assert.Equal(["ann@work.example"], f.Owners);
         Assert.Equal("bob@work.example", f.Now);
         Assert.Equal(["bob@work.example", "ann@work.example"], Of(Owner("u1") + Owner("u2") + Owner("u1")).Owners);
         foreach (var odd in new[] { "", Owner("u9"), Owner("u1") + Owner("u9"), Owner(null), Owner("u1", "o2"), "{\"type\":\"session-owner\"", "{\"type\":\"user\",\"text\":\"session-owner\"}\n" }) Assert.Null(Of(odd).Owners);
-        Assert.Equal("ann@work.example", AccountFacts.Read(null, null, _dir).Now);
-        Assert.Null(AccountFacts.Read(file, Path.Combine(_dir, "nothing"), _dir).Now);
+        Assert.Equal("ann@work.example", AccountFacts.Read([], null, _dir).Now);
+        Assert.Null(AccountFacts.Read([file], Path.Combine(_dir, "nothing"), _dir).Now);
+        Put("other.jsonl", Owner("u2"));
+        Of(Owner("u1"));
+        Assert.Equal(["bob@work.example", "ann@work.example"], AccountFacts.Read([file, Path.Combine(_dir, "other.jsonl")], null, _dir).Owners); // in two projects, both count
+        Put("other.jsonl", "");
+        Assert.Null(AccountFacts.Read([file, Path.Combine(_dir, "other.jsonl")], null, _dir).Owners);
         Put(".claude.json", Signed("u2", "old@work.example")); // two names for the same one
         Assert.Null(Of(Owner("u2")).Owners);
     }
@@ -166,9 +186,9 @@ public sealed class AccountGroupTests : IDisposable
         var agents = Path.Combine(_dir, "agents");
         Agent.Create(agents, new() { Name = "helper", Permission = "full", Enabled = false });
         Store.Write(_store.PathOf("settings.json"), new() { AgentsFolder = agents }, FileJson.Default.Settings);
-        using var hub = new Hub(_store);
+        using var hub = new Hub(_store) { AsPanel = 4242 };
         Settings Copy() => JsonSerializer.Deserialize(JsonSerializer.Serialize(hub.Settings, FileJson.Default.Settings), FileJson.Default.Settings)!;
-        async Task<string?> Save(List<AccountGroup>? groups, string? by = "helper") { var s = Copy(); s.CopyBetween = groups; return (await hub.Handle(new() { Command = "settings", Settings = s, FromAgent = by })).Error; }
+        async Task<string?> Save(List<AccountGroup>? groups, string? by = "helper", int pid = 0) { var s = Copy(); s.CopyBetween = groups; return (await hub.Handle(new() { Command = "settings", Settings = s, FromAgent = by }, pid)).Error; }
 
         Assert.Contains("Only the owner", await Save(Groups));
         Assert.Null(hub.Settings.CopyBetween);
@@ -178,6 +198,11 @@ public sealed class AccountGroupTests : IDisposable
         Assert.Contains("Only the owner", await Save([.. Groups, new() { Name = "New", Accounts = ["me@home.example"] }]));
         Assert.Null(await Save(null)); // who says nothing changes nothing
         Assert.Null(await Save(Copy().CopyBetween)); // nor who sends it back as it is
+        Assert.Equal(2, hub.Settings.CopyBetween!.Count);
+        // One with full permission may enter the web panel, and one that already ended is not known.
+        Assert.Contains("Only the owner", await Save([], null, 4242));
+        Assert.Null(await Save(Copy().CopyBetween, null, 4242));
+        Assert.Contains("not known who asks", await Save([], null, 999999999));
         Assert.Equal(2, hub.Settings.CopyBetween!.Count);
         Assert.Null(await Save([], null));
         Assert.Empty(hub.Settings.CopyBetween!);
