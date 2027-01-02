@@ -5,7 +5,12 @@ namespace AgentTray.Core;
 /// <param name="Permission">The most it may give to what it opens or commands.</param>
 /// <param name="About">The message that the agent is working on.</param>
 /// <param name="Cli">The CLI that it runs in, or nothing where that is not known.</param>
-internal sealed record Caller(string Who, string Name, string Permission, string Group, bool Talks, QueuedMessage? About, string Cli = "");
+internal sealed record Caller(string Who, string Name, string Permission, string Group, bool Talks, QueuedMessage? About, string Cli = "")
+{
+    private readonly IReadOnlyList<Caller>? _all;
+    /// <summary>Each one that is above who calls. What is refused to one of them is refused.</summary>
+    public IReadOnlyList<Caller> All { get => _all ?? [this]; init => _all = value; }
+}
 
 public sealed partial class Hub
 {
@@ -19,26 +24,37 @@ public sealed partial class Hub
     private Caller? CallerOf(Request r, int pid)
     {
         // The window and the menu ask for this all the time, and it gives nothing away.
-        if (r.Command is "state" or "recent" or "models" or "quotas" or "conversations") return null;
+        if (!Walled && Free(r.Command)) return null;
         // The panel passes on what the person asks there, and who started Agent Tray is above it.
         if (pid > 0 && pid == _panel.Pid && (FromWeb(r.Command) || r.Command is "web-login" or "web-check")) return null;
+        if (pid > 0 && Walled && IsWindow(pid)) return null;
         var found = new List<Caller>();
         lock (_lock)
         {
             if (pid > 0)
             {
                 var all = Desktop.Current.Processes();
-                if (!all.ContainsKey(pid) && (Opens(r.Command) || r is { Command: "open", Session.Cli: Cli.Shell })) throw new UnauthorizedAccessException("It is not known who asks.");
-                HashSet<int> above = [pid, .. Desktop.Ancestors(pid, all)];
-                found.AddRange(_agents.Values.SelectMany(a => a.Runs.Where(now => above.Contains(now.Pid)).Select(now => Of(a, now))));
-                found.AddRange(_errands.Where(e => above.Contains(e.Pid)).Select(e => e.Who));
-                if (_live.Any(l => !all.ContainsKey(l.Pid)) || !_live.Any(l => above.Contains(l.Pid))) _live = _terminals.Scan();
-                found.AddRange(_live.Where(l => above.Contains(l.Pid)).Select(l => Of(IdOf(l), l)));
+                if (!all.ContainsKey(pid) && (Walled || Opens(r.Command) || r is { Command: "open", Session.Cli: Cli.Shell })) throw new UnauthorizedAccessException("It is not known who asks.");
+                found.AddRange(Above(pid, all));
             }
             if (r.FromAgent is { Length: > 0 } agent && !found.Any(c => c.Who == "agent:" + agent)) found.Add(_agents.TryGetValue(agent, out var a) ? Of(a) : new("agent:" + agent, Plain(agent), Permissions.Safe, "", true, null));
             if (r.FromTerminal is { Length: > 0 } id) found.Add(Of(id, LiveBy(id)));
         }
-        return found.Count == 0 ? null : found.Aggregate(found[0], (a, b) => a with { Permission = Permissions.Rank(b.Permission) < Permissions.Rank(a.Permission) ? b.Permission : a.Permission, Talks = a.Talks || b.Talks });
+        return found.Count == 0 ? null : found.Aggregate(found[0], (a, b) => a with { Permission = Permissions.Rank(b.Permission) < Permissions.Rank(a.Permission) ? b.Permission : a.Permission, Talks = a.Talks || b.Talks }) with { All = found };
+    }
+
+    /// <summary>The agents and terminals that a process runs under.</summary>
+    private List<Caller> Above(int pid, Dictionary<int, ProcInfo> all)
+    {
+        lock (_lock)
+        {
+            HashSet<int> above = [pid, .. Desktop.Ancestors(pid, all)];
+            var found = _agents.Values.SelectMany(a => a.Runs.Where(now => above.Contains(now.Pid)).Select(now => Of(a, now))).ToList();
+            found.AddRange(_errands.Where(e => above.Contains(e.Pid)).Select(e => e.Who));
+            if (_live.Any(l => !all.ContainsKey(l.Pid)) || !_live.Any(l => above.Contains(l.Pid))) _live = _terminals.Scan();
+            found.AddRange(_live.Where(l => above.Contains(l.Pid)).Select(l => Of(IdOf(l), l)));
+            return found;
+        }
     }
 
     private static Caller Of(Agent a, AgentRun now) => new("agent:" + a.Id, Plain(a.Config.Name), now.Permission, a.Config.Group, now.Talks, now.For, a.Config.Cli);
@@ -107,7 +123,12 @@ public sealed partial class Hub
         void Terminal(string id)
         {
             if (_deliveries.TerminalOfTask(id) is { } its) id = its;
-            lock (_lock) if (_agents.TryGetValue(id, out var a)) { Needs(a.Reach, a.Config.Name); return; }
+            lock (_lock) if (_agents.TryGetValue(id, out var a)) 
+            {
+                Needs(a.Reach, a.Config.Name);
+                // An agent may be called as a terminal is, and the command would reach the terminal.
+                if (!_saved.Any(s => s.Id == id) && LiveBy(id) is null) return;
+            }
             var (s, l) = Target(id);
             Needs(Reach(s, l), "This terminal");
         }

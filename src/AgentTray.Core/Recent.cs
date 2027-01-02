@@ -34,6 +34,17 @@ public static class Recent
             : Directory.Exists(Path.Combine(r, name)) && Directory.EnumerateFiles(Path.Combine(r, name), "*.jsonl").Any());
     }
 
+    /// <summary>Where a conversation of Claude Code was, from its own record. Null when it is not known.</summary>
+    internal static string? FolderOf(string sessionId)
+    {
+        if (!sessionId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')) return null;
+        try
+        {
+            return Roots.Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories).Select(d => new FileInfo(Path.Combine(d, sessionId + ".jsonl"))).Where(f => f.Exists).Select(f => Read(f)?.Folder).FirstOrDefault(f => f is { Length: > 0 });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>Reads only the start and the end of the file: a long conversation has hundreds of megabytes.</summary>
     private static RecentSession? Read(FileInfo f)
     {

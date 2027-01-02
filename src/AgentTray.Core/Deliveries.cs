@@ -280,6 +280,9 @@ internal sealed class Deliveries
     /// <summary>A task that this one gave did not end.</summary>
     internal bool Has(string by) { lock (_lock) return _state.Items.Any(d => d.By == by && d.Over.Length == 0); }
 
+    /// <summary>Who gave the task that <see cref="Task"/> would answer with.</summary>
+    internal string? GiverOf(string id) { lock (_lock) return (_state.Items.FirstOrDefault(x => x is { By: not null, Note: false } && x.Id == id) ?? _state.Items.LastOrDefault(x => x is { By: not null, Note: false } && x.Terminal == id))?.By; }
+
     internal string? TerminalOfTask(string id) { lock (_lock) return _state.Items.FirstOrDefault(x => x is { By: not null, Note: false } && x.Id == id)?.Terminal; }
 
     internal Dictionary<string, TaskView> Tasks() { lock (_lock) return _state.Items.Where(d => d is { By: not null, Note: false }).GroupBy(d => d.Terminal).ToDictionary(g => g.Key, g => (g.FirstOrDefault(d => d.Over.Length == 0) ?? g.Last()).View); }

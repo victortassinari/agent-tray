@@ -28,6 +28,8 @@ public sealed class Settings
     public string Theme { get; set; } = "light";
     public string Language { get; set; } = "system";
     public List<GroupConfig> Groups { get; set; } = [];
+    /// <summary>What agents and terminals may do with each other. Null or empty: whatever their permission lets them.</summary>
+    public List<Wall>? Walls { get; set; }
     /// <summary>Which agent answers each WhatsApp or Telegram conversation.</summary>
     public List<RouteConfig> Routes { get; set; } = [];
     /// <summary>For each CLI, the model of whatever does not choose one.</summary>
@@ -124,6 +126,8 @@ public sealed class BrowserConfig
 /// <summary>A terminal kept in the tray.</summary>
 public sealed class SavedSession
 {
+    /// <summary>Who else was above who opened it, so that what one opens gets no further than any of them.</summary>
+    public List<string>? Line { get; set; }
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Group { get; set; } = "";
@@ -424,6 +428,8 @@ public sealed class Response
     public List<UsageView>? Usage { get; set; }
     public TaskView? Task { get; set; }
     public List<Step>? Steps { get; set; }
+    /// <summary>For each process that was asked about, what may be done with who runs it.</summary>
+    public Dictionary<string, List<string>>? Reach { get; set; }
     public List<ScheduledTask>? Scheduled { get; set; }
     public WebView? Web { get; set; }
     /// <summary>What another program answered, as it came.</summary>

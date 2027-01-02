@@ -335,7 +335,7 @@ public sealed class Usage(Store store)
     }
 
     /// <summary>The sums since a day, for each value of <paramref name="by"/>, which are of <see cref="Keys"/>. The ones of more tokens first, and days in order.</summary>
-    public List<UsageView> Of(IReadOnlyList<string> by, DateTime since)
+    public List<UsageView> Of(IReadOnlyList<string> by, DateTime since, Func<string, bool>? of = null)
     {
         if (by.FirstOrDefault(b => !Keys.Contains(b)) is { } odd) throw new ArgumentException($"There is no {odd} in what was spent. Use: {string.Join(", ", Keys)}.");
         if (by.Count == 0) by = ["who"];
@@ -344,7 +344,7 @@ public sealed class Usage(Store store)
             if (Directory.Exists(store.PathOf("usage")))
                 foreach (var file in Directory.EnumerateFiles(store.PathOf("usage"), "*.jsonl").Where(f => string.CompareOrdinal(Path.GetFileNameWithoutExtension(f), $"{since:yyyy-MM}") >= 0).Order())
                     foreach (var line in Store.ReadShared(file).Split('\n').Select(l => l.Trim('\0')))
-                        try { if (line.Length > 1 && JsonSerializer.Deserialize(line, WireJson.Default.Spent) is { } s && s.At.LocalDateTime >= since) all.Add(s); } catch (JsonException) { /* cut by a crash */ }
+                        try { if (line.Length > 1 && JsonSerializer.Deserialize(line, WireJson.Default.Spent) is { } s && s.At.LocalDateTime >= since && (of is null || of(s.Who))) all.Add(s); } catch (JsonException) { /* cut by a crash */ }
         var names = all.GroupBy(s => s.Who).ToDictionary(g => g.Key, g => g.Last().Name is var n && g.Key.StartsWith("terminal:") ? $"{n} ({g.Key["terminal:".Length..]})" : n);
         string? Value(Spent s, string key) => key switch
         {

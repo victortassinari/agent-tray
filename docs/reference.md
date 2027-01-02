@@ -24,6 +24,36 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 A session goes to the group you chose. Without one, it goes to the group whose folder contains it; the longest match wins. A `*` at the end also takes
 siblings: `~/code/shop*` covers `~/code/shop-fix`.
 
+### Groups that do not reach each other
+
+Without rules, each agent and terminal may do whatever its [permission](orchestrating.md#permission) lets it, in any group. To keep projects or companies apart,
+say what the others may do with a group: in the window, **Between groups**; in the web panel, in Settings; or
+
+```
+atray wall Work --allow see,talk                   # the other groups see that it is there and talk to it, and nothing else
+atray wall Work --from self --allow see            # inside the group too
+atray wall Work --from lead --allow all            # one agent is an exception
+atray wall front-desk --allow none                 # and one agent is closed to the other groups, whatever its group says
+atray walls
+```
+
+| | |
+| --- | --- |
+| `see` | it is in the list. Without it, every command answers as if it did not exist |
+| `talk` | `send` and `ask` |
+| `watch` | what it does and did: `peek`, `result`, `agent`, `messages`, `stats`, what is scheduled, its past conversations |
+| `meddle` | open, show, close, stop, edit, schedule for it, and choose who answers its conversations |
+
+- What is said of an agent or a terminal counts before what is said of its group; and for each, the rule for who asks, then for their group, then for the others.
+- A rule only takes away: it never gives more than the permission. You, in the window, the panel or your own shell, always see everything.
+- What an agent opens or creates gets no further than the agent. The answer to what it asked for is always its own.
+- While there are rules, only you change them, the groups, and the group of each one. An agent that writes another group in its `agent.json` waits for you.
+- Another program where agents meet can ask with `atray reach <pid>`, and refuse by the same rules. It tells "nothing" of a hidden one from "not known".
+
+**What this does not do.** It is checked by Agent Tray, in everything that goes through it. It is not a wall of the system. An agent that may run any command runs as you: it can
+read and change your files, the settings of Agent Tray and the records of the other CLIs among them, and start a program that does not look like its own. It can also ask
+another agent, one that you let reach both sides. Agents that must not trust each other need separate users of the system, or separate computers.
+
 ## Restart
 
 Agent Tray writes down which terminals are open and which conversation each one is in, reading what each CLI records on your disk. After the computer

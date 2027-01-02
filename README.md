@@ -27,7 +27,8 @@ folder of personal agents that only spend tokens when someone talks to them.
   and daily limits.
 - **Routines.** An agent or a terminal can [do something by itself](docs/routines.md) at a time or every so many minutes, with a small model or a script that looks first, and only
   speaks when there is something to say.
-- **Groups and browsers.** Put sessions in groups like Personal or Work. An agent or a group can have a separate Chrome or Edge profile.
+- **Groups and browsers.** Put sessions in groups like Personal or Work. An agent or a group can have a separate Chrome or Edge profile. You choose what the agents of a group
+  [may see and do in another](docs/reference.md#groups-that-do-not-reach-each-other).
 - **Models.** Choose a default model for each CLI, from the list the CLI itself gives, and another one for any agent.
 - **Fits a phone.** The window adapts to a small screen, for when you reach your computer by remote access.
 - **All of it from the command line.** What the window does, `atray` does too.
