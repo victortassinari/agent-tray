@@ -28,7 +28,7 @@ const string help = """
 
     Terminals
       atray list                                   agents and terminals, with their status
-      atray open [folder] [--cli claude | --cli shell, without an agent] [--name "My project"] [--group Work] [--model opus]
+      atray open [folder] [--cli C, or the same as the agent that opens it | --cli shell, without an agent] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
                  [--account <of claude-swap, or of Codex>] [--host <SSH name; the folder is there>]
       atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
@@ -256,7 +256,7 @@ try
                 Command = "open", Flag = args.Contains("--hidden") || (!args.Contains("--visible") && (await State()).Settings.OpenHidden),
                 Session = new()
                 {
-                    Folder = Option("--host") is null ? Path.GetFullPath(args.Length > 1 && !args[1].StartsWith("--") ? args[1] : ".") : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "claude", Name = Option("--name") ?? "",
+                    Folder = Option("--host") is null ? Path.GetFullPath(args.Length > 1 && !args[1].StartsWith("--") ? args[1] : ".") : Needs(1), Host = Option("--host"), Account = Option("--account"), Cli = Option("--cli") ?? "", Name = Option("--name") ?? "",
                     Group = Option("--group") ?? "", Model = Option("--model"), Permission = Permission(Option("--permission")) ?? "", SessionId = Option("--resume"), OpenAtStartup = args.Contains("--startup"), Hibernates = !args.Contains("--keep-open"),
                 },
             }));

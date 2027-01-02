@@ -281,7 +281,7 @@ public sealed class LeadingTests : IDisposable
         foreach (var (name, permission, service) in new[] { ("safe", "safe", false), ("auto", "auto", false), ("full", "full", false), ("front", "safe", true) })
             Agent.Create(agents, new() { Name = name, Permission = permission, Enabled = false, Service = service ? new() { Enabled = true } : null });
         SavedSession Closed(string id, string cli, string permission, string? by) => new() { Id = id, Name = id, Cli = cli, Folder = _dir, Permission = permission, OpenedBy = by };
-        Store.Write(_store.PathOf("sessions.json"), [Closed("aaaaa1", "claude", "safe", null), Closed("aaaaa2", "claude", "safe", "agent:x"), Closed("aaaaa3", "claude", "full", null), Closed("aaaaa4", "opencode", "safe", null), Closed("aaaaa5", "opencode", "auto", "agent:x")], FileJson.Default.ListSavedSession);
+        Store.Write(_store.PathOf("sessions.json"), [Closed("aaaaa1", "claude", "safe", null), Closed("aaaaa2", "claude", "safe", "agent:x"), Closed("aaaaa3", "claude", "full", null), Closed("aaaaa4", "opencode", "safe", null), Closed("aaaaa5", "opencode", "auto", "agent:x"), Closed("aaaaa9", "shell", "safe", null)], FileJson.Default.ListSavedSession);
         Store.Write(_store.PathOf("settings.json"), new() { AgentsFolder = agents }, FileJson.Default.Settings);
         var hub = new Hub(_store);
         Assert.True((await hub.Handle(new() { Command = "settings", Settings = hub.Settings })).Ok); // loads the agents
@@ -350,6 +350,24 @@ public sealed class LeadingTests : IDisposable
         Assert.Equal("safe", hub.Settings.TerminalPermission);
         Assert.True((await hub.Handle(new() { Command = "settings", Settings = s })).Ok);
         Assert.Equal("full", hub.Settings.TerminalPermission);
+    }
+
+    [Theory]
+    [InlineData("agy", null, "", "agy")]
+    [InlineData("codex", null, "", "codex")]
+    [InlineData("codex", null, "grok", "grok")] // asked for
+    [InlineData(null, "aaaaa4", "", "opencode")]
+    [InlineData(null, "aaaaa9", "", "claude")] // a terminal without an agent
+    [InlineData(null, "zzzzzz", "", "claude")] // not known
+    [InlineData(null, null, "", "claude")] // a person
+    public async Task A_new_terminal_runs_the_same_cli_as_who_opens_it(string? agent, string? terminal, string asked, string cli)
+    {
+        if (agent is not null) Agent.Create(Path.Combine(_dir, "agents"), new() { Name = agent, Cli = agent, Permission = "full", Enabled = false });
+        var hub = await MakeHub();
+        // The name of the computer is not valid, so nothing opens.
+        var s = new SavedSession { Folder = "~", Cli = asked, Host = "-not valid", Permission = terminal is null ? "full" : "safe" };
+        Assert.NotNull((await hub.Handle(new() { Command = "open", Session = s, FromAgent = agent, FromTerminal = terminal })).Error);
+        Assert.Equal(cli, s.Cli);
     }
 
     [Fact]
