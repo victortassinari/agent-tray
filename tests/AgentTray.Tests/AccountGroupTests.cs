@@ -244,6 +244,8 @@ public sealed class AccountGroupTests : IDisposable
             Assert.Single(hub.Settings.CopyBetween!);
             Assert.Null((await Save(device, Groups)).Error);
         }
+        // A program that ended before it was looked at may have been of an agent.
+        Assert.Contains("not known", (await hub.Handle(new() { Command = "web-code" }, int.MaxValue - 3)).Error);
         // Who says by the wire that it is the owner is not believed, nor one that says a browser without being the panel.
         Assert.DoesNotContain("owner", JsonSerializer.Serialize(new Request { Command = "x", Owner = true }, WireJson.Default.Request), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Only the owner", (await hub.Handle(new() { Command = "settings", FromAgent = "helper", Device = mine, Settings = new() { AgentsFolder = agents, CopyBetween = [] } })).Error);
