@@ -11,6 +11,7 @@ public sealed class AnswerOrderTests : IDisposable
     private readonly List<(string Project, string Text, bool Now)> _said = [];
     private readonly List<(int Pid, int Option)> _chosen = [];
     private readonly List<(string Agent, string Project)> _spoke = [];
+    private TimeSpan _ago = TimeSpan.FromMinutes(1);
     public AnswerOrderTests() => _store = new(_dir);
     public void Dispose() { for (var i = 0; ; i++) try { Directory.Delete(_dir, true); return; } catch (IOException) when (i < 20) { Thread.Sleep(100); } }
 
@@ -46,7 +47,7 @@ public sealed class AnswerOrderTests : IDisposable
     private Approvals Make(Func<int, string> screen, bool quiet = false, Func<string, Incoming, bool>? written = null) => new(_store)
     {
         Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Screen = l => screen(l.Pid), Look = l => l, Quiet = () => quiet,
-        Spoke = (_, _) => { lock (_spoke) return [.. _spoke]; }, Written = written ?? ((_, _) => false),
+        Spoke = (_, _) => { lock (_spoke) return [.. _spoke.Select((s, i) => (s.Agent, s.Project, DateTimeOffset.Now - _ago * (i + 1)))]; }, Written = written ?? ((_, _) => false),
         Send = (project, _, text, now) => { lock (_said) _said.Add((project, text, now)); return Task.FromResult(Handover.Sent); },
         Choose = (l, _, option) => { lock (_chosen) _chosen.Add((l.Pid, option)); return true; },
     };
@@ -234,9 +235,12 @@ public sealed class AnswerOrderTests : IDisposable
         Put(t + 1000, t + 20_000, "Helper", "home");
         Put(t + 2000, t + 200_000, "Agent Tray", "pedido bcd3"); // after the answer
         Put(t + 3000, t + 30_000, "Other", "x", "elsewhere");
-        Put(t + 4000, t + 95_000, "Helper", "home", state: "queued");
+        Put(t + 4000, t + 95_000, "Helper", "home", state: "failed"); // it may be there
+        Put(t + 4200, t + 97_000, "Helper", "home", state: "queued");
         File.WriteAllText(Path.Combine(receipts, $"{t + 5000}-0123abcd.json"), "{");
-        Assert.Equal([("Agent Tray", "pedido bcd2"), ("Helper", "home")], CourierSaid.Before(_dir, "home", DateTimeOffset.FromUnixTimeMilliseconds(t + 100_000)));
+        Put(t + 4500, t + 96_000, "Agent Tray", "pedido bcd4", state: "failed"); // nobody saw it
+        Assert.Equal([("Helper", "home", 95), ("Agent Tray", "pedido bcd2", 90), ("Helper", "home", 20)],
+            CourierSaid.Before(_dir, "home", DateTimeOffset.FromUnixTimeMilliseconds(t + 100_000)).Select(s => (s.Agent, s.Project, (int)((s.At.ToUnixTimeMilliseconds() - t) / 1000))));
         Assert.Empty(CourierSaid.Before(Path.Combine(_dir, "none"), "home", DateTimeOffset.Now));
     }
 
@@ -247,5 +251,91 @@ public sealed class AnswerOrderTests : IDisposable
     {
         File.WriteAllText(Path.Combine(_dir, "config.json"), config);
         Assert.Equal(quiet, CourierSaid.Quiet(_dir, TimeSpan.FromHours(hour)));
+    }
+
+    [Fact]
+    public async Task The_same_answer_by_another_listener_does_not_go_to_the_agent()
+    {
+        var a = Make(_ => Account);
+        await a.Watch([Stopped(1)]);
+        _spoke.Add(("Agent Tray", "pedido " + IdOf(0)));
+        var m = Said("3");
+        Assert.True(a.Take(m));
+        await Until(() => Count == 2);
+        Assert.True(a.Take(m));
+        Assert.Equal([(1, 3)], _chosen);
+    }
+
+    [Fact]
+    public async Task A_question_that_crossed_with_the_answer_of_another_is_not_answered_by_it()
+    {
+        var a = Make(_ => Account);
+        await a.Watch([Stopped(1)]);
+        _ago = TimeSpan.FromSeconds(1);
+        _spoke.AddRange([("Agent Tray", "pedido " + IdOf(0)), ("Agent Tray", "pedido bcd2")]); // the second one is closed
+        Assert.True(a.Take(Said("3")));
+        await Until(() => Count == 2);
+        Assert.Empty(_chosen);
+        Assert.Contains($"*{IdOf(0)} 3*", _said[1].Text);
+    }
+
+    [Fact]
+    public async Task A_notice_that_is_not_about_an_approval_counts_as_said()
+    {
+        var a = Make(_ => Account);
+        await a.Watch([Stopped(1)]);
+        _spoke.AddRange([("Agent Tray", "terminal"), ("Agent Tray", "pedido " + IdOf(0))]);
+        Assert.False(a.Take(Said("3")));
+    }
+
+    [Theory, InlineData("{0} 3", false), InlineData("3", false), InlineData("3", true)]
+    public async Task An_answer_that_comes_before_the_terminal_is_looked_at_waits_for_it(string text, bool quotes)
+    {
+        await Make(_ => Account).Watch([Stopped(1)]);
+        _spoke.Add(("Agent Tray", "pedido " + IdOf(0)));
+        var after = Make(_ => Account);
+        after.Load();
+        var m = Said(string.Format(text, IdOf(0)), quotes: quotes);
+        Assert.True(after.Take(quotes ? m with { For = "Agent Tray", Project = "pedido " + IdOf(0) } : m));
+        Assert.Empty(_chosen);
+        await after.Watch([Stopped(1)]);
+        await Until(() => Count == 2);
+        Assert.Equal([(1, 3)], _chosen);
+    }
+
+    [Fact]
+    public async Task One_that_moved_to_another_conversation_is_told_there()
+    {
+        var place = "home";
+        Approvals In() => new(_store) { Where = () => new() { Account = "phone", Conversation = place }, Grace = TimeSpan.Zero, Screen = _ => Account, Look = l => l,
+            Send = (project, _, text, now) => { lock (_said) _said.Add((project, text, now)); return Task.FromResult(Handover.Sent); } };
+        var a = In();
+        await a.Watch([Stopped(1)]);
+        place = "other";
+        await a.Watch([Stopped(1)]);
+        await In().Watch([Stopped(1)]);
+        Assert.Equal(2, Count);
+    }
+
+    [Theory, InlineData("[null]"), InlineData("[{\"id\": null}]"), InlineData("[{\"id\": \"bcd2\", \"options\": null}]"), InlineData("nothing")]
+    public async Task A_record_that_is_not_right_stops_nothing(string text)
+    {
+        File.WriteAllText(Path.Combine(_dir, "asked.json"), text);
+        await Make(_ => Account).Watch([Stopped(1)]);
+        Assert.Equal(1, Count);
+    }
+
+    [Fact]
+    public async Task What_was_asked_in_writing_takes_one_number_alone()
+    {
+        var typed = new List<string>();
+        var w = new InWriting(_store) { Where = () => new() { Account = "phone", Conversation = "home" }, Name = () => "bcd2", Send = (_, _) => Task.FromResult(Handover.Sent), Deliver = (_, m) => typed.Add(m.Text) };
+        await w.Ask("abc123", "Shop", "1 or 2?");
+        Assert.True(w.Waits("bcd2"));
+        Assert.True(w.Take(Said("1") with { For = "Agent Tray", Project = "question bcd2" }));
+        Assert.False(w.Waits("bcd2"));
+        Assert.Single(typed);
+        Assert.True(w.Take(Said("bcd2 and also this")));
+        Assert.Equal(2, typed.Count);
     }
 }

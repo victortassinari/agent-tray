@@ -27,11 +27,13 @@ internal sealed partial class Approvals
     /// <summary>Nobody is to be disturbed now. When it is not so, a question goes with the answers of the agents, and not after all of them.</summary>
     internal Func<bool> Quiet { get; init; } = () => true;
     /// <summary>Who spoke in the conversation before a moment, the newest first: the program, and the project that signed it. Empty when it is not known.</summary>
-    internal Func<ApprovalConfig, DateTimeOffset, List<(string Agent, string Project)>> Spoke { get; init; } = (_, _) => [];
+    internal Func<ApprovalConfig, DateTimeOffset, List<(string Agent, string Project, DateTimeOffset At)>> Spoke { get; init; } = (_, _) => [];
     /// <summary>Gives a message to a question that is not of a screen, by its name. False when there is none.</summary>
     internal Func<string, Incoming, bool> Written { get; init; } = (_, _) => false;
 
     private bool Hurry => !Quiet();
+    /// <summary>A person needs at least this to read a question and answer it.</summary>
+    private static readonly TimeSpan Crossing = TimeSpan.FromSeconds(5);
 
     // ---------------------------------------------------------------- a number alone
 
@@ -44,8 +46,8 @@ internal sealed partial class Approvals
         if (m.For is not null || m.Quotes || m.Forwarded || m.Authority != "owner" || !Together().IsMatch(plain)) return null;
         var numbers = Digits().Matches(plain).Select(x => int.Parse(x.Value, CultureInfo.InvariantCulture)).Distinct().ToList();
         // What Agent Tray says about an answer is not something to answer.
-        var spoke = Spoke(where, m.Wrote).Where(s => s.Agent != Signature || Quoted().IsMatch(s.Project)).ToList();
-        if (spoke.Count == 0 || spoke[0].Agent != Signature) return null;
+        var spoke = Spoke(where, m.Wrote).Where(s => s.Agent != Signature || s.Project is not ("approvals" or "aprovacoes")).ToList();
+        if (spoke.Count == 0 || spoke[0].Agent != Signature || !Quoted().IsMatch(spoke[0].Project)) return null;
         var last = Quoted().Match(spoke[0].Project).Groups["id"].Value;
         List<Approval> shown;
         Approval? newest;
@@ -56,9 +58,12 @@ internal sealed partial class Approvals
             shown = [.. spoke.Where(s => s.Agent == Signature).Select(s => Of(s.Project)).OfType<Approval>().Distinct()];
             newest = Of(spoke[0].Project);
         }
-        if (newest is null) return shown.Count == 0 && Written(last, m) ? () => Task.FromResult("") : null;
         var fit = shown.Where(a => numbers.All(a.Options.ContainsKey) && (numbers.Count == 1 || a.Several)).ToList();
-        if (fit is [var only] && only == newest) return () => Pick(m, newest, newest.Id, numbers.Count == 1 ? numbers[0] : -1, numbers, plain, true);
+        if (newest is null && fit.Count == 0) return Written(last, m) ? () => Task.FromResult("") : null;
+        // It came while they were answering the one before it, that is closed since then: the number may be of that one.
+        var crossed = m.Wrote - spoke[0].At < Crossing && spoke.Count > 1 && spoke[1].Agent == Signature && Quoted().IsMatch(spoke[1].Project) && Gone(spoke[1].Project);
+        bool Gone(string project) { lock (_lock) return !_open.ContainsKey(Quoted().Match(project).Groups["id"].Value); }
+        if (fit is [var only] && only == newest && !crossed) return () => Pick(m, newest, newest.Id, numbers.Count == 1 ? numbers[0] : -1, numbers, plain, true);
         return () =>
         {
             store.Log($"a number alone: {shown.Count} questions are open, and it fits {fit.Count}");
@@ -76,15 +81,21 @@ internal sealed partial class Approvals
     private string _asked = "";
 
     /// <summary>What was asked before Agent Tray restarted. Their names are not given to anything else.</summary>
-    private List<ToldQuestion> Before()
+    private List<ToldQuestion> Before() { lock (_lock) return [.. Loaded()]; }
+
+    /// <summary>To be called before any message comes.</summary>
+    internal void Load() => Before();
+
+    /// <summary>Under the lock.</summary>
+    private List<ToldQuestion> Loaded()
     {
         // A terminal that is still stopped is seen in the first rounds.
         if (_before is { Count: > 0 } && DateTime.UtcNow > _beforeUntil) _before.Clear();
         if (_before is not null) return _before;
         List<ToldQuestion> all = [];
-        try { all = [.. Store.Read(AskedFile, FileJson.Default.ListToldQuestion).Where(t => Named3().IsMatch(t.Id) && (t.OnlyNo is null || Named3().IsMatch(t.OnlyNo)))]; }
+        try { all = [.. Store.Read(AskedFile, FileJson.Default.ListToldQuestion).Where(t => t is { Id: not null, Print: not null, There: not null, Options: not null } && Named3().IsMatch(t.Id) && (t.OnlyNo is null || Named3().IsMatch(t.OnlyNo)))]; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { store.LogOnce("what was asked before", e); }
-        lock (_lock) foreach (var t in all) { _used.Add(t.Id); if (t.OnlyNo is { } no) _used.Add(no); }
+        foreach (var t in all) { _used.Add(t.Id); if (t.OnlyNo is { } no) _used.Add(no); }
         _beforeUntil = DateTime.UtcNow.AddMinutes(3);
         return _before = all;
     }
@@ -96,12 +107,38 @@ internal sealed partial class Approvals
     /// </summary>
     private ToldQuestion? Again(LiveSession l, string print, string there, bool runs)
     {
-        var all = Before();
-        var i = all.FindIndex(t => t.Pid == l.Pid && t.Started == l.Started);
-        if (i < 0) return null;
-        var t = all[i];
-        all.RemoveAt(i); // only the first question after the restart can be that one
+        ToldQuestion? t;
+        // Only the first question after the restart can be that one. It is still waited for until it has its name, or does not.
+        lock (_lock) t = Loaded().Find(t => t.Pid == l.Pid && t.Started == l.Started);
+        if (t is null) return null;
         return t.Print == print && t.There == there && (t.At == l.StatusAt && (t.At != 0 || !runs) || l is { Guessed: true, Cli: "claude" } && !runs) ? t : null;
+    }
+
+    /// <summary>The ones of this terminal are settled.</summary>
+    private void Settle(LiveSession l) { lock (_lock) Loaded().RemoveAll(t => t.Pid == l.Pid && t.Started == l.Started); }
+
+    /// <summary>How long an answer waits for its question to be found again after a restart.</summary>
+    internal TimeSpan Finding { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>An answer to a question from before the restart, that came before its terminal was looked at: it waits for that, and is then taken as any other.</summary>
+    private bool Early(Incoming m, string plain, string? quoted, bool here, ApprovalConfig where)
+    {
+        bool Waits(string? id) { lock (_lock) return id is not null && Loaded().Any(t => t.Id == id || t.OnlyNo == id); }
+        var id = quoted ?? plain.Split([' ', '\n', ',', ':', '.', '*'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(Waits);
+        if (id is null && here && m is { For: null, Quotes: false } && Together().IsMatch(plain) && Spoke(where, m.Wrote).FirstOrDefault(s => s.Agent != Signature || s.Project is not ("approvals" or "aprovacoes")) is { Agent: Signature } last
+            && Quoted().Match(last.Project) is { Success: true } q) id = q.Groups["id"].Value;
+        if (!Waits(id)) return false;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var end = DateTime.UtcNow + Finding; Waits(id) && DateTime.UtcNow < end;) await Task.Delay(200);
+                if (Waits(id)) await Back(m, here, Gone); // its terminal did not come back
+                else if (!Take(m) && m.Authority is not null) await Back(m, here, Texts.T("I did not understand, and nothing was done. Answer again, quoting the question.", "Não entendi, e nada foi feito. Responda de novo, citando a pergunta."));
+            }
+            catch (Exception e) { store.Log($"approval: {e.Message}"); }
+        });
+        return true;
     }
 
     /// <summary>It takes the name it had, and no more than could be answered then.</summary>
@@ -122,12 +159,12 @@ internal sealed partial class Approvals
     }
 
     /// <summary>Writes what is open on the screens, when it changed.</summary>
-    private void Remember(string there)
+    private void Remember()
     {
         List<ToldQuestion> now;
         lock (_lock) now = [.. _stopped.Values.Where(s => s is { Open: not null, Told.Length: > 0 } && _open.ContainsKey(s.Open.Id)).Select(s => new ToldQuestion
         {
-            Pid = s.Session.Pid, Started = s.Session.Started, At = s.At, Print = s.Told!, There = there, Id = s.Open!.Id, OnlyNo = s.Open.OnlyNo,
+            Pid = s.Session.Pid, Started = s.Session.Started, At = s.At, Print = s.Told!, There = s.There, Id = s.Open!.Id, OnlyNo = s.Open.OnlyNo,
             CanAllow = s.Open.CanAllow, Options = [.. s.Open.Options.Keys.Order()], Words = s.Open.Words is not null, Reach = s.Open.Reach.Count,
         })];
         // Those of a terminal that was not looked at yet are still good.
@@ -145,7 +182,7 @@ internal static class CourierSaid
     private const int Most = 150;
 
     /// <summary>Who spoke in a conversation before a moment, the newest first, from the receipts of the last day.</summary>
-    internal static List<(string Agent, string Project)> Before(string data, string conversation, DateTimeOffset moment)
+    internal static List<(string Agent, string Project, DateTimeOffset At)> Before(string data, string conversation, DateTimeOffset moment)
     {
         try
         {
@@ -159,12 +196,13 @@ internal static class CourierSaid
                 try { r = JsonNode.Parse(Store.ReadShared(file)) as JsonObject; }
                 catch (Exception e) when (e is IOException or JsonException) { continue; }
                 string? Get(string n) => r?[n] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-                if (Get("state") != "sent" || (Get("to") ?? owner) != conversation) continue;
+                // One without an answer from the network may be there: nobody answers it, but it counts as said.
+                if (Get("state") is not "sent" && (Get("state") is not ("sending" or "failed") || Get("agent") == Approvals.Signature) || (Get("to") ?? owner) != conversation) continue;
                 // It counts from when it left, and not from when it was asked: it may have waited in the queue.
                 if (r!["triedAt"] is not JsonValue at || !at.TryGetValue<long>(out var sent) || sent > until) continue;
                 all.Add((sent, Get("agent") ?? "", Get("project") ?? ""));
             }
-            return [.. all.OrderByDescending(x => x.At).Select(x => (x.Agent, x.Project))];
+            return [.. all.OrderByDescending(x => x.At).Select(x => (x.Agent, x.Project, DateTimeOffset.FromUnixTimeMilliseconds(x.At)))];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }

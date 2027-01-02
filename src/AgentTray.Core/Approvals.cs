@@ -311,6 +311,8 @@ internal sealed partial class Approvals(Store store)
         public (string? Print, DateTime At, DateTime Since) Moved { get; set; }
         public int Times { get; set; }
         public Approval? Open { get; set; }
+        /// <summary>The conversation it was told in.</summary>
+        public string There { get; set; } = "";
     }
 
     private readonly Dictionary<int, Stopped> _stopped = [];
@@ -381,7 +383,7 @@ internal sealed partial class Approvals(Store store)
                 var seen = q?.Print ?? c?.Print;
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
-                (s.Open, s.Failed) = (null, null);
+                (s.Open, s.Failed, s.There) = (null, null, there);
                 s.Moved = default;
                 var first = s is { Told: null, Times: 0 };
                 s.Told = seen ?? ""; // before it goes: an answer may come while it does, and change this
@@ -422,8 +424,10 @@ internal sealed partial class Approvals(Store store)
                             return Texts.T("Your answer is kept, but the question could not be closed. It is typed as soon as the terminal is free. If the question comes again, answer it with 0.",
                                 "A sua resposta está guardada, mas não deu para fechar a pergunta. Ela é digitada assim que o terminal ficar livre. Se a pergunta chegar de novo, responda 0.");
                         }));
-                        if (first && Again(l, print, there, false) is { } told) Renamed(s.Open, told); // the owner has it already
-                        else await Tell(s.Open, c);
+                        var told = first ? Again(l, print, there, call is not null) : null;
+                        if (told is not null) Renamed(s.Open, told); // the owner has it already
+                        Settle(l);
+                        if (told is null) await Tell(s.Open, c);
                     }
                     else if (q is null) await Unread(NameOf(l), screen);
                     else
@@ -447,8 +451,10 @@ internal sealed partial class Approvals(Store store)
                         var same = call ?? Pending.Of(q, Waiting(l));
                         string? does = null;
                         try { if (same is not null) does = Questions.Describe(same.Tool, same.Input); } catch (InvalidOperationException) { }
-                        if (first && Again(l, print, there, true) is { } told) Renamed(s.Open, told);
-                        else await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, Hurry, does, q.Trust);
+                        var told = first ? Again(l, print, there, true) : null;
+                        if (told is not null) Renamed(s.Open, told);
+                        Settle(l);
+                        if (told is null) await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, Hurry, does, q.Trust);
                     }
                     s.Times++;
                     s.Unknown = null;
@@ -463,7 +469,7 @@ internal sealed partial class Approvals(Store store)
                     else (s.Told, s.Next) = (null, DateTime.UtcNow.AddMinutes(1));
                 }
             }
-            Remember(there);
+            Remember();
             Problem = _stopped.Values.Where(s => s.Failed is not null).Select(s => Texts.T($"{NameOf(s.Session)} waits for your approval, and you could not be asked by message: {s.Failed!.Value.Why}",
                 $"{NameOf(s.Session)} espera a sua aprovação, e não deu para pedir por mensagem: {s.Failed!.Value.Why}")).FirstOrDefault();
         }
@@ -569,7 +575,10 @@ internal sealed partial class Approvals(Store store)
         if (!here && m.Authority != "owner") return false;
         var quoted = here && m.For == Signature && Quoted().Match(m.Project ?? "") is { Success: true } p ? p.Groups["id"].Value : null;
         var plain = Plain(m.Words);
+        if (Early(m, plain, quoted, here, w)) return true;
         if (Listed(m, plain, quoted, here)) return true;
+        // It came by another listener, and its question may be closed since then.
+        if (Together().IsMatch(plain)) lock (_lock) if (_seen.Contains(m.Message.Id)) return true;
         if (here && Alone(m, plain, w) is { } alone)
         {
             lock (_lock)

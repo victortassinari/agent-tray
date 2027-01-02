@@ -92,7 +92,7 @@ public sealed partial class Hub : IDisposable
             Where = () => _settings.Approvals,
             Quiet = () => CourierSaid.Quiet(CourierFiles.Data, DateTime.Now.TimeOfDay),
             Spoke = (place, moment) => CourierSaid.Before(CourierFiles.Data, place.Conversation, moment),
-            Written = (id, m) => _inWriting!.Take(m with { For = Approvals.Signature, Project = $"{Texts.T("request", "pedido")} {id}" }),
+            Written = (id, m) => _inWriting!.Waits(id) && _inWriting.Take(m with { For = Approvals.Signature, Project = $"question {id}" }),
             Send = async (project, answers, text, urgent) =>
             {
                 var place = _settings.Approvals?.Conversation;
@@ -282,6 +282,7 @@ public sealed partial class Hub : IDisposable
     public void Start()
     {
         LoadAgents();
+        _approvals.Load();
         _agenda.EndLeftovers();
         _live = _terminals.Scan();
         _ = Task.Run(Restore);
