@@ -41,6 +41,12 @@
           <Button x:Name="QuotasButton" Classes="flat" HorizontalAlignment="Stretch" Padding="14,10" Click="OpenQuotas" ToolTip.Tip="{local:T 'Quotas', 'Cotas'}" AutomationProperties.Name="{local:T 'Quotas', 'Cotas'}">
             <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="Gauge" /><TextBlock Classes="label" Text="{local:T 'Quotas', 'Cotas'}" VerticalAlignment="Center" /></StackPanel>
           </Button>
+          <Button x:Name="ComputersButton" Classes="flat" HorizontalAlignment="Stretch" Padding="14,10" Click="OpenComputers" ToolTip.Tip="{local:T 'Computers', 'Computadores'}" AutomationProperties.Name="{local:T 'Computers', 'Computadores'}">
+            <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="ServerNetwork" /><TextBlock Classes="label" Text="{local:T 'Computers', 'Computadores'}" VerticalAlignment="Center" /></StackPanel>
+          </Button>
+          <Button x:Name="PanelButton" Classes="flat" HorizontalAlignment="Stretch" Padding="14,10" Click="OpenPanel" ToolTip.Tip="{local:T 'In the browser', 'No navegador'}" AutomationProperties.Name="{local:T 'In the browser', 'No navegador'}">
+            <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="Web" /><TextBlock Classes="label" Text="{local:T 'In the browser', 'No navegador'}" VerticalAlignment="Center" /></StackPanel>
+          </Button>
           <Button x:Name="AddGroup" Classes="flat" HorizontalAlignment="Stretch" Padding="14,10" Click="NewGroup" ToolTip.Tip="{local:T 'New group', 'Novo grupo'}" AutomationProperties.Name="{local:T 'New group', 'Novo grupo'}">
             <StackPanel Orientation="Horizontal" Spacing="12"><mi:MaterialIcon Kind="FolderPlusOutline" /><TextBlock Classes="label" Text="{local:T 'New group', 'Novo grupo'}" VerticalAlignment="Center" /></StackPanel>
           </Button>

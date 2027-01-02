@@ -36,7 +36,7 @@ public sealed class WindowTests
             Item("d0e1f2", "terminal", "Taxes", "Personal", "claude", null, "closed", "", "/documents/taxes"),
             Item("p42", "terminal", "Blog", "", "grok", null, "idle", "", "/code/blog", memory: 141, saved: false),
         ],
-        Settings = new() { CourierFolder = "/code/courier", Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#7C4DFF" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
+        Settings = new() { CourierFolder = "/code/courier", Theme = theme, Language = language, Groups = [new() { Name = "Personal", Color = "#1A73E8" }, new() { Name = "Shop", Color = "#00BFA5", Browser = new() { Enabled = true } }] },
         Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], CodexAccounts = ["work", "studio"], Hosts = ["build-server"],
     };
 

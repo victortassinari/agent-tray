@@ -5,7 +5,7 @@ rid=$1; root=$(cd "$(dirname "$0")/.." && pwd); out=${2:-$root/dist}; name=agent
 work=$out/$name; rm -rf "${work:?}"; mkdir -p "$work"
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Directory.Build.props")
 case $rid in osx-*) app="$work/Agent Tray.app"; bin="$app/Contents/MacOS";; *) app=; bin=$work/agent-tray;; esac
-for p in Unix Cli Window; do
+for p in Unix Cli Web Window; do
   dotnet publish "$root/src/AgentTray.$p" -c Release -r "$rid" --self-contained true -p:DebugType=none -m:2 -v:q --nologo -o "$bin"
 done
 cp "$root/LICENSE" "$root/THIRD-PARTY-LICENSES.md" "$bin/" 2>/dev/null || true

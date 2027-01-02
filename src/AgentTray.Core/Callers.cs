@@ -79,6 +79,7 @@ public sealed partial class Hub
     internal static string Reach(SavedSession s, LiveSession? l)
     {
         var known = Permissions.Most(s.Permission, l is null ? null : PermissionOf(l.Args));
+        if (s.Cli == Cli.Shell) return Permissions.Full;
         if (s.OpenedBy is not null) return known;
         if (s.Cli == "opencode") return Permissions.Full;
         for (var i = 0; i < l?.Args.Count - 1; i++)
@@ -124,7 +125,7 @@ public sealed partial class Hub
                 if (route.Agent.StartsWith(Deliveries.Prefix)) Terminal(route.Agent[Deliveries.Prefix.Length..]); else Needs(AgentOf(route.Agent).Reach, "This agent");
                 break;
             case "settings" when by.Permission != Permissions.Full && r.Settings is { } n:
-                if ((n.Approvals?.Account, n.Approvals?.Conversation, n.TrustFolders, Permissions.Clean(n.TerminalPermission), n.CourierFolder, n.AgentsFolder, n.SummaryAt) != (_settings.Approvals?.Account, _settings.Approvals?.Conversation, _settings.TrustFolders, Permissions.Clean(_settings.TerminalPermission), _settings.CourierFolder, _settings.AgentsFolder, _settings.SummaryAt)
+                if ((n.Approvals?.Account, n.Approvals?.Conversation, n.TrustFolders, Permissions.Clean(n.TerminalPermission), n.CourierFolder, n.AgentsFolder, n.SummaryAt, n.WebPanel, n.WebPort, string.Join(' ', n.WebHosts)) != (_settings.Approvals?.Account, _settings.Approvals?.Conversation, _settings.TrustFolders, Permissions.Clean(_settings.TerminalPermission), _settings.CourierFolder, _settings.AgentsFolder, _settings.SummaryAt, _settings.WebPanel, _settings.WebPort, string.Join(' ', _settings.WebHosts))
                     || !n.Routes.Select(x => (x.Account, x.Conversation, x.Agent, x.Permission)).SequenceEqual(_settings.Routes.Select(x => (x.Account, x.Conversation, x.Agent, x.Permission))))
                     throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, changes this setting.");
                 break;
@@ -134,6 +135,9 @@ public sealed partial class Hub
                 if (!agent) Terminal(r.Id ?? "");
                 break;
             case "schedule" or "unschedule" when by.Permission != Permissions.Full: throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, changes what is scheduled.");
+            case "view": Terminal(r.Id ?? ""); break;
+            case "web" or "web-start" or "web-code" or "web-login" or "web-check" or "web-revoke": Needs(Permissions.Full, "The web panel"); break;
+            case "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal": Needs(Permissions.Full, "The control of the courier"); break;
             case "quit" or "startup": Needs(Permissions.Full, "Agent Tray itself"); break;
         }
     }

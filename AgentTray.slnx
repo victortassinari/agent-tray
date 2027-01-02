@@ -3,6 +3,7 @@
     <Project Path="src/AgentTray.Cli/AgentTray.Cli.csproj" />
     <Project Path="src/AgentTray.Core/AgentTray.Core.csproj" />
     <Project Path="src/AgentTray.Unix/AgentTray.Unix.csproj" />
+    <Project Path="src/AgentTray.Web/AgentTray.Web.csproj" />
     <Project Path="src/AgentTray.Window/AgentTray.Window.csproj" />
     <Project Path="src/AgentTray/AgentTray.csproj" />
   </Folder>

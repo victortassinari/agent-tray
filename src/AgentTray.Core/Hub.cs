@@ -50,6 +50,7 @@ public sealed partial class Hub : IDisposable
         _settings = Store.Read(SettingsFile, FileJson.Default.Settings);
         _saved = Store.Read(SavedFile, FileJson.Default.ListSavedSession);
         _open = Store.Read(OpenFile, FileJson.Default.OpenSnapshot);
+        (_web, _panel) = (new(store), new(store));
         _notices = new(store) { Send = async (id, text) =>
         {
             var gone = await new Courier(_settings.CourierFolder, _store).Warn(id, text);
@@ -257,6 +258,7 @@ public sealed partial class Hub : IDisposable
         _ = Task.Run(Watch);
         _deliveries.Wake();
         _notices.Wake();
+        FollowPanel();
     }
 
     // ---------------------------------------------------------------- watching
@@ -349,9 +351,14 @@ public sealed partial class Hub : IDisposable
                 if (LiveOf(s) is not { } l) continue;
                 if (l.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
                 if (l is { Sure: true, Blank: true } && s.SessionId is not null) { s.SessionId = null; changed = true; SaveSaved(); }
+                if (s.Cli == Cli.Shell) continue;
                 if (Learn(s, l) | s.Blank != (s.Blank = l.Blank)) SaveSaved();
             }
         }
+        if (!_restoring && !_closing)
+            lock (_lock)
+                // A shell that ended has nothing to come back to.
+                if (_saved.RemoveAll(s => s is { Cli: Cli.Shell, OpenAtStartup: false } && !Starting(s.Id) && LiveOf(s) is null && _terminals.Find(s.Id) == 0) > 0) { changed = true; SaveSaved(); }
         if (!_closing) _ = Task.Run(() => Approve(live));
         if (!_restoring && !_closing) { Remember(); _ = Task.Run(() => Survey(live)); }
         if (changed) Changed?.Invoke();
@@ -599,6 +606,9 @@ public sealed partial class Hub : IDisposable
                 if (s.OpenedBy is not null) args.AddRange(Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)).Args);
                 await _terminals.Open(s, args, visible);
             }
+            else if (s.Cli == Cli.Shell)
+                // What is opened inside it is of the person, and not of this terminal: it does not get its mark.
+                await _terminals.Open(s, s.Run is { } first ? ["-lc", first + "; exec \"${SHELL:-/bin/sh}\" -l"] : ["-l"], visible, new() { ["AGENT_TRAY_ID"] = "" });
             else
             {
                 if (s is { Blank: true, SessionId: null }) fresh = true;
@@ -909,7 +919,7 @@ public sealed partial class Hub : IDisposable
         return new()
         {
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
-            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && Starting(s.Id) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Flags = s.Flags, Omitted = s.Omitted, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
+            Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && (Starting(s.Id) || s is { Cli: Cli.Shell }) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Flags = s.Flags, Omitted = s.Omitted, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
             Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, Since = l is { StatusAt: > 0 } ? DateTimeOffset.FromUnixTimeMilliseconds(l.StatusAt) : null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
         };
     }
@@ -934,7 +944,7 @@ public sealed partial class Hub : IDisposable
             var by = CallerOf(r, caller);
             if (by is not null) Allow(by, r);
             var response = await Do(r, by);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "task" or "peek" or "message")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "task" or "peek" or "message" or "web" or "web-check" or "web-code" or "courier")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -945,10 +955,13 @@ public sealed partial class Hub : IDisposable
 
     private async Task<Response> Do(Request r, Caller? by)
     {
+        if (r.Command is "web" || r.Command.StartsWith("web-")) return await Web(r);
+        if (r.Command is "courier" || r.Command.StartsWith("courier-")) return await CourierControl(r);
         switch (r.Command)
         {
             case "state": Look(); return new() { State = View() };
             case "show": Reveal(r.Id!); await Show(r.Id!); return new();
+            case "view": return await See(r.Id!);
             case "hide": HideTerminal(r.Id!); return new();
             case "hide-all": HideAll(); return new();
             case "close": Reveal(r.Id!); return new() { Text = await Close(r.Id!, by?.Who ?? "") };
@@ -959,6 +972,8 @@ public sealed partial class Hub : IDisposable
                 s.Permission = Born(_settings, s.Permission, by?.Permission);
                 s.Id = Store.NewId();
                 (s.OpenedBy, s.Asleep, s.Flags, s.Omitted, s.Blank) = (by?.Who, false, null, null, false);
+                s.Run = null;
+                if (s.Cli == Cli.Shell) Plain(s, by);
                 if (by is not null)
                 {
                     if (s.Group.Length == 0) s.Group = by.Group;
@@ -975,6 +990,7 @@ public sealed partial class Hub : IDisposable
                 if (s.Name.Length == 0) s.Name = s.Host is null || s.Folder != "~" ? Path.GetFileName(s.Folder) : s.Host;
                 // Saved first: a terminal that takes long to open is not lost.
                 lock (_lock) { _saved.Add(s); SaveSaved(); }
+                lock (_lock) _launched[s.Id] = DateTime.UtcNow;
                 try { await OpenTerminal(s, !r.Flag, fresh: s.SessionId is null); }
                 catch { lock (_lock) { _saved.Remove(s); SaveSaved(); } throw; }
                 return new() { Id = s.Id };
@@ -1008,6 +1024,7 @@ public sealed partial class Hub : IDisposable
             case "send":
             {
                 var (s, l) = Target(r.Id!);
+                if (s.Cli == Cli.Shell) throw new ArgumentException("This is a plain shell: there is no agent in it to send a task to.");
                 if (s.Host is not null) throw new ArgumentException("A terminal on another computer cannot say when it is free.");
                 if (s.Cli != "claude" && !Desktop.Current.ReadsScreen) throw new ArgumentException("On this system, only a Claude Code terminal can say when it is free.");
                 if (by?.Who == "terminal:" + s.Id) throw new ArgumentException("This is the terminal where you are.");
@@ -1028,7 +1045,9 @@ public sealed partial class Hub : IDisposable
             }
             case "peek":
             {
-                var l = Target(r.Id!).Live ?? throw new ArgumentException("This terminal is not open.");
+                var (its, seen) = Target(r.Id!);
+                if (its is { Cli: Cli.Shell, Host: null } && WindowOf(r.Id!) is var shell and not 0) return new() { Screen = Desktop.Current.Screen(shell, 0) };
+                var l = seen ?? throw new ArgumentException("This terminal is not open.");
                 if (l.Remote is null && l.Cli != "claude") _terminals.WithStatus(l);
                 return new() { Screen = Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) is { Length: > 0 } text ? text : throw new InvalidOperationException("Its screen cannot be read here. See it with: atray show " + r.Id) };
             }
@@ -1186,6 +1205,12 @@ public sealed partial class Hub : IDisposable
                 if (n2.SummaryAt.Length > 0 && n2.SummaryAt != _settings.SummaryAt && n2.Approvals is not { Conversation.Length: > 0 }) throw new ArgumentException("First choose the conversation of the approvals: the summary goes there.");
                 if (n2.ReceivedAfter is < 0 or > 3600) throw new ArgumentException("The time to say that a message arrived goes from 0 (never) to 3600 seconds.");
                 if (n2.HibernateAfter is < 0 or > 10_080) throw new ArgumentException("The time to hibernate goes from 0 (never) to 10080 minutes.");
+                if (n2.WebPort is < 1024 or > 65535) throw new ArgumentException("The port of the web panel goes from 1024 to 65535.");
+                n2.WebHosts = [.. n2.WebHosts.Select(h => h.Trim().ToLowerInvariant()).Where(h => h.Length > 0).Distinct()];
+                if (n2.WebHosts.FirstOrDefault(h => !IsHostName(h)) is { } wrong) throw new ArgumentException($"This is not the name of a computer: {wrong}");
+                n2.Computers = [.. n2.Computers.Select(h => h.Trim()).Where(h => h.Length > 0).Distinct()];
+                if (n2.Computers.FirstOrDefault(h => !Remote.Valid(h)) is { } odd) throw new ArgumentException($"This computer name is not valid: {odd}");
+                var follow = (n2.WebPanel, n2.WebPort) != (_settings.WebPanel, _settings.WebPort);
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
                 lock (_lock)
                 {
@@ -1201,6 +1226,7 @@ public sealed partial class Hub : IDisposable
                     }
                 }
                 LoadAgents();
+                if (follow) { if (_panel.Running && n2.WebPanel && _panel.Port != n2.WebPort) _panel.Stop(); FollowPanel(); }
                 return new();
             case "startup": Desktop.Current.StartsWithComputer = r.Flag; return new();
             case "recent": return new() { Recent = Recent.Claude(40) };
@@ -1254,8 +1280,27 @@ public sealed partial class Hub : IDisposable
 
     private void SaveSaved() => Store.Write(SavedFile, _saved, FileJson.Default.ListSavedSession);
 
-    private async Task Show(string id)
+    /// <summary>What a shell gets from who opens it: it has no limits, and belongs to this computer only where a terminal can live without a window.</summary>
+    private static void Plain(SavedSession s, Caller? by)
     {
+        if (string.IsNullOrWhiteSpace(s.Host) && !Desktop.Current.OpensHidden) throw new ArgumentException("A plain shell of this computer is only for Linux. On another computer, by SSH, it opens from anywhere.");
+        if (by is null) s.Permission = Permissions.Full;
+        (s.Model, s.SessionId, s.Account, s.Hibernates) = (null, null, null, false);
+    }
+
+    /// <summary>Opens it if it is not open, without a window, and says how to see it: by its id where it lives in tmux, or by the process that has its console.</summary>
+    private async Task<Response> See(string id)
+    {
+        var its = await Show(id, window: false);
+        for (var i = 0; i < 40 && _terminals.Find(its) == 0 && Target(its).Live is null; i++) await Task.Delay(250);
+        LiveSession? l;
+        lock (_lock) l = _live.FirstOrDefault(x => IdOf(x) == its) ?? LiveBy(its);
+        return new() { Id = its, Pid = l?.Pid };
+    }
+
+    private async Task<string> Show(string id, bool window = true)
+    {
+        void Bring(nint w) { if (window) Desktop.Current.Show(w); }
         SavedSession? s;
         LiveSession? l;
         Agent? agent;
@@ -1271,21 +1316,23 @@ public sealed partial class Hub : IDisposable
         {
             _ = Working(agent.Id);
             id = TerminalId(agent);
-            if (_terminals.Find(id) is var open and not 0) { Desktop.Current.Show(open); return; }
+            if (_terminals.Find(id) is var open and not 0) { Bring(open); return id; }
             // A copy of the conversation: the agent keeps using the original when a message arrives.
             var c = agent.Config;
-            await OpenTerminal(new() { Id = id, Name = c.Name, Cli = c.Cli, Folder = agent.Folder, SessionId = agent.SessionId, Account = c.Account, Model = c.Model, Permission = c.Permission }, true, fresh: agent.SessionId is null, fork: true);
-            return;
+            await OpenTerminal(new() { Id = id, Name = c.Name, Cli = c.Cli, Folder = agent.Folder, SessionId = agent.SessionId, Account = c.Account, Model = c.Model, Permission = c.Permission }, window, fresh: agent.SessionId is null, fork: true);
+            return id;
         }
         // Its window is looked for first: the CLI inside may still be starting.
         var w = WindowOf(id);
         if (w == 0 && l is not null) w = _terminals.HostOf(l.Pid);
-        if (w != 0 && (l is not null || Starting(id))) { Desktop.Current.Show(w); return; }
+        if (w != 0 && (l is not null || Starting(id) || s?.Cli == Cli.Shell)) { Bring(w); return l?.TrayId ?? id; }
+        if (!window && l is not null) return id; // opened elsewhere: its console may still be seen
         if (w != 0) Desktop.Current.Close(w); // the program has ended and Windows Terminal kept the window with its last words
         if (l is not null) throw new InvalidOperationException("This session has no window here: it runs inside another program.");
         if (s is null) throw new ArgumentException("This session has already ended.");
-        if (Starting(id)) return; // two clicks while the window opens do not make two sessions
-        await OpenTerminal(s, true);
+        if (Starting(id)) return id; // two clicks while the window opens do not make two sessions
+        await OpenTerminal(s, window);
+        return id;
     }
 
     private nint WindowOf(string id)
@@ -1383,6 +1430,7 @@ public sealed partial class Hub : IDisposable
     public void Dispose()
     {
         _end.Cancel();
+        _panel.Dispose();
         _terminals.RevealAll();
         lock (_lock)
         {

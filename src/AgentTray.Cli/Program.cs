@@ -28,7 +28,7 @@ const string help = """
 
     Terminals
       atray list                                   agents and terminals, with their status
-      atray open [folder] [--cli claude] [--name "My project"] [--group Work] [--model opus]
+      atray open [folder] [--cli claude | --cli shell, without an agent] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
                  [--account <of claude-swap, or of Codex>] [--host <SSH name; the folder is there>]
       atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
@@ -77,9 +77,19 @@ const string help = """
       atray route <account> <conversation or --others> --remove
       atray messages [conversation or id] [--all]  what happened to the last messages: received, delivered, read, answered or dropped, and why
 
+    The web panel: everything of here, and the terminals themselves, in a browser
+      atray web [--no-open]                        starts it, and prints its address with a code that is good for one sign-in, for ten minutes
+      atray web on | off                           on: it starts together with Agent Tray
+      atray web devices                            the browsers that signed in
+      atray web revoke <id | all>                  takes a browser away
+      atray web port <number>                      it listens only on this computer, always
+      atray web allow | refuse <name>              the name that a proxy of yours, as Tailscale, gives to this computer
+      atray connect <SSH name>                     opens the panel of another computer, by SSH, until Ctrl+C
+      atray connect <SSH name> --setup             leaves that computer ready: key, installation and the rest
+
     Groups
       atray groups
-      atray group <name> [--rename N] [--color #7C4DFF] [--folder F]... [--browser on|off] [--browser-keep-open on|off] [--remove]
+      atray group <name> [--rename N] [--color #1A73E8] [--folder F]... [--browser on|off] [--browser-keep-open on|off] [--remove]
 
     --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running, 3 not finished (wait).
     """;
@@ -345,7 +355,7 @@ try
         case "message": { var r = await Ask(new() { Command = "message", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "reply": { var r = await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }); return Print(r, r.Text is null ? null : () => Console.WriteLine(r.Text)); }
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
-        case "window" or "trust" or "retry" or "escape" or "type" or "slip" or "screen" or "screens" or "caret" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window" or "trust" or "retry" or "escape" or "type" or "slip" or "screen" or "screens" or "caret" or "console" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "retry": return OperatingSystem.IsWindows() && Native.Retry(int.Parse(Needs(1))) ? 0 : 1;
@@ -361,6 +371,14 @@ try
             return 0;
         }
         case "caret": return OperatingSystem.IsWindows() ? PrintText(Native.Caret(int.Parse(Needs(1)))) : 1;
+        case "console":
+        {
+            if (!OperatingSystem.IsWindows()) return 1;
+            using var typed = Console.OpenStandardInput();
+            using var shown = Console.OpenStandardOutput();
+            Native.Mirror(int.Parse(Needs(1)), typed, shown);
+            return 0;
+        }
         case "answer": return OperatingSystem.IsWindows() && (int.TryParse(Needs(3), out var option) ? Native.Choose(int.Parse(Needs(1)), Needs(2), option, args.ElementAtOrDefault(4) ?? "claude") : Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes")) ? 0 : 1;
         case "models":
         {
@@ -424,6 +442,58 @@ try
             if (words.Count != (others ? 0 : 1) + (remove ? 0 : 1)) throw new ArgumentException("Something is missing. See: atray help");
             var r = await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } });
             return Print(r, () => Console.WriteLine(r.Text is { } careful ? $"ok\n{careful}" : "ok"));
+        }
+        case "web" when args.Contains("--help"): Console.WriteLine(help[help.IndexOf("    The web panel", StringComparison.Ordinal)..help.IndexOf("    Groups", StringComparison.Ordinal)]); return 0;
+        case "web":
+        {
+            Known(1, "--no-open");
+            async Task<int> Set(Action<Settings> change) { var s = (await State()).Settings; change(s); return Print(await Ask(new() { Command = "settings", Settings = s })); }
+            switch (args.ElementAtOrDefault(1))
+            {
+                case "on" or "off": return await Set(s => s.WebPanel = args[1] == "on");
+                case "port": return await Set(s => s.WebPort = int.TryParse(Needs(2), out var n) ? n : throw new ArgumentException("The port is a number."));
+                case "allow": return await Set(s => s.WebHosts.Add(Needs(2)));
+                case "refuse": return await Set(s => s.WebHosts.RemoveAll(h => h.Equals(Needs(2), StringComparison.OrdinalIgnoreCase)));
+                case "revoke": { var r = await Ask(new() { Command = "web-revoke", Id = Needs(2) }); return Print(r, () => Console.WriteLine(r.Text == "0" ? "There is no browser with this id." : "ok")); }
+                case "devices":
+                {
+                    var r = await Ask(new() { Command = "web" });
+                    return Print(r, () =>
+                    {
+                        foreach (var d in r.Web!.Devices) Console.WriteLine($"{d.Id,-14} {d.Seen.LocalDateTime:yyyy-MM-dd HH:mm}  {d.Name}");
+                        if (r.Web.Devices.Count == 0) Console.WriteLine("No browser signed in.");
+                    });
+                }
+                case null or "--no-open":
+                {
+                    var r = await Ask(new() { Command = "web-start" });
+                    var link = RemotePanel.Link(r.Web!.Port, r.Web.Code);
+                    return Print(r, () =>
+                    {
+                        Console.WriteLine($"{link}\n\nThe code is good for one sign-in, for ten minutes. It listens only on this computer: from another one, use\n  atray connect <SSH name of this computer>\nor  ssh -L {r.Web.Port}:127.0.0.1:{r.Web.Port} <this computer>  and the address above.");
+                        if (!args.Contains("--no-open") && Desktop.Current.HasScreen && !Console.IsOutputRedirected) Desktop.Browse(link);
+                    });
+                }
+                default: throw new ArgumentException($"Unknown option: {args[1]}. See: atray help");
+            }
+        }
+        case "connect":
+        {
+            Known(2, "--setup", "--no-open");
+            var host = Needs(1);
+            if (args.Contains("--setup"))
+            {
+                await RemotePanel.Prepare(host, q => { Console.Write($"{q} [Y/n] "); return Console.ReadLine() is { } said && said.Trim().ToLowerInvariant() is "" or "y" or "yes" or "s" or "sim"; }, Console.WriteLine);
+                return 0;
+            }
+            using var panel = await RemotePanel.Open(host, asks: !Console.IsInputRedirected);
+            Console.WriteLine(panel.Entrance);
+            Console.Error.WriteLine($"{host} is open at this address until Ctrl+C.");
+            if (!args.Contains("--no-open") && Desktop.Current.HasScreen) Desktop.Browse(panel.Entrance);
+            var over = new TaskCompletionSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; over.TrySetResult(); };
+            if (await Task.WhenAny(over.Task, panel.Ended) != over.Task) return Fail($"The connection with {host} ended.", 1);
+            return 0;
         }
         case "quit": return Print(await Ask(new() { Command = "quit" }));
         case "groups":

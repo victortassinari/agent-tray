@@ -72,6 +72,12 @@ public abstract class Desktop
     /// <summary>What the person has to solve for windows to be shown and hidden.</summary>
     public virtual string? Problem => null;
     public virtual bool HasScreen => true;
+    /// <summary>Opens an address in the browser that the person uses.</summary>
+    public static void Browse(string address)
+    {
+        try { Process.Start(OperatingSystem.IsWindows() ? new ProcessStartInfo(address) { UseShellExecute = true } : new ProcessStartInfo(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "xdg-open", [address]) { RedirectStandardOutput = true, RedirectStandardError = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { /* the address is on the screen */ }
+    }
     /// <summary>A terminal starts without a window, which comes with <see cref="Show"/>.</summary>
     public virtual bool OpensHidden => false;
     /// <summary>Whether this argument reaches the program as it is, on the way that <see cref="OpenTerminal"/> takes.</summary>

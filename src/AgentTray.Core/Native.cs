@@ -6,6 +6,72 @@ namespace AgentTray.Core;
 /// <summary>The few Windows calls the resident needs. No WMI: it costs a process and tens of megabytes.</summary>
 public static partial class Native
 {
+    // ---------------------------------------------------------------- a console seen from elsewhere
+
+    [StructLayout(LayoutKind.Sequential)] private struct Cell { public char Char; public ushort Look; }
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool ReadConsoleOutputW(nint h, Cell* cells, int size, int from, short* part);
+    [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] private static unsafe partial bool GetConsoleCursorInfo(nint h, int* info);
+
+    /// <summary>Writes what the console of a program shows, each time it changes, and types there what it reads. It lasts as long as the program, or as who asked for it.</summary>
+    public static unsafe void Mirror(int pid, Stream from, Stream to)
+    {
+        if (Attach(pid) is not var (input, output)) return;
+        new Thread(() =>
+        {
+            var buffer = new byte[4096];
+            var keys = new TerminalKeys();
+            try { while (from.Read(buffer) is var n and > 0) foreach (var k in keys.Read(buffer.AsSpan(0, n))) Press(input, k.Char, k.Key, k.State); } catch (IOException) { }
+            Environment.Exit(0);
+        }) { IsBackground = true }.Start();
+        Cell[] before = [];
+        var (width, height, cursor) = (0, 0, "");
+        var info = stackalloc short[11];
+        var seen = stackalloc int[2];
+        var part = stackalloc short[4];
+        while (GetConsoleScreenBufferInfo(output, info))
+        {
+            int w = info[7] - info[5] + 1, h = info[8] - info[6] + 1;
+            var text = new StringBuilder();
+            if ((w, h) != (width, height)) { (width, height, before) = (w, h, new Cell[w * h]); text.Append($"\e[8;{h};{w}t\e[0m\e[2J"); }
+            var now = new Cell[w * h];
+            var good = true;
+            // A few lines at a time: the console does not give much at once.
+            for (var y = 0; y < h && good; y += 20)
+            {
+                var some = Math.Min(20, h - y);
+                (part[0], part[1], part[2], part[3]) = (info[5], (short)(info[6] + y), info[7], (short)(info[6] + y + some - 1));
+                fixed (Cell* c = &now[y * w]) good = ReadConsoleOutputW(output, c, w | some << 16, 0, part);
+            }
+            if (!good) { Thread.Sleep(50); continue; }
+            for (var y = 0; y < h; y++)
+            {
+                var line = now.AsSpan(y * w, w);
+                if (MemoryMarshal.AsBytes(line).SequenceEqual(MemoryMarshal.AsBytes(before.AsSpan(y * w, w)))) continue;
+                text.Append($"\e[{y + 1};1H");
+                var look = -1;
+                foreach (var c in line)
+                {
+                    if ((c.Look & 0x200) != 0) continue; // the other half of a wide one
+                    if ((c.Look & 0x40FF) != look) text.Append(Look(look = c.Look & 0x40FF));
+                    text.Append(c.Char < ' ' ? ' ' : c.Char);
+                }
+                text.Append("\e[0m\e[K");
+            }
+            before = now;
+            var shown = GetConsoleCursorInfo(output, seen) && seen[1] != 0;
+            var at = $"\e[{info[3] - info[6] + 1};{info[2] - info[5] + 1}H\e[?25{(shown ? 'h' : 'l')}";
+            if (text.Length > 0 || at != cursor) { text.Append(cursor = at); to.Write(Encoding.UTF8.GetBytes(text.ToString())); to.Flush(); }
+            Thread.Sleep(60);
+        }
+    }
+
+    private static string Look(int l)
+    {
+        static int Color(int c) => (c & 1) << 2 | c & 2 | (c & 4) >> 2; // blue and red are the other way around here
+        int ink = l & 15, paper = l >> 4 & 15;
+        return $"\e[0{((l & 0x4000) != 0 ? ";7" : "")}{(ink == 7 ? "" : $";{(ink > 7 ? 90 : 30) + Color(ink)}")}{(paper == 0 ? "" : $";{(paper > 7 ? 100 : 40) + Color(paper)}")}m";
+    }
+
     // ---------------------------------------------------------------- processes
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -119,10 +185,10 @@ public static partial class Native
         return text.ToString();
     }
 
-    private static unsafe bool Press(nint input, char c, ushort key)
+    private static unsafe bool Press(nint input, char c, ushort key, uint state = 0)
     {
         var keys = stackalloc KeyRecord[2];
-        keys[0] = new() { Type = 1, Down = 1, Repeat = 1, Key = key, Char = c };
+        keys[0] = new() { Type = 1, Down = 1, Repeat = 1, Key = key, Char = c, State = state };
         keys[1] = keys[0] with { Down = 0 };
         return WriteConsoleInputW(input, keys, 2, out var n) && n == 2;
     }
@@ -135,6 +201,7 @@ public static partial class Native
         [FieldOffset(8)] public ushort Repeat;
         [FieldOffset(10)] public ushort Key;
         [FieldOffset(14)] public ushort Char;
+        [FieldOffset(16)] public uint State;
     }
 
     /// <summary>Types in the console of another program. This program leaves its own console for good.</summary>

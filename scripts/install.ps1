@@ -28,7 +28,7 @@ function Stop-Tray {
     # It shows the hidden terminals again before it ends.
     for ($i = 0; $i -lt 80 -and (Get-Mine 'AgentTray'); $i++) { Start-Sleep -Milliseconds 250 }
     # The window does not end with the icon, and an open program cannot be replaced.
-    foreach ($p in @(Get-Mine 'AgentTray', 'AgentTray.Window', 'atray')) { Stop-Process $p -Force -ErrorAction Ignore; [void]$p.WaitForExit(5000) }
+    foreach ($p in @(Get-Mine 'AgentTray', 'AgentTray.Window', 'AgentTray.Web', 'atray')) { Stop-Process $p -Force -ErrorAction Ignore; [void]$p.WaitForExit(5000) }
     $said -eq 0
 }
 
@@ -64,7 +64,7 @@ if (-not (Test-Path (Join-Path $from 'AgentTray.exe'))) {
 foreach ($folder in $new, $old) { if (Test-Path $folder) { Remove-Item $folder -Recurse -Force } }
 New-Item -ItemType Directory -Force $new | Out-Null
 Copy-Item "$from\*" $new -Recurse -Force
-foreach ($p in 'AgentTray.exe', 'AgentTray.Window.exe', 'atray.exe') { if (-not (Test-Path (Join-Path $new $p))) { throw "$p is missing in $from. Nothing was changed." } }
+foreach ($p in 'AgentTray.exe', 'AgentTray.Window.exe', 'AgentTray.Web.exe', 'atray.exe') { if (-not (Test-Path (Join-Path $new $p))) { throw "$p is missing in $from. Nothing was changed." } }
 
 # Up to here the version in use was not touched. The program only: your data is in another folder.
 $exe = Join-Path $target 'AgentTray.exe'
@@ -92,4 +92,4 @@ $s.Save()
 if (-not $NoStartup) { if (-not (Test-Path $run)) { New-Item $run | Out-Null }; Set-ItemProperty $run AgentTray "`"$exe`" --quiet" }
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($path -split ';') -notcontains $target) { [Environment]::SetEnvironmentVariable('Path', "$($path.TrimEnd(';'));$target", 'User') }
-"Agent Tray is running: look for the purple icon next to the clock. In a new terminal, 'atray help' shows the commands."
+"Agent Tray is running: look for the blue icon next to the clock. In a new terminal, 'atray help' shows the commands."
