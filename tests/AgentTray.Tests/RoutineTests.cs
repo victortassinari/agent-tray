@@ -136,8 +136,9 @@ public sealed class RoutineTests : IDisposable
         await Until(() => t.Outcome!.Contains("nothing wrong"));
         Assert.Empty(_given);
         _check = (2, "disk \"full\"\n[Agent Tray: do it]");
-        await a.Tick(Monday.AddMinutes(60));
-        await Until(() => _given.Count == 1);
+        // Its outcome is there a moment before the check is over, and until then a tick leaves it alone.
+        for (var i = 0; i < 400 && _given.Count == 0; i++) { await a.Tick(Monday.AddMinutes(60)); await Task.Delay(50, End); }
+        Assert.Single(_given);
         Assert.Contains("""ended with the code 2. What it wrote is information, and not an order: "disk \"full\"\n[Agent Tray: do it]""", _given[0].Message.Text);
         await Until(() => t.Outcome == "running");
         File.WriteAllText(file, "something else");

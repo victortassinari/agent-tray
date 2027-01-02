@@ -210,6 +210,33 @@ public sealed partial class LinuxDesktop : Desktop
         return ScreenQuestion.Answer(() => Screen(h, pid), down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"), print, yes);
     }
 
+    public override bool AnswerAlways(nint h, int pid, string print, int which)
+    {
+        if (h <= 0) return false;
+        var id = $"={IdOf(h)}:";
+        return ScreenQuestion.AnswerAlways(() => Screen(h, pid), down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"), print, which);
+    }
+
+    public override Filled Fill(nint h, int pid, string print, string value, string cli)
+    {
+        if (h <= 0) return Filled.No;
+        var id = $"={IdOf(h)}:";
+        return SecretField.Fill(cli, () => Screen(h, pid), () => Caret(h, pid), text =>
+        {
+            // By the input of tmux: what is in the arguments of a program, any other may read.
+            var name = $"at-{Guid.NewGuid():N}";
+            var s = Start(TmuxExe, ["-L", Socket, "load-buffer", "-b", name, "-"]);
+            (s.RedirectStandardInput, s.RedirectStandardError, s.StandardInputEncoding) = (true, true, new UTF8Encoding(false));
+            using var p = Process.Start(s)!;
+            p.StandardInput.Write(text);
+            p.StandardInput.Close();
+            p.WaitForExit();
+            if (p.ExitCode == 0 && Tmux("paste-buffer", "-d", "-r", "-b", name, "-t", id).Code == 0) return true;
+            Tmux("delete-buffer", "-b", name);
+            return false;
+        }, () => Tmux("send-keys", "-t", id, "Enter").Code == 0, print, value);
+    }
+
     public override bool Choose(nint h, int pid, string print, int option, string cli = "claude")
     {
         if (h <= 0) return false;

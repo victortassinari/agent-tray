@@ -20,6 +20,7 @@ internal static partial class Help
                                                    hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
       atray settings approvals <account> <conversation>
                                                    where you are asked to approve what stopped, and answer; off turns it off
+                                                   also "always", with how far it goes, and the password of a program, only where nobody else reads
       atray settings model <cli> <model>           the model of whatever does not choose one
       atray models [cli]                           the ones each CLI says it has
       atray quotas [--fresh]                       what is left of each account of each CLI, and when it starts again; the one with more room comes first
@@ -165,6 +166,7 @@ internal static partial class Help
             Example
               atray question "Go with A (faster) or B (cheaper)?"
 
+            Say in plain words what you need, what each option does, which one you advise, and the risk. If you do not know one of these, say so.
             One question, that can be answered in one line. It goes to the conversation of the approvals; end the turn, and the answer is typed in the terminal.
             Without an answer, do not do what depended on it.
             """,

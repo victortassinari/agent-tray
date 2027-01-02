@@ -104,6 +104,10 @@ public sealed partial class Hub : IDisposable
                 if (how != Handover.Refused && place is not null) _said.Add(place, project, text);
                 return how;
             },
+            SendSealed = (project, text, key) => new Courier(_settings.CourierFolder, _store).HandSealed(project, _settings.Approvals!.Conversation, text, key),
+            Caret = l => Desktop.Current.Caret(_terminals.Find(l.TrayId ?? ""), l.Pid),
+            Fill = (l, print, value) => Desktop.Current.Fill(_terminals.Find(l.TrayId ?? ""), l.Pid, print, value, l.Cli),
+            Always = (l, print, which) => Desktop.Current.AnswerAlways(_terminals.Find(l.TrayId ?? ""), l.Pid, print, which),
             NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,
@@ -147,7 +151,14 @@ public sealed partial class Hub : IDisposable
     }
 
     /// <summary>What the owner wrote decides something, or answers a question: no agent gets it.</summary>
-    internal bool Decides(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
+    internal bool Decides(Incoming m)
+    {
+        if (m.Sealed is null) return Answers(m);
+        _approvals.Sealed(m);
+        return true;
+    }
+
+    private bool Answers(Incoming m) => _orders.Take(m) || _inWriting.Take(m) || _approvals.Take(m);
 
     /// <summary>Says something to the owner, in the conversation of the approvals. It throws when it is worth trying again.</summary>
     private async Task<bool> Inform(string text)
@@ -403,6 +414,34 @@ public sealed partial class Hub : IDisposable
         finally { Volatile.Write(ref _looking, 0); }
     }
 
+    private readonly Dictionary<string, LiveSession> _shells = [];
+    private DateTime _nextSecret;
+    private List<(LiveSession, string)> _mayAsk = [];
+
+    /// <summary>
+    /// The terminals where a program may wait for a password, with what is on them. The other CLIs were just read; Claude Code and the shells are looked at less often, in one go.
+    /// An empty screen: it was not read now.
+    /// </summary>
+    private List<(LiveSession, string)> MaySecret(List<LiveSession> live)
+    {
+        if (_settings.Approvals is null) return [];
+        List<(LiveSession, string)> r = [.. live.Where(l => l.TrayId is not null && (l.Cli != "claude" || l.Remote is not null)).Select(l => (l, l.Seen))];
+        if (DateTime.UtcNow >= _nextSecret)
+        {
+            _nextSecret = DateTime.UtcNow.AddSeconds(15);
+            List<SavedSession> shells;
+            lock (_lock) shells = [.. _saved.Where(s => s is { Cli: Cli.Shell, Host: null })];
+            foreach (var id in _shells.Keys.Where(id => shells.All(s => s.Id != id) || _terminals.Find(id) == 0).ToList()) _shells.Remove(id);
+            foreach (var s in shells.Where(s => !_shells.ContainsKey(s.Id) && _terminals.Find(s.Id) != 0))
+                if (_terminals.InShell(s.Id) is { } pid) _shells[s.Id] = new() { Pid = pid, Cli = Cli.Shell, Folder = s.Folder, Args = [], TrayId = s.Id, Name = s.Name };
+            List<LiveSession> rest = [.. live.Where(l => l is { TrayId: not null, Cli: "claude", Remote: null } && l.Status is not ("working" or "busy")), .. _shells.Values];
+            var seen = rest.Count == 0 ? [] : Desktop.Current.Screens([.. rest.Select(l => (_terminals.Find(l.TrayId!), l.Pid))]);
+            _mayAsk = [.. rest.Select(l => (l, seen.GetValueOrDefault(l.Pid, "")))];
+            return [.. r, .. _mayAsk];
+        }
+        return [.. r, .. _mayAsk.Select(x => (x.Item1, ""))];
+    }
+
     private readonly Dictionary<int, (string Screen, DateTime Since)> _still = [];
 
     /// <summary>A screen that is not known, and did not change for a minute: a hidden terminal would wait there without anyone knowing.</summary>
@@ -416,7 +455,7 @@ public sealed partial class Hub : IDisposable
     private async Task Approve(List<LiveSession> live)
     {
         var before = _approvals.Problem;
-        try { See(live); await _approvals.Watch(live); if (_approvals.Problem != before) Changed?.Invoke(); }
+        try { See(live); await _approvals.Fields(MaySecret(live)); await _approvals.Watch(live); if (_approvals.Problem != before) Changed?.Invoke(); }
         catch (Exception e) { _store.Log($"approvals: {e}"); }
     }
 

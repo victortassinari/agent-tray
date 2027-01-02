@@ -25,6 +25,9 @@ internal sealed class Approval
     public required bool OnScreen { get; init; }
     /// <summary>Carries the decision out. Null when it worked, or why it did not.</summary>
     public required Func<bool, Task<string?>> Give { get; init; }
+    /// <summary>The answers that also decide what was not asked yet, in the words of the program, and what carries one out, from 1.</summary>
+    public List<string> Reach { get; set; } = [];
+    public Func<int, Task<string?>>? Always { get; init; }
     /// <summary>For a question with a list: carries out the option, from 1, or 0 to leave it. Then a yes or a no is not an answer.</summary>
     public Func<int, Task<string?>>? Pick { get; init; }
     /// <summary>More than one option may be chosen, and the answer has all of them.</summary>
@@ -54,6 +57,8 @@ internal sealed partial class Approvals(Store store)
     internal Func<LiveSession, LiveSession?> Look { get; init; } = _ => null;
     internal Func<LiveSession, string, bool, bool> Press { get; init; } = (_, _, _) => false;
     internal Func<LiveSession, string, int, bool> Choose { get; init; } = (_, _, _) => false;
+    /// <summary>Gives the lasting yes with that number, as <see cref="Press"/>.</summary>
+    internal Func<LiveSession, string, int, bool> Always { get; init; } = (_, _, _) => false;
     /// <summary>What the terminal asked to do and is still waiting, in full: the screen may show only a part.</summary>
     internal Func<LiveSession, List<PendingCall>> Calls { get; init; } = _ => [];
     /// <summary>Types a message of the owner in the terminal, when it is free. Null when no message can be typed in any.</summary>
@@ -76,16 +81,18 @@ internal sealed partial class Approvals(Store store)
     /// <summary>Three consonants and a digit: easy to type, and never a word.</summary>
     [GeneratedRegex(@"^(?:(?<word>[a-z]+)\s*)?(?:(?:pedido|request)\s+)?(?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])?$")] private static partial Regex Words();
     [GeneratedRegex(@" (?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])$")] private static partial Regex Quoted();
+    /// <summary>A yes that lasts, before the name of the request or alone: `sempre`, `permitir sempre 2`.</summary>
+    [GeneratedRegex(@"^(?:(?:pedido|request)\s+)?(?:(?:aprovar|aprovo|aprova|permitir|permita|pode|sim|yes|allow|approve|ok)[\s,]+)?(?:sempre|always)(?:\s+(?:permitir|aprovar|pode|sim|allow|approve))?(?:\s+(?<which>[1-9]))?(?:\s+(?:(?:pedido|request)\s+)?(?<id>[bcdfghjkmnpqrstvwxz]{3}[2-9])(?:\s+(?<which>[1-9]))?)?$")] private static partial Regex Forever();
     private static readonly string[] Yes = ["aprovar", "aprovo", "aprova", "aprove", "aprovado", "approve", "approved", "allow", "sim", "yes", "ok", "pode", "liberar", "libero", "libera"];
     private static readonly string[] No = ["negar", "nego", "nega", "negue", "negado", "recusar", "recuso", "deny", "denied", "nao", "no"];
 
-    private Approval Add(string who, bool canAllow, bool onScreen, Func<bool, Task<string?>> give, string from = "")
+    private Approval Add(string who, bool canAllow, bool onScreen, Func<bool, Task<string?>> give, string from = "", List<string>? reach = null, Func<int, Task<string?>>? always = null)
     {
         static string Line(string text, int max) => Agent.Short(Apart(Secrets.Hide(Clean(text))).ReplaceLineEndings(" "), max);
         lock (_lock)
         {
             var id = NewName();
-            return _open[id] = new() { Id = id, Who = Line(who, 80), From = Line(from, 100), CanAllow = canAllow, OnScreen = onScreen, Give = give };
+            return _open[id] = new() { Id = id, Who = Line(who, 80), From = Line(from, 100), CanAllow = canAllow, OnScreen = onScreen, Give = give, Always = always, Reach = reach ?? [] };
         }
     }
 
@@ -177,11 +184,15 @@ internal sealed partial class Approvals(Store store)
     }
 
     /// <summary>Shows it to the owner. Null when they may say yes to it from there; otherwise why not, for an agent.</summary>
-    private async Task<string?> Tell(Approval a, string what, bool now)
+    /// <param name="does">What it is about in the words of the tool, when they are known apart from the screen: for the explanation.</param>
+    private async Task<string?> Tell(Approval a, string what, bool now, string? does = null, bool trust = false)
     {
         var body = Apart(Secrets.Hide(Clean(what), out var hidden)).Trim();
         // What was hidden may be a command that only looks like a password, so there is no yes to it from here.
         if (hidden) a.CanAllow = false;
+        // So is how far a yes goes, and one that does not fit in the message.
+        if (a.Reach.Any(r => Clean(r).Length > 300 || Apart(Clean(r)).Length > 300)) a.Reach = [];
+        if (a.Reach.Any(r => { Secrets.Hide(Clean(r), out var h); return h; })) a.Reach = [];
         if (body.Length > Longest && a.CanAllow && await InFile(a.Id, body, now) is { } begins) body = begins;
         var tooLong = body.Length > Longest;
         if (tooLong) (body, a.CanAllow) = (Agent.Short(body, Part - 1), false);
@@ -193,7 +204,10 @@ internal sealed partial class Approvals(Store store)
         var head = Texts.T($"✋ *{a.Who}* needs your approval:", $"✋ *{a.Who}* precisa da sua aprovação:") + (a.From.Length > 0 ? Texts.T($"\nAsked by: {a.From}", $"\nQuem pediu: {a.From}") : "") + (Careful(what) is { } careful ? "\n" + careful : "");
         string Missing() => a.OnScreen ? Texts.T($"Not all of it went out, so from here it can only be denied: *deny {no}*. To approve, use the computer.", $"Nem tudo saiu, então daqui só dá para negar: *negar {no}*. Para aprovar, use o computador.")
             : Texts.T("It was refused without waiting for you: not all of it could be shown here. The agent was told. There is nothing to answer.", "Foi recusado sem esperar por você: nem tudo pôde aparecer aqui. O agente foi avisado. Não precisa responder.");
-        string Foot() => a.CanAllow ? Texts.T($"Answer *approve {a.Id}* or *deny {a.Id}*, or quote this message with yes or no.", $"Responda *aprovar {a.Id}* ou *negar {a.Id}*, ou cite esta mensagem com sim ou não.")
+        string Say(int i) => $"{Texts.T("always", "sempre")}{(a.Reach.Count > 1 ? $" {i + 1}" : "")}";
+        string Lasting() => a.Reach.Count == 0 ? "" : Texts.T("\n⚠️ It may also be a yes that is not only for this time:", "\n⚠️ Também dá para dizer um sim que não vale só para esta vez:")
+            + string.Concat(a.Reach.Select((r, i) => $"\n*{Say(i)} {a.Id}*: {Agent.Short(Apart(Clean(r)), 300)}"));
+        string Foot() => a.CanAllow ? Texts.T($"Answer *approve {a.Id}* or *deny {a.Id}*, or quote this message with yes or no.", $"Responda *aprovar {a.Id}* ou *negar {a.Id}*, ou cite esta mensagem com sim ou não.") + Lasting()
             : !a.OnScreen ? held && !hidden ? Missing() : hidden ? Texts.T("It was refused without waiting for you: a part of it is hidden here, because it looks like a password or personal data. The agent was told and may ask in another way. There is nothing to answer.",
                     "Foi recusado sem esperar por você: uma parte está oculta aqui, porque parece senha ou dado pessoal. O agente foi avisado e pode pedir de outro jeito. Não precisa responder.")
                 : Texts.T("It was refused without waiting for you: it is too long to be shown here in full. The agent was told. There is nothing to answer.", "Foi recusado sem esperar por você: é longo demais para aparecer inteiro aqui. O agente foi avisado. Não precisa responder.")
@@ -207,10 +221,15 @@ internal sealed partial class Approvals(Store store)
         {
             if (i > 0) lock (_lock) if (!_open.ContainsKey(a.Id)) return null; // denied already: nobody needs the rest
             var end = i == parts.Count - 1;
-            var text = $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{(end ? Foot() : More(i))}";
+            // Nothing is explained of what nobody can answer anymore.
+            var plain = end && (a.CanAllow || a.OnScreen) ? Explain.Permission(does ?? what, a.CanAllow, a.Reach.Count, trust, a.Who == Signature) + "\n\n" : "";
+            string Said() => $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{plain}{(end ? Foot() : More(i))}";
+            if (Said().Length > Room && plain.Length > 0) { await Aside($"*{a.Who}*\n{plain.Trim()}", now); plain = ""; }
+            var text = Said();
             Handover how;
             // The text says it all: the buttons only write the same answer.
             List<(string, string)> buttons = !end ? [] : [.. a.CanAllow ? [(Texts.T("✅ Approve", "✅ Aprovar"), $"{Texts.T("approve", "aprovar")} {a.Id}")] : Array.Empty<(string, string)>(),
+                .. a.CanAllow ? a.Reach.Take(3).Select((_, i) => ($"♾️ {Texts.T("Always", "Sempre")}{(a.Reach.Count > 1 ? $" {i + 1}" : "")}", $"{Say(i)} {a.Id}")) : [],
                 .. a.CanAllow || a.OnScreen ? [(Texts.T("🚫 Deny", "🚫 Negar"), $"{Texts.T("deny", "negar")} {no}")] : Array.Empty<(string, string)>()];
             try { how = await Touch(Project(end && a.CanAllow ? a.Id : no), text, now, buttons); }
             catch (Exception e) when (i > 0 && e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
@@ -238,6 +257,17 @@ internal sealed partial class Approvals(Store store)
             return Private;
         }
         return hidden ? Private : tooLong ? TooLong : held ? Partly : null;
+    }
+
+    /// <summary>What one notice of the courier holds, with some to spare.</summary>
+    private const int Room = 1400;
+
+    /// <summary>The explanation in a message of its own, when it does not fit with the question. Without it the question still goes.</summary>
+    private async Task Aside(string text, bool now)
+    {
+        // A name that answers nothing: who quotes it did not see the question yet.
+        try { await Send(Texts.T("approvals", "aprovacoes"), null, text, now); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { store.Log($"an explanation did not go out: {e.Message}"); }
     }
 
     internal const string SaidNo = "The owner said no.", Late = "The owner did not answer in time. It was not approved.", Unreached = "The owner could not be reached. It was not approved.";
@@ -303,12 +333,14 @@ internal sealed partial class Approvals(Store store)
                 if (!waiting.Any(l => l.Pid == pid && l.Started == s.Session.Started && l.StatusAt == s.At)) { Remove(s.Open); _stopped.Remove(pid); }
             foreach (var l in waiting)
             {
+                if (AsksSecret(l)) continue; // asked for in another way
                 if (!_stopped.TryGetValue(l.Pid, out var s)) _stopped[l.Pid] = s = new() { Session = l, At = l.StatusAt, Next = DateTime.UtcNow + Grace };
                 if (DateTime.UtcNow < s.Next || s.Times >= 5) continue;
                 if (s.Failed is { } failed && failed.There != there) (s.Told, s.Failed, s.Unknown) = (null, null, null); // the owner chose another conversation
                 var screen = Screen(l);
                 var q = l.Cli == "claude" ? ScreenQuestion.Read(screen) : null;
                 var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
+                if (q is null && c is null && JustTyped(l, screen)) continue; // it may show what was typed
                 PendingCall? behind = null;
                 if (l.Cli == "claude" && q is null && c is null)
                 {
@@ -403,8 +435,16 @@ internal sealed partial class Approvals(Store store)
                             if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && (!yes || call is null || Waiting(l).Any(p => p.Id == call.Id)) && Press(l, print, yes)) return null;
                             (s.Told, s.Next) = (null, DateTime.UtcNow); // if it still waits, it asks again, with another name
                             return Gone;
+                        }), reach: q.Always, always: which => Task.Run(() =>
+                        {
+                            if (Look(l) is { Status: "waiting" } now && now.StatusAt == at && (call is null || Waiting(l).Any(p => p.Id == call.Id)) && Always(l, print, which)) return null;
+                            (s.Told, s.Next) = (null, DateTime.UtcNow);
+                            return Gone;
                         }));
-                        await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, false);
+                        var same = call ?? Pending.Of(q, Waiting(l));
+                        string? does = null;
+                        try { if (same is not null) does = Questions.Describe(same.Tool, same.Input); } catch (InvalidOperationException) { }
+                        await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, false, does, q.Trust);
                     }
                     s.Times++;
                     s.Unknown = null;
@@ -437,14 +477,14 @@ internal sealed partial class Approvals(Store store)
         var head = Texts.T($"⏸️ *{who}* is stopped at a question that has to be answered on the computer.", $"⏸️ *{who}* está parado numa pergunta que precisa ser respondida no computador.");
         var project = Texts.T("approvals", "aprovacoes");
         var shown = Apart(Secrets.Hide(Clean(string.Join('\n', screen.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Trim(' ', '─', '╌', '▔').Length > 0).TakeLast(12))))).Trim();
-        if (shown.Length == 0 || await Send(project, null, $"{head}\n{Block(Agent.Short(shown, Part - 1))}", false) == Handover.Refused) await Send(project, null, head, false);
+        if (shown.Length == 0 || await Send(project, null, $"{head}\n{Block(Agent.Short(shown, Part - 1))}\n{Explain.Screen()}", false) == Handover.Refused) await Send(project, null, head, false);
     }
 
     private Approval List(string who, ScreenChoice c, Func<int, Task<string?>> pick, Func<QueuedMessage, string, Task<string?>>? words)
     {
         Secrets.Hide(Clean($"{c.Text}\n{string.Join('\n', c.Options.Select(o => $"{o.Label}\n{o.About}"))}"), out var hidden);
         var all = !hidden && c.Whole;
-        var options = c.Options.Select((o, i) => (Number: i + 1, o)).Where(x => all && x.o is { Types: false, Lasts: false }).ToDictionary(x => x.Number, x => Agent.Short(Clean(x.o.Label), 80));
+        var options = c.Options.Select((o, i) => (Number: i + 1, o)).Where(x => all && x.o is { Types: false, Hides: false }).ToDictionary(x => x.Number, x => Agent.Short(Clean(x.o.Label), 80));
         if (c.Esc is { } esc) options[0] = "Esc: " + Clean(esc);
         if (c.Chosen is not null && options.Keys.Any(k => k > 30)) options.Clear();
         if (c.Kind == ChoiceKind.Keys) { foreach (var k in options.Keys.Where(k => k > 0).ToList()) options[k] = Texts.T("pressed ", "apertado: ") + options[k]; }
@@ -462,7 +502,7 @@ internal sealed partial class Approvals(Store store)
         var head = Texts.T($"❓ *{a.Who}* is stopped at a question:", $"❓ *{a.Who}* está parado numa pergunta:") + (Careful(c.Text) is { } careful ? "\n" + careful : "")
             + (c.Blind ? Texts.T("\n⚠️ The program does not show what would be written, not even on the computer. To say yes is to accept it without seeing it.", "\n⚠️ O programa não mostra o que seria escrito, nem no computador. Dizer sim é aceitar sem ver.") : "");
         void NoChoice() { lock (_lock) { a.Words = null; foreach (var k in a.Options.Keys.Where(k => k > 0).ToList()) a.Options.Remove(k); } }
-        var list = string.Join('\n', c.Options.Select((o, i) => $"*{i + 1}*. {Hidden(o.Label)}{(o.About.Length > 0 ? ": " + Hidden(Agent.Short(o.About, 160)) : "")}{(o.Types && a.Words is not null ? Texts.T(" (write it)", " (escreva)") : o.Lasts ? Texts.T(" (only on the computer: it is not only for this time)", " (só no computador: não vale só para esta vez)") : o.Types ? Texts.T(" (only on the computer)", " (só no computador)") : "")}"))
+        var list = string.Join('\n', c.Options.Select((o, i) => $"*{i + 1}*. {Hidden(o.Label)}{(o.About.Length > 0 ? ": " + Hidden(Agent.Short(o.About, 160)) : "")}{(o.Types && a.Words is not null ? Texts.T(" (write it)", " (escreva)") : o.Hides ? Texts.T(" (only on the computer: there may be more to it than what is shown here)", " (só no computador: pode ter mais do que aparece aqui)") : o.Lasts ? Texts.T(" ⚠️ _it may count for more than this time_", " ⚠️ _pode valer para mais do que esta vez_") : o.Types ? Texts.T(" (only on the computer)", " (só no computador)") : "")}"))
             + (a.Options.TryGetValue(0, out var esc) ? $"\n*0*. {Hidden(esc)}" : "");
         string Foot() => a.Several && a.Options.Keys.Any(k => k > 0) ? Texts.T($"More than one may be chosen: quote this message with all the numbers, or answer *{a.Id} 1 2*.", $"Pode escolher mais de uma: cite esta mensagem com todos os números, ou responda *{a.Id} 1 2*.")
                 + (a.Words is null ? "" : Texts.T(" Or write your answer instead of the numbers.", " Ou escreva a sua resposta no lugar dos números."))
@@ -482,7 +522,9 @@ internal sealed partial class Approvals(Store store)
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
         // Only the last message has the name that chooses: the ones before it have another.
         var before = project;
-        string Last() => $"{list}\n{Foot()}";
+        var plain = Explain.Choice(c with { Whole = c.Whole && a.Options.Keys.Any(k => k > 0) }, a.Words is not null, a.Options.GetValueOrDefault(0)) + "\n\n";
+        if (head.Length + list.Length + plain.Length + Foot().Length > Room) { await Aside($"*{a.Who}*\n{plain.Trim()}", false); plain = ""; }
+        string Last() => $"{list}\n{plain}{Foot()}";
         var together = parts[^1].Length + Last().Length + head.Length < 1350;
         if (parts.Count > 1 || !together)
         {
@@ -523,9 +565,11 @@ internal sealed partial class Approvals(Store store)
         var quoted = here && m.For == Signature && Quoted().Match(m.Project ?? "") is { Success: true } p ? p.Groups["id"].Value : null;
         var plain = Plain(m.Words);
         if (Listed(m, plain, quoted, here)) return true;
-        var said = Words().Match(plain);
+        var forever = Forever().Match(plain);
+        var said = forever.Success ? forever : Words().Match(plain);
         var (word, typed) = (said.Groups["word"].Value, said.Groups["id"].Value);
-        bool? yes = Yes.Contains(word) ? true : No.Contains(word) ? false : null;
+        var always = !forever.Success ? 0 : forever.Groups["which"].Success ? int.Parse(forever.Groups["which"].Value) : -1;
+        bool? yes = forever.Success ? true : Yes.Contains(word) ? true : No.Contains(word) ? false : null;
         if (quoted is null && (typed.Length == 0 || yes is null)) return false;
         if (yes is null && m.Authority != "owner") return false;
         lock (_lock)
@@ -538,7 +582,7 @@ internal sealed partial class Approvals(Store store)
         if (m.Authority is null) return true; // forwarded, or nobody knows who
         _ = Task.Run(async () =>
         {
-            try { await Back(m, here, await Decide(m.Authority, yes, typed, quoted, here)); }
+            try { await Back(m, here, await Decide(m.Authority, yes, typed, quoted, here, always)); }
             catch (Exception e) { store.Log($"approval: {e.Message}"); }
         });
         return true;
@@ -625,7 +669,8 @@ internal sealed partial class Approvals(Store store)
     /// <summary>Who signs the requests, so that an answer that quotes one is known.</summary>
     internal const string Signature = "Agent Tray";
 
-    private async Task<string> Decide(string authority, bool? yes, string typed, string? quoted, bool here)
+    /// <param name="always">A yes that lasts: its number, -1 when none was said, and 0 for a plain one.</param>
+    private async Task<string> Decide(string authority, bool? yes, string typed, string? quoted, bool here, int always = 0)
     {
         if (authority != "owner") return Texts.T("Only the owner approves or denies. The request is still waiting.", "Só o dono aprova ou nega. O pedido continua esperando.");
         var id = typed.Length > 0 ? typed : quoted!;
@@ -644,7 +689,16 @@ internal sealed partial class Approvals(Store store)
                 : Texts.T("This one cannot be approved, because it was not shown here in full. The agent is told.", "Esse não pode ser aprovado, porque não apareceu inteiro aqui. O agente é avisado.");
             if (yes == true && id == a.OnlyNo) return Texts.T($"That was only a part of the request, so nothing was done. Read it to the end: its last message has the name that approves it. To deny it now: *deny {id}*.",
                 $"Essa era só uma parte do pedido, então nada foi feito. Leia até o fim: a última mensagem dele tem o nome que aprova. Para negar já: *negar {id}*.");
+            if (always != 0 && (a.Always is null || a.Reach.Count == 0)) return Texts.T($"This one has no answer that lasts, so nothing was done. Answer *approve {id}* for this time, or *deny {id}*.", $"Esse pedido não tem um sim que vale para sempre, então nada foi feito. Responda *aprovar {id}* para esta vez, ou *negar {id}*.");
+            if (always > a.Reach.Count || always < 0 && a.Reach.Count > 1) return Texts.T($"Which of them? Answer *always 1 {id}* to *always {a.Reach.Count} {id}*. Nothing was done.", $"Qual deles? Responda de *sempre 1 {id}* a *sempre {a.Reach.Count} {id}*. Nada foi feito.");
             Remove(a); // one answer, even if two arrive together
+        }
+        if (always != 0)
+        {
+            var which = Math.Max(always, 1);
+            if (await a.Always!(which) is { } not) return not;
+            store.Log($"approval {id}: always");
+            return here ? Texts.T($"♾️ Always approved: {a.Who} ({id}): {a.Reach[which - 1]}", $"♾️ Aprovado para sempre: {a.Who} ({id}): {a.Reach[which - 1]}") : $"♾️ {id}";
         }
         if (await a.Give(yes.Value) is { } why) return why;
         store.Log($"approval {id}: {(yes.Value ? "yes" : "no")}");

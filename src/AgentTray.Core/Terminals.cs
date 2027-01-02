@@ -160,6 +160,16 @@ public sealed class Terminals(Store store)
         return r;
     }
 
+    /// <summary>The program of a plain shell of ours, whose console is the one to read. Null when it was not found. Only Windows needs it.</summary>
+    internal int? InShell(string id)
+    {
+        if (!OperatingSystem.IsWindows()) return (int)Find(id);
+        var all = Desktop.Current.Processes();
+        foreach (var p in all.Values.Where(p => Path.GetFileNameWithoutExtension(p.Exe).ToLowerInvariant() is "pwsh" or "powershell" or "cmd" or "bash" or "wsl" or "ssh" or "nu"))
+            if (Desktop.Current.Details(p.Pid)?.TrayId == id) return p.Pid;
+        return null;
+    }
+
     private static (string? Status, bool Background, string Text) Shown(LiveSession l, string text)
     {
         l.Seen = text;

@@ -271,7 +271,7 @@ try
         case "message": { var r = await Ask(new() { Command = "message", Id = Needs(1) }); return Print(r, () => Console.WriteLine(r.Text)); }
         case "reply": { var r = await Ask(new() { Command = "reply", Id = Needs(1), Text = Words(2) }); return Print(r, r.Text is null ? null : () => Console.WriteLine(r.Text)); }
         // These are used by Agent Tray itself. For anyone else they would be a way around what it checks.
-        case "window" or "trust" or "retry" or "escape" or "type" or "slip" or "screen" or "screens" or "caret" or "console" or "answer" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
+        case "window" or "trust" or "retry" or "escape" or "type" or "slip" or "screen" or "screens" or "caret" or "console" or "answer" or "fill" when !Ours(): throw new ArgumentException("Only Agent Tray uses this. See: atray help");
         case "window": return OperatingSystem.IsWindows() ? Tell(Native.WindowOfConsole(int.Parse(Needs(1)))) : 1;
         case "trust": return OperatingSystem.IsWindows() && Native.Trust(int.Parse(Needs(1))) ? 0 : 1;
         case "retry": return OperatingSystem.IsWindows() && Native.Retry(int.Parse(Needs(1))) ? 0 : 1;
@@ -295,6 +295,8 @@ try
             Native.Mirror(int.Parse(Needs(1)), typed, shown);
             return 0;
         }
+        case "fill": return !OperatingSystem.IsWindows() ? 1 : Native.Fill(int.Parse(Needs(1)), Needs(2), Needs(3), Input()) switch { Filled.Yes => 0, Filled.Left => 3, _ => 1 };
+        case "answer" when args.ElementAtOrDefault(3)?.StartsWith("always") == true: return OperatingSystem.IsWindows() && Native.AnswerAlways(int.Parse(Needs(1)), Needs(2), int.Parse(Needs(3)[6..])) ? 0 : 1;
         case "answer": return OperatingSystem.IsWindows() && (int.TryParse(Needs(3), out var option) ? Native.Choose(int.Parse(Needs(1)), Needs(2), option, args.ElementAtOrDefault(4) ?? "claude") : Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes")) ? 0 : 1;
         case "models":
         {

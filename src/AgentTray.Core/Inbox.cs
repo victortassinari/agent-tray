@@ -12,6 +12,9 @@ internal sealed class CourierRefused(string why) : InvalidOperationException(why
 /// <summary>The courier does not know the target. It may have just started, and know it in a moment; an old one says the same of one that does not exist.</summary>
 internal sealed class CourierUnknown(string why) : InvalidOperationException(why);
 
+/// <summary>This courier would write down the answer to a question about a password.</summary>
+internal sealed class CourierUnsealed() : InvalidOperationException("The courier has to be updated to take a password.");
+
 /// <summary>Talks to whatsapp-agent-courier, which carries the messages of WhatsApp and Telegram.</summary>
 public sealed partial class Courier(string folder, Store store)
 {
@@ -139,6 +142,16 @@ public sealed partial class Courier(string folder, Store store)
         throw Failure(r.Code, r.Error, why);
     }
 
+    /// <summary>Asks for a password: the answer comes closed with this key, and only to a conversation where nobody but the owner is.</summary>
+    internal async Task<Handover> HandSealed(string project, string to, string text, string key)
+    {
+        var r = await Run(Client("--agent", Approvals.Signature, "--project", project, "notify", "--to", to, "--now", "--sealed", key, "--", text), TimeSpan.FromMinutes(2));
+        if (r.Code is 0 or 3) return r.Code == 0 ? Handover.Sent : Handover.Later;
+        if (r.Error.Contains("unrecognized arguments") || r.Error.Contains("would write the answer down")) throw new CourierUnsealed();
+        if (Hopeless(r.Code, r.Error) || (r.Error + r.Output).Contains("nobody but the owner")) return Handover.Refused;
+        throw Failure(r.Code, r.Error, Agent.Short(r.Error + r.Output, 300) is { Length: > 0 } e ? e : "The courier did not take the message.");
+    }
+
     /// <summary>Sends a file to a conversation, and tells whether it is already there.</summary>
     internal async Task<Handover> HandFile(string project, string to, string file, string caption)
     {
@@ -217,6 +230,10 @@ internal readonly record struct Incoming(string Account, string Conversation, st
     public bool Known { get; init; }
     /// <summary>The courier wrote it, about something that happened: nobody said this.</summary>
     public bool FromCourier { get; init; }
+    /// <summary>Closed by the courier with the key of a question about a password: what was written is only in here.</summary>
+    public string? Sealed { get; init; }
+    /// <summary>The courier took that message out of the conversation.</summary>
+    public bool Erased { get; init; }
     /// <summary>The words are of someone else, and a person of the list sent them.</summary>
     public bool Forwarded { get; init; }
 
@@ -264,7 +281,7 @@ internal readonly record struct Incoming(string Account, string Conversation, st
             Id = id, Text = line, Reply = true, Voice = Get("reply_with") == "voice", At = DateTimeOffset.Now,
             Guest = authority == "guest", Permission = authority is "read" or "guest" ? Permissions.Safe : null, // whoever may only read cannot make the agent act
         }) { Known = Get("role") is "owner" or "participant", FromCourier = e.TryGetProperty("courier_note", out var note) && note.ValueKind == JsonValueKind.True,
-            Forwarded = On("forwarded") && !On("uncertain") };
+            Forwarded = On("forwarded") && !On("uncertain"), Sealed = Get("sealed"), Erased = On("erased") };
     }
 }
 
@@ -409,6 +426,7 @@ public sealed class Inbox(Agent agent, Courier courier, Store store) : Listener(
     {
         if (Incoming.Read(line) is not { } m) { _store.Log($"inbox of {agent.Id}: left out a line without a message"); return Task.CompletedTask; }
         Mark(m, "received", agent.Id);
+        if (m.Sealed is not null) { Approval?.Invoke(m); Mark(m, "read", "approvals"); return Task.CompletedTask; }
         if (!m.Forwarded && Approval?.Invoke(m) == true) { Mark(m, "read", "approvals"); return Task.CompletedTask; }
         m = m.Vouched(Proven);
         if (Mute(m)) return Task.CompletedTask;
@@ -453,6 +471,7 @@ public sealed class Router(string account, Courier courier, Store store, Func<Li
     {
         if (Incoming.Read(line) is not { } m) { _store.Log($"route {account}: left out a line without a message"); return Task.CompletedTask; }
         Mark(m, "received");
+        if (m.Sealed is not null) { Approval?.Invoke(m); Mark(m, "read", "approvals"); return Task.CompletedTask; } // never for an agent
         if (!m.Forwarded && Approval?.Invoke(m) == true) { Mark(m, "read", "approvals"); return Task.CompletedTask; }
         m = m.Vouched(Proven);
         if (Mute(m)) return Task.CompletedTask;

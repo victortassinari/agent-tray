@@ -16,6 +16,9 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
     /// <summary>All of it is on the screen.</summary>
     public bool Whole { get; init; } = true;
     public bool Trust { get; init; }
+    /// <summary>The other ones that say yes, and for how long or for what: whole, in the words of the screen.</summary>
+    public List<string> Always { get; init; } = [];
+    private List<int> AlwaysAt { get; init; } = [];
     /// <summary>The name of the file, when it is about writing one.</summary>
     public string? File { get; init; }
     /// <summary>The lines before the question, as they are.</summary>
@@ -69,6 +72,7 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
         var file = trust ? null : OfFile().Match(question) is { Success: true } named ? named.Groups[1].Value : null;
         var whole = top >= 0 && !cut;
         var before = body[..asked];
+        List<int> lasting = trust || options.Any(o => o.Contains('…')) ? [] : [.. Enumerable.Range(0, options.Count).Where(i => options[i].StartsWith("Yes, "))];
         var about = trust ? body[asked..].TakeWhile(l => !options.Contains(Bare(l))) : before.Where(l => !Rule(l, '╌'));
         var width = top < 0 ? int.MaxValue : lines[top].Length;
         // A command that breaks into lines has a border on the left, which is not part of it and would cut a password in two.
@@ -76,7 +80,7 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
         foreach (var l in about.Append(trust ? "" : " " + question)) shown.Append(Secrets.Unmarked((l.StartsWith(" │ ") ? l[3..] : l).Trim())).Append(l.Length >= width - 2 && !Rule(l.Trim(), '╌') ? Secrets.Broken : '\n');
         var print = string.Join('\n', body[..asked].Append(question).Concat(options)) + (top < 0 || cut ? "\ncut" : "");
         return new(Blank().Replace(shown.ToString(), "\n\n").Trim(), whole, cursors[0], yes, no, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(print)))[..32])
-            { Whole = whole, Trust = trust, File = file, Seen = before };
+            { Whole = whole, Trust = trust, File = file, Seen = before, AlwaysAt = lasting, Always = [.. lasting.Select(i => options[i])] };
     }
 
     private static string Bare(string line) => Option().Match(line) is { Success: true } m ? m.Groups[3].Value : line.Trim();
@@ -86,16 +90,22 @@ public sealed partial record ScreenQuestion(string Text, bool CanAllow, int Curs
     /// Gives the answer to the question with this print, and to no other: it is read again after each key, and the Enter only comes with the cursor on the
     /// answer. True when the question went away.
     /// </summary>
-    public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, string print, bool yes, int pause = 200)
+    public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, string print, bool yes, int pause = 200) => Answer(screen, arrow, enter, print, q => yes ? q.Yes : q.No, pause);
+
+    /// <summary>The same for a yes that lasts, by its number in <see cref="Always"/>, from 1.</summary>
+    public static bool AnswerAlways(Func<string> screen, Action<bool> arrow, Action enter, string print, int which, int pause = 200) =>
+        Read(screen()) is { } q && which >= 1 && which <= q.AlwaysAt.Count && Answer(screen, arrow, enter, print, s => s.AlwaysAt[which - 1], pause);
+
+    private static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, string print, Func<ScreenQuestion, int> at, int pause)
     {
         ScreenQuestion? Same() => Read(screen()) is { } q && q.Print == print ? q : null;
         for (var i = 0; i < 12; i++)
         {
             if (Same() is not { } q) return false;
-            var far = (yes ? q.Yes : q.No) - q.Cursor;
+            var far = at(q) - q.Cursor;
             if (far != 0) { arrow(far > 0); Thread.Sleep(pause); continue; }
             Thread.Sleep(pause);
-            if (Same() is not { } still || still.Cursor != (yes ? still.Yes : still.No)) continue;
+            if (Same() is not { } still || still.Cursor != at(still)) continue;
             enter();
             for (var n = 0; n < 15; n++) { Thread.Sleep(pause); if (Same() is null) return true; }
             return false;

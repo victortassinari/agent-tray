@@ -80,7 +80,7 @@ internal sealed partial record ServerForm(string Server, string Text, string? Fi
     /// <summary>Chooses in the form with this print, looking at the screen before each key. The last option declines.</summary>
     internal static bool Answer(Func<string> screen, Action<string> key, string print, int option, int pause)
     {
-        if (Read(screen()) is not { } first || first.Print != print || first.Asked("") is not { } asked || option < 1 || option > asked.Options.Count || asked.Options[option - 1].Lasts) return false;
+        if (Read(screen()) is not { } first || first.Print != print || first.Asked("") is not { } asked || option < 1 || option > asked.Options.Count) return false;
         var declines = option == asked.Options.Count;
         var wanted = first.Field is null ? null : first.Options is { } o && !declines ? o[option - 1] : "Yes";
         for (var i = 0; i < 40; i++)

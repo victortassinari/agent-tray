@@ -8,8 +8,10 @@ namespace AgentTray.Core;
 public sealed partial record ChoiceOption(string Label, string About, bool Types)
 {
     [GeneratedRegex(@"\b(don.t ask (?:me )?again|always|in the future|all future|for (this|the rest of the) session|from now on|switch to|auto mode|accept edits|bypass|sempre|n[ãa]o perguntar|siempre)\b", RegexOptions.IgnoreCase)] private static partial Regex Lasting();
-    /// <summary>It also decides what was not asked yet. An answer from far is only for this time.</summary>
+    /// <summary>It also decides what was not asked yet, or that is not known: whoever chooses it is told.</summary>
     public bool Lasts { get; init; }
+    /// <summary>There may be more to it than what is seen, so it is not chosen from far.</summary>
+    public bool Hides { get; init; }
     /// <summary>A long option goes on in the next line.</summary>
     internal ChoiceOption Marked() => this with { Lasts = Lasting().IsMatch($"{Label} {About}") };
     [GeneratedRegex(@"^(?:Yes, proceed|Yes, allow once|Yes, continue|(?:Allow|Cancel|Decline|Deny)$|Allow once|Run the tool and continue|Sim, permitir uma vez|No\b|N[ãa]o\b)", RegexOptions.IgnoreCase)] private static partial Regex Once();
@@ -254,7 +256,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
         for (var i = 0; i < 30; i++)
         {
             if (Same() is not { } q || option < 0 || option > q.Options.Count) return false;
-            if (option > 0 && q.Options[option - 1] is { Types: true } or { Lasts: true }) return false;
+            if (option > 0 && q.Options[option - 1] is { Types: true } or { Hides: true }) return false;
             var far = option == 0 ? 0 : option - 1 - q.Cursor;
             if (far != 0) { arrow(far > 0); Thread.Sleep(pause); continue; }
             Thread.Sleep(pause);

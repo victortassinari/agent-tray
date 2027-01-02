@@ -65,11 +65,11 @@ public class OtherScreensTests
     [Theory]
     [InlineData("grok", GrokRun, 2, "3"), InlineData("grok", GrokRun, 0, "4"), InlineData("grok", GrokTrust, 1, "y"), InlineData("grok", GrokTrust, 2, "n")]
     [InlineData("agy", AgyTrust, 2, "Down Enter"), InlineData("agy", AgyTrust, 1, "Enter"), InlineData("agy", AgyRun, 1, "Enter"), InlineData("agy", AgyRun, 0, "Esc")]
-    [InlineData("codex", CodexSign, 1, "Up Enter"), InlineData("grok", GrokAsk, 0, "X")]
+    [InlineData("codex", CodexSign, 1, "Up Enter"), InlineData("grok", GrokAsk, 0, "X"), InlineData("grok", GrokRun, 1, "1")] // the last one lasts
     public void The_keys_are_the_ones_of_each_program(string cli, string screen, int option, string keys) => Assert.Equal((true, keys), Press(cli, screen, option));
 
     [Theory]
-    [InlineData("grok", GrokRun, 1), InlineData("grok", GrokRun, 4), InlineData("grok", GrokRun, 5)] // they last
+    [InlineData("grok", GrokRun, 5)]
     [InlineData("grok", GrokAsk, 3), InlineData("grok", GrokAsk, 1), InlineData("agy", AgyRun, 3), InlineData("agy", AgyTrust, 0)]
     public void What_may_not_be_chosen_presses_nothing(string cli, string screen, int option) => Assert.Equal((false, ""), Press(cli, screen, option));
 
@@ -104,8 +104,19 @@ public class OtherScreensTests
         Assert.Equal((true, "Right Left Enter"), Go(1, true));
         Assert.Equal((true, "Right Right Left Enter"), Go(1, true, 2)); // someone had moved it to Reject
         Assert.Equal((false, "Right Right Right"), Go(1, false));
-        Assert.Equal((false, ""), Go(2, true));
+        Assert.Equal((true, "Right"), Go(2, true)); // only to see what it covers
+        Assert.Equal((false, "Right Right Right"), Go(2, false));
         Assert.Equal((true, "Esc"), Go(3, true));
+    }
+
+    [Theory, InlineData(1, "Enter"), InlineData(2, "Left"), InlineData(0, "Esc")]
+    public void OpenCode_always_allows_only_after_saying_what_it_covers(int option, string key)
+    {
+        var c = ScreenChoice.Read(OpenAlways, "opencode")!;
+        Assert.Contains("curl.exe *", c.Text);
+        Assert.Equal((true, "Always allow", true, false), (c.Whole, c.Options[0].Label, c.Options[0].Lasts, c.Options[1].Lasts));
+        Assert.Equal((true, key), Press("opencode", OpenAlways, option));
+        Assert.All(ScreenChoice.Read(OpenRun.Replace("                ctrl+f", "\n  ┃\n  ┃  ctrl+f"), "opencode")!.Options, o => Assert.False(o.Lasts));
     }
 
     [Theory]
@@ -189,7 +200,7 @@ public class OtherScreensTests
         const string screen = "  Would you like to make the following edits?\n\n  Description: Apply\n  Destination:\n  /code/shop/veg.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for these files (a)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
         Assert.False(ScreenChoice.Read(screen, "codex")!.Whole);
         Assert.Equal((true, "Enter"), Press("codex", screen, 1));
-        Assert.Equal((false, ""), Press("codex", screen, 2));
+        // The option that lasts is there too: see Everything.
     }
 
     [Fact]
