@@ -90,6 +90,9 @@ public sealed partial class Hub : IDisposable
         _approvals = new(store)
         {
             Where = () => _settings.Approvals,
+            Quiet = () => CourierSaid.Quiet(CourierFiles.Data, DateTime.Now.TimeOfDay),
+            Spoke = (place, moment) => CourierSaid.Before(CourierFiles.Data, place.Conversation, moment),
+            Written = (id, m) => _inWriting!.Take(m with { For = Approvals.Signature, Project = $"{Texts.T("request", "pedido")} {id}" }),
             Send = async (project, answers, text, urgent) =>
             {
                 var place = _settings.Approvals?.Conversation;
@@ -406,7 +409,7 @@ public sealed partial class Hub : IDisposable
             {
                 if (l.Seen.Length == 0) continue; // it could not be read now
                 var waiting = l.Cli == "claude" ? ScreenQuestion.Read(l.Seen) is not null || ScreenChoice.Read(l.Seen) is not null : status == "waiting" || Still(l);
-                if (waiting && (l.Status != "waiting" || l.StatusAt == 0)) (l.Status, l.StatusAt) = ("waiting", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                if (waiting && (l.Status != "waiting" || l.StatusAt == 0)) (l.Status, l.StatusAt, l.Guessed) = ("waiting", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), true);
                 else if (!waiting && l.Status == "waiting") (l.Status, l.StatusAt) = ("idle", 0);
             }
             _nextLook = DateTime.UtcNow.AddSeconds(5);

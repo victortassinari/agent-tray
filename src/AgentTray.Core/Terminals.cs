@@ -21,6 +21,8 @@ public sealed class LiveSession
     public string Status { get; set; } = "idle";
     /// <summary>When it got to this status, as the CLI writes it. 0 when it did not say.</summary>
     public long StatusAt { get; set; }
+    /// <summary>It did not say when, and that is when its screen was seen to wait.</summary>
+    public bool Guessed { get; set; }
     /// <summary>The CLI itself said its status, so it is safe to type when it is idle.</summary>
     public bool Ready { get; set; }
     /// <summary>Its turn is over, and something it started goes on: a command, a monitor.</summary>
