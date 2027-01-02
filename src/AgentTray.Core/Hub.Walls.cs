@@ -232,12 +232,23 @@ public sealed partial class Hub
 
     private static UnauthorizedAccessException OnlyOwner(string what) => new($"With groups set apart, only the owner {what}.");
 
+    /// <summary>
+    /// Between which accounts a conversation is copied is said in the window or in the command line. Not by an agent, and not in the web panel, which one with full permission may enter.
+    /// </summary>
+    private void KeepAccounts(Settings n)
+    {
+        static string Text(List<AccountGroup>? all) => JsonSerializer.Serialize(new() { AgentsFolder = "", CopyBetween = all ?? [] }, FileJson.Default.Settings);
+        if (n.CopyBetween is not null && Text(n.CopyBetween) != Text(_settings.CopyBetween)) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking, in the window or in the command line.");
+        n.CopyBetween = null; // as it is when this is saved
+    }
+
     /// <summary>The walls are of the owner, whatever the permission of who asks; and so is, while there are any, what decides on which side each one is.</summary>
     private void WallSettings(Caller by, Request r)
     {
         if (r.Settings is not { } n) return;
         static string Text(Settings s) => JsonSerializer.Serialize(s, FileJson.Default.Settings);
         if (n.Walls is not null && Text(new() { AgentsFolder = "", Walls = n.Walls }) != Text(new() { AgentsFolder = "", Walls = _settings.Walls ?? [] })) throw new UnauthorizedAccessException("Only the owner changes what agents may do with each other.");
+        KeepAccounts(n);
         n.Walls = null; // as they are when this is saved
         if (!Walled) return;
         var seen = Seen(by);
@@ -274,7 +285,7 @@ public sealed partial class Hub
     {
         var s = JsonSerializer.Deserialize(JsonSerializer.Serialize(_settings, FileJson.Default.Settings), FileJson.Default.Settings)!;
         if (!Restricted(by)) return s;
-        s.Walls = null;
+        (s.Walls, s.CopyBetween) = (null, null);
         s.Groups = [.. s.Groups.Where(g => by.All.Any(c => GroupOfWho(Named(c.Who)) == g.Name) || Reaches(by, "", g.Name).HasFlag(Access.See))];
         s.Routes = [.. s.Routes.Where(x => x.Agent.Length > 0 && Reaches(by, Told(x.Agent)).HasFlag(Access.See))];
         return s;

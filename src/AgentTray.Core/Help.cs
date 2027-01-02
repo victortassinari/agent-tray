@@ -98,6 +98,11 @@ internal static partial class Help
       atray connect <SSH name>                     opens the panel of another computer, by SSH, until Ctrl+C
       atray connect <SSH name> --setup             leaves that computer ready: key, installation and the rest
 
+    Accounts of Claude
+      atray accounts                               between which ones a conversation is copied without asking you. Without any, you are always asked
+      atray accounts <group> <e-mail or @domain>... [--remove]
+                                                   the accounts of a group, all at once. Only you change it
+
     Groups
       atray groups
       atray group <name> [--rename N] [--color #1A73E8] [--folder F]... [--browser on|off] [--browser-keep-open on|off] [--remove]
@@ -225,6 +230,15 @@ internal static partial class Help
               atray wall Work --allow default                        # takes the rule away
 
             It is checked in all that goes through Agent Tray. It is not a wall of the system: an agent that may run any command runs as you, and reads your files.
+            """,
+        ["accounts"] = """
+            Examples
+              atray accounts Work me@example.com other@example.com   # these two
+              atray accounts Company "@example.org" "@example.net"   # everybody of these domains, also the accounts to come. PowerShell needs the quotes
+              atray accounts Company --remove
+
+            When a conversation of one account is opened in another, Claude Code asks twice whether to copy it. Inside a group Agent Tray answers yes, that one time, and writes it in
+            its log. Between groups, with an account that is in none, or in any doubt about which accounts they are, the question goes to you.
             """,
         ["settings"] = """
             Examples

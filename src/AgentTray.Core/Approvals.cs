@@ -57,6 +57,8 @@ internal sealed partial class Approvals(Store store)
     internal Func<LiveSession, LiveSession?> Look { get; init; } = _ => null;
     internal Func<LiveSession, string, bool, bool> Press { get; init; } = (_, _, _) => false;
     internal Func<LiveSession, string, int, bool> Choose { get; init; } = (_, _, _) => false;
+    /// <summary>What to explain in the question of copying a conversation to another account. Null for any other.</summary>
+    internal Func<LiveSession, ScreenChoice, string?> Copying { get; init; } = (_, _) => null;
     /// <summary>Gives the lasting yes with that number, as <see cref="Press"/>.</summary>
     internal Func<LiveSession, string, int, bool> Always { get; init; } = (_, _, _) => false;
     /// <summary>What the terminal asked to do and is still waiting, in full: the screen may show only a part.</summary>
@@ -391,6 +393,7 @@ internal sealed partial class Approvals(Store store)
                 {
                     if (c is not null)
                     {
+                        if (Copying(l, c) is { } way) c = c with { Way = way };
                         var (at, print) = (s.At, c.Print);
                         var call = behind?.Id ?? about;
                         if (l.Cli == "claude" && c is { Whole: false } or { Kind: ChoiceKind.Ask } && Pending.Of(c, Waiting(l)) is { } full) (c, call) = (c with { Text = full.Text, Whole = true }, full.Id);

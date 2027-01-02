@@ -61,5 +61,5 @@ any more: `atray schedule --off <id>`.
 
 ## What is not yours to change
 
-Permission, `--grant`, the rules between groups (`atray walls`), the web panel and the settings are of the owner. If something is refused, say what you needed and why, and do not go around it: not by another agent,
+Permission, `--grant`, the rules between groups (`atray walls`), the accounts that share conversations (`atray accounts`), the web panel and the settings are of the owner. If something is refused, say what you needed and why, and do not go around it: not by another agent,
 nor by editing the files of Agent Tray.

@@ -182,6 +182,8 @@ What asks:
   are asked which. After a message of the agent, it goes to the agent, as any other text.
 - Questions go out with the answers of the agents, in order, and not after them, except in the quiet hours of the courier. When Agent Tray restarts, a question that is still on the
   screen keeps its name and is not sent again. A permission whose time is not known is.
+- **A conversation of one account of Claude opened in another**: the message says from which account to which. You can have Agent Tray answer by itself
+  [between accounts of the same group](reference.md#conversations-in-another-account).
 - **Any other screen that waits for a key**: it arrives as it is, and each number presses one key (Enter, the arrows, Space). After each one the screen
   comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the trust in a folder or a sign in of Claude Code:
   then only the arrows and Esc work from there.

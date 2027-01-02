@@ -62,6 +62,22 @@ public sealed class AnswerOrderTests : IDisposable
     private int Count { get { lock (_said) return _said.Count; } }
 
     [Fact]
+    public async Task The_question_of_another_account_says_from_which_to_which()
+    {
+        var copies = new Copies(_store) { Facts = _ => new(["a@example.com"], "b@example.com") };
+        var a = new Approvals(_store)
+        {
+            Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Screen = l => l.Pid == 1 ? Account : Copy, Look = l => l, Copying = (l, c) => copies.About(l, c),
+            Send = (project, _, text, now) => { lock (_said) _said.Add((project, text, now)); return Task.FromResult(Handover.Sent); },
+        };
+        await a.Watch([Stopped(1), Stopped(2)]);
+        Assert.Equal(2, Count);
+        Assert.Contains("From the account a@example.com to the account b@example.com.", _said[0].Text);
+        // The second step does not show where it comes from.
+        Assert.Contains("From the account a@example.com to the account b@example.com.", _said[1].Text);
+    }
+
+    [Fact]
     public async Task A_number_right_after_a_question_is_for_it_and_not_for_the_agent()
     {
         var a = Make(_ => Account);

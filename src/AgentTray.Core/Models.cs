@@ -30,6 +30,8 @@ public sealed class Settings
     public List<GroupConfig> Groups { get; set; } = [];
     /// <summary>What agents and terminals may do with each other. Null or empty: whatever their permission lets them.</summary>
     public List<Wall>? Walls { get; set; }
+    /// <summary>Accounts of Claude between which a conversation is copied without asking. Null or empty: it always asks.</summary>
+    public List<AccountGroup>? CopyBetween { get; set; }
     /// <summary>Which agent answers each WhatsApp or Telegram conversation.</summary>
     public List<RouteConfig> Routes { get; set; } = [];
     /// <summary>For each CLI, the model of whatever does not choose one.</summary>

@@ -171,6 +171,28 @@ need Developer Mode. Do not copy `auth.json` from one folder to another: when on
 A terminal you opened yourself with `CODEX_HOME` set to one of these folders is recognized. An account that is not there any more is an error, and never
 another account. On another computer, by SSH, Codex uses the account that is there.
 
+### Conversations in another account
+
+When a conversation that began in one account of Claude is opened in another, Claude Code asks twice whether to copy it there. You may say between which accounts Agent Tray answers yes by
+itself, in Settings or with:
+
+```bash
+atray accounts Work me@example.com other@example.com    # these two
+atray accounts Company "@example.org" "@example.net"    # everybody of these domains, also the accounts to come
+atray accounts                                          # what there is
+atray accounts Company --remove
+```
+
+- It is of this computer, and begins empty: you are always asked.
+- **Only inside a group.** Between two groups, or with an account that is in none, the question goes to you, and says from which account to which.
+- An account is its real e-mail, never its alias in cswap. A domain is the whole of it: `@example.org` is not `@sub.example.org`. Domains where anybody has an e-mail, as `@gmail.com`, are refused: write
+  the whole e-mail.
+- What the screen says has to be what Claude Code keeps on disk: whose the conversation is, in its record, and which account is signed in. If it was of more than one account, all of them have to be in the
+  group. With anything else on the screen, as an API key, an expired login or a warning of the organization, or in any doubt, you are asked.
+- It answers that one time, and never takes "don't ask again". Each step is written in the log of Agent Tray.
+- Only you change it, in the window or in the command line: an agent or a terminal is refused, whatever its permission, and so is the web panel. As the rules between groups, it is not a wall of the
+  system: a program that runs as you, away from the terminal that started it, can ask as you do, or write your files.
+
 ### What is left of each one
 
 `atray quotas`, **Quotas** in the window, or the menu of the icon, show how much of each account was used, when each limit starts again, which one is in use
