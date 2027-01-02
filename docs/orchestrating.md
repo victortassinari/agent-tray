@@ -55,7 +55,8 @@ You can use the same commands. What you send is typed as you wrote it, without t
   removing a folder as important as your home, the trust in a new folder, and what an MCP server or connector itself wants a person to confirm.
 - An agent for [customer service](creating-agents.md#customer-service), or one that is only talking, can do none of this.
 - Up to 8 terminals open at a time for each one.
-- In a folder that Claude Code does not know yet, the question "Trust this folder?" waits for you, even with `trust-folders` on.
+- In a folder that the CLI does not know yet, the question about trusting it waits for you, even with `trust-folders` on. The exception, with it on, is the folder of
+  the agent itself, when that agent has full permission.
 - An agent that opens Claude Code inside its own folder does not stop at "Allow external CLAUDE.md file imports?" when all that would be imported is the `AGENTS.md` or
   `CLAUDE.md` at the root of that same folder: Agent Tray answers yes. With any other file, or a folder in between that is a repository, a link or has rules of its own
   (`CLAUDE.md`, `.claude`), or a path that the window shows shortened with "…", it waits for you.

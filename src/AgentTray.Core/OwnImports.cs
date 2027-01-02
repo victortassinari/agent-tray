@@ -22,6 +22,10 @@ internal static class OwnImports
         return yes < 0 ? null : yes + 1;
     }
 
+    /// <summary>The folder of the agent itself, or one inside it that brings nothing of its own.</summary>
+    internal static bool Home(string own, string folder) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(own)).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), Same) || Plain(own, folder);
+
     private static readonly StringComparison Same = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
     private static bool Inside(string own, string path) => Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(own)) + Path.DirectorySeparatorChar, Same);
 

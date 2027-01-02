@@ -627,7 +627,7 @@ public sealed partial class Hub : IDisposable
         }
         finally { _opening.Release(); }
         Look();
-        if (Trusts(_settings, s)) _ = Task.Run(() => Trust(s.Id));
+        if (Trusts(_settings, s, AtHome(s))) _ = Task.Run(() => Trust(s.Id, s.Cli));
         if (HomeOf(s) is { } own) _ = Task.Run(() => Import(s.Id, own));
         if (s is { Cli: "codex", Host: null, SessionId: not null }) _ = Task.Run(() => Retry(s.Id));
     }
@@ -654,19 +654,35 @@ public sealed partial class Hub : IDisposable
         : most is not null && Permissions.Rank(most) < Permissions.Rank(settings.TerminalPermission) ? Permissions.Clean(most) : Permissions.Clean(settings.TerminalPermission);
 
     /// <summary>The person said yes to the folders that they open. One that an agent chose may have settings and hooks that nobody looked at, so that question waits for the owner.</summary>
-    internal static bool Trusts(Settings settings, SavedSession s) => settings.TrustFolders && s is { Cli: "claude", Host: null, OpenedBy: null };
+    /// <param name="home">An agent opened it in the folder where that agent itself already runs without limits.</param>
+    internal static bool Trusts(Settings settings, SavedSession s, bool home = false) => settings.TrustFolders && s is { Cli: "claude" or "agy" or "grok", Host: null } && (s.OpenedBy is null || home);
+
+    private bool AtHome(SavedSession s)
+    {
+        if (s.OpenedBy is not { } by || !by.StartsWith("agent:")) return false;
+        lock (_lock) return _agents.GetValueOrDefault(by["agent:".Length..]) is { Config.Permission: Permissions.Full } a && OwnImports.Home(a.Folder, s.Folder);
+    }
 
     /// <summary>The question about the folder comes a few seconds after the program starts, and only where it was never answered.</summary>
-    private async Task Trust(string id)
+    private async Task Trust(string id, string cli)
     {
         try
         {
+            var past = 0;
             for (var i = 0; i < 30; i++)
             {
                 await Task.Delay(2000, _end.Token);
                 if (_terminals.Scan().FirstOrDefault(l => l.TrayId == id) is not { } live) continue;
                 if (live.Ready) return;
-                if (!Desktop.Current.Trust(_terminals.Find(id), live.Pid)) continue;
+                var window = _terminals.Find(id);
+                // The others do not say on the disk that they began. After that, the same words on the screen would be only a text.
+                if (cli != "claude")
+                {
+                    past = ScreenState.Read(cli, Desktop.Current.Screen(window, live.Pid)) is "idle" or "working" ? past + 1 : 0;
+                    if (past == 3) return;
+                    if (past > 0) continue;
+                }
+                if (!Desktop.Current.Trust(window, live.Pid)) continue;
                 _store.Log($"trusted {live.Folder}");
                 return;
             }

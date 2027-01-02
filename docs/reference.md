@@ -100,9 +100,9 @@ terminal opened elsewhere shares its window with its other tabs, so they are hid
 A new terminal that does not say its permission gets the one of `atray settings terminal-permission safe|auto|full`, also in Settings. It begins as `safe`; `full` does
 everything without asking, so choose it only if you accept that for every project. See [what still asks](orchestrating.md#permission).
 
-In a folder it does not know, Claude Code asks whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals that you
-open with it, after reading on the screen that the cursor is on that option. In a terminal that an agent opened, the question always waits for you (its
-[own rules](orchestrating.md) are another matter). Trusting a folder also covers what is inside it, so avoid opening one at the root
+In a folder they do not know, Claude Code, Antigravity and Grok ask whether you trust it. With `atray settings trust-folders on`, Agent Tray answers yes in the terminals that you
+open with it, after reading the question and its answers on the screen. In a terminal that an agent opened, the question waits for you, except in the folder of
+that same agent when it has full permission, since it already works there without limits (its [own rules](orchestrating.md) are another matter). Trusting a folder also covers what is inside it, so avoid opening one at the root
 of a disk. Any other question waits for you, in the window or [on the phone](whatsapp.md#approving-from-the-phone), and what Claude Code itself wants to know comes
 [where you last spoke](whatsapp.md#where-a-question-arrives).
 

@@ -424,6 +424,22 @@ public sealed class LeadingTests : IDisposable
     public void Only_the_folders_that_the_person_opened_are_trusted_without_asking(string? by, bool on, bool trusted) =>
         Assert.Equal(trusted, Hub.Trusts(new() { TrustFolders = on }, new() { Id = "a1b2c3", Cli = "claude", Folder = _dir, OpenedBy = by }));
 
+    [Theory, InlineData("agy", null, false, true), InlineData("grok", null, false, true), InlineData("agy", "agent:full", false, false), InlineData("agy", "agent:full", true, true), InlineData("codex", null, false, false)]
+    public void The_other_clis_that_ask_are_answered_by_the_same_rule(string cli, string? by, bool home, bool trusted) =>
+        Assert.Equal(trusted, Hub.Trusts(new() { TrustFolders = true }, new() { Id = "a1b2c3", Cli = cli, Folder = _dir, OpenedBy = by }, home));
+
+    [Fact]
+    public void The_home_of_an_agent_is_its_folder_and_what_is_plain_inside_it()
+    {
+        string own = Directory.CreateDirectory(Path.Combine(_dir, "own")).FullName, inside = Directory.CreateDirectory(Path.Combine(own, "work")).FullName, cloned = Directory.CreateDirectory(Path.Combine(own, "repo")).FullName;
+        Directory.CreateDirectory(Path.Combine(cloned, ".git"));
+        Assert.True(OwnImports.Home(own, own + Path.DirectorySeparatorChar));
+        Assert.True(OwnImports.Home(own, inside));
+        Assert.False(OwnImports.Home(own, cloned)); // it is of someone else
+        Assert.False(OwnImports.Home(own, _dir));
+        Assert.False(OwnImports.Home(own, own + "-2"));
+    }
+
     [Fact]
     public async Task Whoever_connects_a_conversation_to_a_terminal_hears_what_it_gives()
     {
