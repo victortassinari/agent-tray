@@ -153,8 +153,8 @@ public static partial class Native
         Attach(pid) is var (input, output) && ScreenQuestion.AnswerAlways(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), print, which);
 
     /// <summary>Types a password, if that is what the program with this console still waits for.</summary>
-    internal static bool Fill(int pid, string print, string cli, string value) =>
-        Attach(pid) is var (input, output) && SecretField.Fill(cli, () => Screen(output), () => Caret(output)?.Split('\n') is [var column, var above, var at] ? (int.Parse(column), above, at) : null,
+    internal static Filled Fill(int pid, string print, string cli, string value) =>
+        Attach(pid) is not var (input, output) ? Filled.No : SecretField.Fill(cli, () => Screen(output), () => Caret(output)?.Split('\n') is [var column, var above, var at] ? (int.Parse(column), above, at) : null,
             text => text.All(c => Press(input, c, 0)), () => Press(input, '\r', 13), print, value);
 
     /// <summary>The same for a question with a list: an option from 1, or 0 to leave it.</summary>

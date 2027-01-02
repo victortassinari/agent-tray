@@ -645,6 +645,15 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Fact]
+    public async Task A_yes_that_lasts_is_not_offered_when_it_does_not_fit()
+    {
+        var a = Make(_ => Command().Replace("mkdir aaa *", "mkdir " + new string('a', 320) + " *"));
+        await a.Watch([Terminal()]);
+        await Request();
+        Assert.DoesNotContain("*always", Last.Text);
+    }
+
+    [Fact]
     public async Task What_has_no_yes_that_lasts_says_so()
     {
         var a = Make();

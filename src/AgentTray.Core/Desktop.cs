@@ -49,7 +49,7 @@ public abstract class Desktop
     /// <summary>Gives it the yes with this number, of the ones that last.</summary>
     public virtual bool AnswerAlways(nint window, int pid, string print, int which) => false;
     /// <summary>Types a password in the field with this print, if it still is the one on the screen. It is never an argument of a program.</summary>
-    public virtual bool Fill(nint window, int pid, string print, string value, string cli) => false;
+    public virtual Filled Fill(nint window, int pid, string print, string value, string cli) => Filled.No;
     /// <summary>Chooses in the question with this print, from 1; 0 leaves it. False when it is not there anymore.</summary>
     public virtual bool Choose(nint window, int pid, string print, int option, string cli = "claude") => false;
     /// <summary>The terminal window whose title ends with the mark, even hidden, or 0.</summary>
@@ -246,14 +246,14 @@ public sealed class WindowsDesktop : Desktop
     public override bool Answer(nint window, int pid, string print, bool yes) => Pressed(pid, print, yes ? "yes" : "no");
     public override bool AnswerAlways(nint window, int pid, string print, int which) => Pressed(pid, print, $"always{which}");
 
-    public override bool Fill(nint window, int pid, string print, string value, string cli)
+    public override Filled Fill(nint window, int pid, string print, string value, string cli)
     {
         using var p = Helper("fill", pid, print, cli);
         p.StandardInput.Write(value);
         p.StandardInput.Close();
-        if (p.WaitForExit(30_000)) return p.ExitCode == 0;
+        if (p.WaitForExit(30_000)) return p.ExitCode switch { 0 => Filled.Yes, 3 => Filled.Left, _ => Filled.No };
         p.Kill();
-        return false;
+        return Filled.Left;
     }
 
     public override bool Choose(nint window, int pid, string print, int option, string cli = "claude") => Pressed(pid, print, option.ToString(), cli);

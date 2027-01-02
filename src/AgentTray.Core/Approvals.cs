@@ -189,7 +189,8 @@ internal sealed partial class Approvals(Store store)
         var body = Apart(Secrets.Hide(Clean(what), out var hidden)).Trim();
         // What was hidden may be a command that only looks like a password, so there is no yes to it from here.
         if (hidden) a.CanAllow = false;
-        // So is how far a yes goes.
+        // So is how far a yes goes, and one that does not fit in the message.
+        if (a.Reach.Any(r => Clean(r).Length > 300 || Apart(Clean(r)).Length > 300)) a.Reach = [];
         if (a.Reach.Any(r => { Secrets.Hide(Clean(r), out var h); return h; })) a.Reach = [];
         if (body.Length > Longest && a.CanAllow && await InFile(a.Id, body, now) is { } begins) body = begins;
         var tooLong = body.Length > Longest;
@@ -323,6 +324,7 @@ internal sealed partial class Approvals(Store store)
                 var screen = Screen(l);
                 var q = l.Cli == "claude" ? ScreenQuestion.Read(screen) : null;
                 var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
+                if (q is null && c is null && JustTyped(l)) continue; // it may show what was typed
                 PendingCall? behind = null;
                 if (l.Cli == "claude" && q is null && c is null)
                 {

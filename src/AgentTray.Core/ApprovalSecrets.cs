@@ -10,7 +10,7 @@ internal sealed partial class Approvals
     internal Func<string, string, string, Task<Handover>>? SendSealed { get; init; }
     internal Func<LiveSession, (int Column, string Above, string Line)?> Caret { get; init; } = _ => null;
     /// <summary>Terminal, the field it has to be, and what to type.</summary>
-    internal Func<LiveSession, string, string, bool> Fill { get; init; } = (_, _, _) => false;
+    internal Func<LiveSession, string, string, Filled> Fill { get; init; } = (_, _, _) => Filled.No;
 
     private sealed class Field
     {
@@ -52,8 +52,8 @@ internal sealed partial class Approvals
             try
             {
                 var how = await SendSealed(project, head + "\n" + Texts.T(
-                    $"Quote this message with only the value, or answer *{f.Id} value*. It is typed in that program and kept nowhere: not in a record, and no agent reads it. Mind the capital letter that the phone puts by itself. Answer only if you expected this. To leave it, answer *no*.",
-                    $"Cite esta mensagem só com o valor, ou responda *{f.Id} valor*. Ele é digitado nesse programa e não fica guardado: nem em registro, nem na conversa de um agente. Cuidado com a maiúscula que o celular põe sozinho. Responda só se você esperava este pedido. Para deixar, responda *não*."), f.Seal.Public);
+                    $"*Quote this message* with only the value, or answer *{f.Id} value*: without one of these it may reach an agent. It is typed in that program and kept nowhere: not in a record, and no agent reads it. Mind the capital letter that the phone puts by itself. Answer only if you expected this. To leave it, answer *no*.",
+                    $"*Cite esta mensagem* só com o valor, ou responda *{f.Id} valor*: sem isso, ele pode parar num agente. Ele é digitado nesse programa e não fica guardado: nem em registro, nem na conversa de um agente. Cuidado com a maiúscula que o celular põe sozinho. Responda só se você esperava este pedido. Para deixar, responda *não*."), f.Seal.Public);
                 if (how == Handover.Refused) await OnlyHere(f, project, head);
             }
             catch (CourierUnsealed) { await OnlyHere(f, project, head, Texts.T("The courier has to be updated for you to answer from here.", "Para responder daqui, o courier precisa ser atualizado.")); }
@@ -76,6 +76,10 @@ internal sealed partial class Approvals
     /// <summary>Under the lock.</summary>
     private void Forget(int pid) { if (_fields.Remove(pid, out var f)) f.Seal?.Dispose(); }
 
+    private readonly Dictionary<int, DateTime> _typed = [];
+    /// <summary>Some programs show what was written in them: for a while, nothing of a screen that is not known goes out.</summary>
+    private bool JustTyped(LiveSession l) { lock (_lock) return _typed.TryGetValue(l.Pid, out var at) && DateTime.UtcNow - at < TimeSpan.FromMinutes(10); }
+
     private bool AsksSecret(LiveSession l) { lock (_lock) return _fields.ContainsKey(l.Pid); }
 
     private static readonly string[] Leaves = ["cancelar", "cancela", "cancel", "deixa", "deixar", "sair"];
@@ -95,19 +99,21 @@ internal sealed partial class Approvals
             try
             {
                 var said = Typed(m);
-                // It does not quote the message, that should go away.
-                await Send(Texts.T("approvals", "aprovacoes"), null, said + "\n" + (m.Erased ? Texts.T("I already deleted your message from the conversation.", "Já apaguei a sua mensagem da conversa.")
+                // It does not quote the message, that should go away. It has the name of the request, so that what quotes it is closed too.
+                await Send(Asked(m) is { } id ? $"{Texts.T("request", "pedido")} {id}" : Texts.T("approvals", "aprovacoes"), null, said + "\n" + (m.Erased ? Texts.T("I already deleted your message from the conversation.", "Já apaguei a sua mensagem da conversa.")
                     : Texts.T("🗑️ If it had the value, delete your message now: hold it, *Delete*, *Delete for everyone*.", "🗑️ Se ela tinha o valor, apague agora a sua mensagem: segure nela, *Apagar*, *Apagar para todos*.")), true);
             }
             catch (Exception e) { store.Log($"an answer to a field: {e.GetType().Name}"); } // not its words
         });
     }
 
+    private static string? Asked(Incoming m) => m.For == Signature && Quoted().Match(m.Project ?? "") is { Success: true } p ? p.Groups["id"].Value : null;
+
     /// <summary>What to say about it, without any of it.</summary>
     private string Typed(Incoming m)
     {
         if (m.Authority != "owner") return Texts.T("Only the owner answers this. Nothing was typed.", "Só o dono responde isso. Nada foi digitado.");
-        var id = m.For == Signature && Quoted().Match(m.Project ?? "") is { Success: true } p ? p.Groups["id"].Value : null;
+        var id = Asked(m);
         Field? f;
         lock (_lock) f = id is null ? null : _fields.Values.FirstOrDefault(x => x.Id == id);
         string Closed() => Texts.T("The program does not wait for this anymore. Nothing was typed.", "O programa não espera mais por isso. Nada foi digitado.");
@@ -119,15 +125,20 @@ internal sealed partial class Approvals
         if (value.Length > LongestSecret || value.Any(char.IsControl)) return Texts.T("It is too long or has more than one line. Nothing was typed.", "É longo demais ou tem mais de uma linha. Nada foi digitado.");
         var word = Plain(value);
         if (No.Contains(word) || Leaves.Contains(word)) return Texts.T("Left as it is: nothing was typed, and the program still waits.", "Deixei como está: nada foi digitado, e o programa continua esperando.");
-        // It may be the answer to something else that waits.
-        if (Yes.Contains(word) || alone && (word.Length <= 2 || Words().IsMatch(word))) return Texts.T($"I did not use it, because it does not look like the value. Quote the request, or begin with *{id}*.", $"Não usei, porque não parece ser o valor. Cite o pedido, ou comece com *{id}*.");
+        // It may be for something else that waits, and no agent gets it either.
+        if (Yes.Contains(word) || alone) return Texts.T($"I did not use it, nor gave it to an agent: it does not say what it is for. If it is the value, quote the request, or begin with *{id}*. If not, send it again quoting what it answers.", $"Não usei, nem passei a um agente: ela não diz para que é. Se é o valor, cite o pedido, ou comece com *{id}*. Se não é, mande de novo citando o que ela responde.");
         lock (_lock)
         {
             if (!_fields.TryGetValue(f.Session.Pid, out var now) || now != f || f.Seal is null) return Closed(); // one answer, even if two arrive together
             f.Seal.Dispose();
             (f.Seal, f.Id, f.Next) = (null, null, DateTime.UtcNow.AddSeconds(8)); // the same field again is a wrong one: it asks again, with another key
         }
-        if (!Fill(f.Session, f.Print, value)) return Closed();
+        lock (_lock) _typed[f.Session.Pid] = DateTime.UtcNow;
+        switch (Fill(f.Session, f.Print, value))
+        {
+            case Filled.No: return Closed();
+            case Filled.Left: return Texts.T($"⚠️ {who}: I typed it, but not the Enter, or it could not be confirmed: the program may have given up. Look at that terminal, and erase the value if it shows.", $"⚠️ {who}: digitei, mas sem o Enter, ou não deu para confirmar: o programa pode ter desistido. Olhe esse terminal, e apague o valor se ele aparecer.");
+        }
         store.Log($"a field of a terminal: typed, {id}");
         return Texts.T($"✅ {who}: typed in the program.", $"✅ {who}: digitei no programa.");
     }

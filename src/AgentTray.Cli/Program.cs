@@ -295,7 +295,7 @@ try
             Native.Mirror(int.Parse(Needs(1)), typed, shown);
             return 0;
         }
-        case "fill": return OperatingSystem.IsWindows() && Native.Fill(int.Parse(Needs(1)), Needs(2), Needs(3), Input()) ? 0 : 1;
+        case "fill": return !OperatingSystem.IsWindows() ? 1 : Native.Fill(int.Parse(Needs(1)), Needs(2), Needs(3), Input()) switch { Filled.Yes => 0, Filled.Left => 3, _ => 1 };
         case "answer" when args.ElementAtOrDefault(3)?.StartsWith("always") == true: return OperatingSystem.IsWindows() && Native.AnswerAlways(int.Parse(Needs(1)), Needs(2), int.Parse(Needs(3)[6..])) ? 0 : 1;
         case "answer": return OperatingSystem.IsWindows() && (int.TryParse(Needs(3), out var option) ? Native.Choose(int.Parse(Needs(1)), Needs(2), option, args.ElementAtOrDefault(4) ?? "claude") : Native.Answer(int.Parse(Needs(1)), Needs(2), Needs(3) == "yes")) ? 0 : 1;
         case "models":

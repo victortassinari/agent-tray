@@ -41,6 +41,9 @@ public sealed class SecretFieldTests : IDisposable
     [InlineData("shell", "password:¦ hidden")]
     [InlineData("claude", "  Paste your API key:\n\n────────────\n❯ ¦\n────────────")] // the model said it, and this is where the person talks
     [InlineData("claude", "────────────\n❯ my password: ¦\n────────────")]
+    [InlineData("claude", "────────────\n❯ login:\n  my password: ¦\n────────────\n  ? for shortcuts")]
+    [InlineData("shell", "a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'Token'.\n❯ ¦")]
+    [InlineData("shell", "Enter your password\n¦")]
     [InlineData("codex", "  Enter your password\n\n› ¦\n\n  gpt · ~/shop")]
     public void Nothing_else_is_one(string cli, string screen) => Assert.Null(Read(cli, screen));
 
@@ -48,17 +51,20 @@ public sealed class SecretFieldTests : IDisposable
     public void It_types_only_in_that_field()
     {
         var line = "password: ";
-        var typed = new List<string>();
-        bool Go(string print) => SecretField.Fill("shell", () => line, () => (line.Length, "", line), t => { typed.Add(t); return true; }, () => { typed.Add("Enter"); return true; }, print, Value, 0);
+        var (typed, echoes) = (new List<string>(), false);
+        Filled Go(string print) => SecretField.Fill("shell", () => line, () => (line.Length, "", line), t => { typed.Add(t); if (echoes) line = "$ " + t; return true; }, () => { typed.Add("Enter"); return true; }, print, Value, 0);
         var print = Read("shell", "password: ¦")!.Print;
-        Assert.True(Go(print));
+        Assert.Equal(Filled.Yes, Go(print));
         Assert.Equal([Value, "Enter"], typed);
         typed.Clear();
         line = "passphrase: ";
-        Assert.False(Go(print));
+        Assert.Equal(Filled.No, Go(print));
         line = "$ ";
-        Assert.False(Go(print));
+        Assert.Equal(Filled.No, Go(print));
         Assert.Empty(typed);
+        (line, echoes) = ("password: ", true); // it gave up in between, and a shell got it
+        Assert.Equal(Filled.Left, Go(print));
+        Assert.Equal([Value], typed);
     }
 
     /// <summary>As the courier does it.</summary>
@@ -98,7 +104,7 @@ public sealed class SecretFieldTests : IDisposable
         Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero,
         Send = (project, to, text, _) => { Assert.Null(to); lock (_said) _said.Add((project, text)); return Task.FromResult(Handover.Sent); },
         SendSealed = (project, text, key) => { if (courier?.Invoke() is { } how and not Handover.Sent) return Task.FromResult(how); lock (_said) { _said.Add((project, text)); _asked.Add((text, key)); } return Task.FromResult(Handover.Sent); },
-        Caret = _ => (_screen.Length, "", _screen), Fill = (_, print, value) => { if (SecretField.Read("shell", _screen, (_screen.Length, "", _screen))?.Print != print) return false; _typed.Add(value); return true; },
+        Caret = _ => (_screen.Length, "", _screen), Fill = (_, print, value) => { if (SecretField.Read("shell", _screen, (_screen.Length, "", _screen))?.Print != print) return Filled.No; _typed.Add(value); return Filled.Yes; },
     };
     private Task Look(Approvals a) => a.Fields([(Shop, _screen)]);
     private string Id { get { lock (_said) return _said.Last(s => s.Project.StartsWith("request ")).Project[^4..]; } }
@@ -171,12 +177,13 @@ public sealed class SecretFieldTests : IDisposable
         a.Sealed(Answer(Value, conversation: "other"));
         await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.Equal(before, _said.Count);
-        foreach (var word in new[] { "sim", "Ok.", "2" }) Assert.Contains("did not use it", await Say(a, Answer(word, alone: true)));
+        foreach (var word in new[] { "sim", "Ok.", "2", "v2.3", Value }) Assert.Contains("did not use it", await Say(a, Answer(word, alone: true)));
         Assert.Contains("still waits", await Say(a, Answer("não")));
         Assert.Contains("no text", await Say(a, Answer("")));
         Assert.Contains("more than one line", await Say(a, Answer("a\nb")));
         Assert.Empty(_typed);
-        Assert.Contains("typed", await Say(a, Answer(Value, alone: true)));
+        Assert.Equal("request " + Id, _said[^1].Project); // what quotes it is closed too
+        Assert.Contains("typed in", await Say(a, Answer(Value)));
         Assert.Equal([Value], _typed);
     }
 

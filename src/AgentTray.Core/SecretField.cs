@@ -22,6 +22,8 @@ internal sealed partial record SecretField(string Label, string Print)
     [GeneratedRegex(@"[\s│┃|]*$")] private static partial Regex Right();
     [GeneratedRegex(@"^[❯›>]\s*")] private static partial Regex Mark();
 
+    [GeneratedRegex(@"─{10}")] private static partial Regex Rule();
+
     private static string Bare(string line) => Right().Replace(Left().Replace(line, ""), "");
 
     /// <summary>Whether it is worth asking where the cursor is.</summary>
@@ -31,35 +33,44 @@ internal sealed partial record SecretField(string Label, string Print)
 
     internal static SecretField? Read(string cli, string screen, (int Column, string Above, string Line)? caret)
     {
-        if (caret is not var (column, _, raw) || column < 0 || !May(cli, screen)) return null;
+        if (caret is not var (column, over, raw) || column < 0 || !May(cli, screen)) return null;
         var line = raw.TrimEnd();
         var before = Left().Replace(raw.Length < column ? raw.PadRight(column) : raw[..column], "").TrimEnd();
         var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
         var at = lines.FindLastIndex(l => l == line);
+        // The box where a person writes to Claude Code, in any of its lines.
+        var box = cli == "claude" ? lines.FindLastIndex(l => l.TrimStart().StartsWith('❯')) : -1;
+        if (box > 0 && box <= at && Rule().IsMatch(lines[box - 1]) && lines[at..].Any(Rule().IsMatch)) return null;
         if (before.Length > 0 && !Mark().IsMatch(before))
             // Nothing is typed after the name, and nothing but a footer comes below.
-            return Prompt().IsMatch(before) && Bare(line) == before && at >= 0 && lines[(at + 1)..].Count(l => Bare(l).Length > 0) <= 3 ? Made(before) : null;
-        // In a box: empty, or with a hint that leaves the cursor at its start. Claude Code talks in a box like it, so there only a name in the same line counts.
-        if (cli == "claude" || at < 0 || Mark().Replace(before, "").Length > 0) return null;
+            return Prompt().IsMatch(before) && Bare(line) == before && at >= 0 && lines[(at + 1)..].Count(l => Bare(l).Length > 0) <= 3 ? Made(before, Bare(over)) : null;
+        // In a box: empty, or with a hint that leaves the cursor at its start. Claude Code talks in a box like it, and an empty line with a mark is how many shells wait for a command: there only a name in the same line counts.
+        if (cli is "claude" or Cli.Shell || at < 0 || Mark().Replace(before, "").Length > 0) return null;
         var hint = Mark().Replace(Bare(line), "");
         if (hint.Length > 0) return Title().IsMatch(hint) ? Made(hint) : null;
         var above = lines[Math.Max(0, at - 8)..at].Select(Bare).Where(l => l.Any(char.IsLetterOrDigit)).TakeLast(3).ToList();
         return above.FindLast(Title().IsMatch) is { } title ? Made(title) : null;
     }
 
-    private static SecretField Made(string label) => new(label.TrimEnd(':', '：', '>', ' '), ScreenChoice.PrintOf("secret\n" + ScreenChoice.Bare(label)));
+    private static SecretField Made(string label, string above = "") => new(label.TrimEnd(':', '：', '>', ' '), ScreenChoice.PrintOf($"secret\n{ScreenChoice.Bare(above)}\n{ScreenChoice.Bare(label)}"));
 
     /// <summary>Types the value in the field with this print, and in no other. The value is only in the memory of who types it.</summary>
-    internal static bool Fill(string cli, Func<string> screen, Func<(int Column, string Above, string Line)?> caret, Func<string, bool> type, Func<bool> enter, string print, string value, int pause = 200)
+    internal static Filled Fill(string cli, Func<string> screen, Func<(int Column, string Above, string Line)?> caret, Func<string, bool> type, Func<bool> enter, string print, string value, int pause = 200)
     {
         bool Same() => Read(cli, screen(), caret())?.Print == print;
-        if (!Same()) return false;
+        if (!Same()) return Filled.No;
         Thread.Sleep(pause);
-        if (!Same() || !type(value)) return false; // someone may have begun to write there
+        if (!Same()) return Filled.No; // someone may have begun to write there
+        if (!type(value)) return Filled.Left;
         Thread.Sleep(pause * 2 + Math.Min(value.Length / 4, 2000));
-        return enter();
+        // The program may have given up in between: a shell that shows it would run it, and keep it in its history.
+        if (cli == Cli.Shell && caret()?.Line.Contains(value) != false) return Filled.Left;
+        return enter() ? Filled.Yes : Filled.Left;
     }
 }
+
+/// <summary>What became of a value: nothing was typed, typed with Enter, or it may be there without Enter.</summary>
+public enum Filled { No, Yes, Left }
 
 /// <summary>
 /// The key of one question: only this program, while it runs, opens what was closed with its public half. The courier closes the answer before writing anything down.

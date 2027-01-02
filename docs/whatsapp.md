@@ -265,7 +265,10 @@ Quote it with only the value, or begin with its name (`kfm7 value`). Agent Tray 
 - **It did pass through WhatsApp or Telegram**, and stays in the history of the two phones. In a group where the account of the courier is an admin, and on Telegram, the courier deletes your message by itself;
   otherwise the answer asks you to delete it, for everyone.
 - **Answer only what you expected.** Any program in a terminal can write "password:" on the screen, an agent included. The request says which terminal it is, and what the program wrote.
-- `no` leaves it as it is. A word as "yes" or a number that does not quote it is not used, in case it is the answer to something else.
+- **Quote it, or use its name.** One word alone in the 15 minutes after the request is closed as well, but not used: you are told, and answer again. A text of several words that
+  says nothing of what it answers goes where it always goes, which may be an agent.
+- A program that shows what is typed shows it on its screen too, where who may look at that terminal sees it. In a shell, Enter is not pressed if the value appears.
+- `no` leaves it as it is.
 
 It needs whatsapp-agent-courier 1.3.0; with an older one, it only tells you that the terminal waits. A program that asks without one of the usual words, or that
 hides the line where it asks, is not noticed. Not on macOS terminals.

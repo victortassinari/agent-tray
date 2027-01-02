@@ -217,9 +217,9 @@ public sealed partial class LinuxDesktop : Desktop
         return ScreenQuestion.AnswerAlways(() => Screen(h, pid), down => Tmux("send-keys", "-t", id, down ? "Down" : "Up"), () => Tmux("send-keys", "-t", id, "Enter"), print, which);
     }
 
-    public override bool Fill(nint h, int pid, string print, string value, string cli)
+    public override Filled Fill(nint h, int pid, string print, string value, string cli)
     {
-        if (h <= 0) return false;
+        if (h <= 0) return Filled.No;
         var id = $"={IdOf(h)}:";
         return SecretField.Fill(cli, () => Screen(h, pid), () => Caret(h, pid), text =>
         {
