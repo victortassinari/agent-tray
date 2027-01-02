@@ -14,7 +14,7 @@ export const leave = () => { box = null; };
 export function state() {
   if (!box || !now.state) return;
   const m = now.machine, s = now.state;
-  const shape = JSON.stringify([s.items.map(i => ({ ...i, memoryMb: 0 })), s.settings.groups, s.inboxProblem, filter]);
+  const shape = JSON.stringify([s.items.map(i => ({ ...i, memoryMb: 0 })), s.settings.groups, s.inboxProblem, s.browsers, filter]);
   if (shape !== last) { last = shape; draw(s); }
   const at = box.querySelector('.meters');
   const meter = (label, v, part, more) => h('div', h('div.quiet', label), h('div.v', v), part === undefined ? h('div.quiet', { style: { fontSize: '12px', marginTop: '4px' } }, more) : h('div.bar', { title: more }, h('i', { class: part > 90 ? 'bad' : part > 75 ? 'warn' : '', style: { width: Math.min(100, part) + '%' } })));
@@ -33,6 +33,7 @@ function draw(s) {
   fill(box, h('div.top', h('h1.grow', now.machine.name || 'Agent Tray'), s.items.length > 5 && search, button('line', T('New agent', 'Novo agente'), () => editAgent(), 'agent'), button('fill', T('New terminal', 'Novo terminal'), () => newTerminal(), 'plus')), h('div.card.meters'),
     s.inboxProblem && h('div.card.pad.bad', s.inboxProblem), sect(T('Waiting for you', 'Esperando você'), wait),
     groups.map(g => sect(g || (groups.length > 1 ? T('Without a group', 'Sem grupo') : T('Agents and terminals', 'Agentes e terminais')), items.filter(i => i.status !== 'waiting' && (i.group === g || !g && !groups.includes(i.group))), s.settings.groups.find(x => x.name === g)?.color)),
+    !filter && s.browsers?.length > 0 && h('section.sect', h('div.name', T('Browsers that agents opened', 'Navegadores que agentes abriram')), h('div.card', s.browsers.map(b => h('div.item', h('div.lead', icon('browser')), h('div.grow', h('div.title.cut', b)))))),
     items.length === 0 && h('div.card.empty', icon('terminal'), filter ? T('Nothing with this name.', 'Nada com este nome.') : T('Nothing is open. Open a terminal, or make an agent that answers your messages.', 'Nada aberto. Abra um terminal ou crie um agente que responda às suas mensagens.')));
   if (focused && search.isConnected) { search.focus(); search.setSelectionRange(99, 99); }
 }
@@ -41,7 +42,7 @@ const where = i => location.hash = i.kind === 'agent' ? '#/agent/' + encodeURICo
 function row(i) {
   const about = [clis[i.cli] || i.cli, i.model, i.account, (i.host ? i.host + ':' : '') + tail(i.folder)].filter(Boolean).join(' · ');
   return h('div.item.go', { tabIndex: 0, role: 'link', 'aria-label': i.name, onclick: () => where(i), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) where(i); } }, h('div.lead', icon(i.kind === 'agent' ? 'agent' : 'terminal')),
-    h('div.grow', h('div.title.cut', i.name), h('div.sub.cut', { title: i.folder }, i.detail && i.status !== 'idle' ? i.detail : about)),
+    h('div.grow', h('div.title.cut', i.name), h('div.sub.cut', { title: i.folder }, i.detail && i.status !== 'idle' ? i.detail : about), i.why && h('div.sub.cut', { title: i.why }, T('Open: ', 'Aberto: ') + i.why)),
     i.queued > 0 && h('span.tag.info', `${i.queued} ${T('waiting', 'na fila')}`), i.used >= 50 && h('span.tag.hide-s', { class: i.used > 85 ? 'warn' : '', title: T('How full the conversation is', 'Quanto da conversa já foi usado') }, i.used + '%'), i.since && i.status !== 'closed' && h('span.quiet.hide-s', { style: { fontSize: '12px' } }, ago(i.since)), status(i), ib('more', T('More', 'Mais'), e => menu(e.currentTarget, actions(i))));
 }
 

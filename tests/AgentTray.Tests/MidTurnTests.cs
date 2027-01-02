@@ -102,11 +102,11 @@ public sealed class MidTurnTests : IDisposable
     private Slipped _how = Slipped.Sent;
     private readonly List<string> _slipped = [], _typed = [], _told = [];
     private static LiveSession Now(string status, bool ready = true) => new() { Cli = "claude", Folder = "/", Args = [], Status = status, Ready = ready };
-    private Deliveries New(int step = 10) => new(_store)
+    private Deliveries New(int step = 10, int silence = 80) => new(_store)
     {
         Look = _ => _live, Open = _ => Task.CompletedTask, Type = (_, line) => { _typed.Add(line); _live = Now("working"); }, Slip = (_, line) => { _slipped.Add(line); return _how; },
         Send = (_, text, _) => { _told.Add(text); return Task.FromResult(true); }, Took = (_, _) => true, ReceivedAfter = () => TimeSpan.FromMinutes(1),
-        Step = TimeSpan.FromMilliseconds(step), Silence = TimeSpan.FromMilliseconds(80),
+        Step = TimeSpan.FromMilliseconds(step), Silence = TimeSpan.FromMilliseconds(silence),
     };
     private static QueuedMessage From(string id, string who = "phone/team") => new() { Id = id, Text = $"<{id}>", From = who, At = DateTimeOffset.Now };
     private static async Task Until(Func<bool> done) { for (var i = 0; i < 500 && !done(); i++) await Task.Delay(10); Assert.True(done()); }
@@ -115,7 +115,7 @@ public sealed class MidTurnTests : IDisposable
     [Fact]
     public async Task Who_writes_is_heard_while_the_terminal_works_and_a_task_still_waits()
     {
-        var d = New(60); // a slow computer takes a while to get to the answer, and the notice that it arrived would come first
+        var d = New(60, 2000); // a slow computer takes a while to get to the answer, and the notice that it arrived would come first
         _live = Now("idle");
         d.Give("a1b2c3", "first task", "terminal:ffffff", "Boss", null);
         await Until(() => _typed.Count == 1); // and now it works on it

@@ -978,7 +978,7 @@ public sealed partial class Hub : IDisposable
                     Id = a.Id, Kind = "agent", Name = a.Config.Name, Group = Known(a.Config.Group), Cli = a.Config.Cli, Folder = a.Folder, Model = a.Config.Model,
                     Status = a.Problem is not null || box?.Problem is not null ? "error" : !a.Config.Enabled ? "off" : a.Working ? "working" : "idle",
                     Detail = a.Problem ?? box?.Problem ?? a.Warning ?? (a.Working ? a.Doing : a.Alike ?? a.Config.Description), Saved = true, Managed = true, Queued = a.Queued,
-                    Since = a.Since, Used = a.Used, HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
+                    Since = a.Since, Used = a.Used, Why = _shown.Contains(a.Id) ? Texts.T("its browser is open", "o navegador dele está aberto") : null, HasBrowser = a.Config.Browser is { Enabled: true }, HasInbox = box is not null || _settings.Routes.Any(r => r.Agent == a.Id && _routers.ContainsKey(r.Account)), Visible = _terminals.Find(TerminalId(a)) is var w and not 0 && Desktop.Current.IsWindowVisible(w),
                 });
             }
             var shown = new HashSet<LiveSession>();
@@ -991,7 +991,7 @@ public sealed partial class Hub : IDisposable
             foreach (var l in _live.Where(l => !shown.Contains(l) && !_agents.Values.Any(a => TerminalId(a) == l.TrayId))) items.Add(Row(AsSaved(l), l, false));
             return new()
             {
-                Items = items, Settings = _settings, Accounts = Accounts.Names(), CodexAccounts = CodexAccounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
+                Items = items, Browsers = _left, Settings = _settings, Accounts = Accounts.Names(), CodexAccounts = CodexAccounts.Names(), Hosts = Remote.Hosts(), Clis = Cli.All.Where(c => c.Find() is not null).Select(c => c.Id).ToList(),
                 StartsWithWindows = Desktop.Current.StartsWithComputer, InboxProblem = _inboxes.Values.Concat<Listener>(_routers.Values).Select(b => b.Problem).Append(_approvals.Problem).Prepend(Desktop.Current.Problem).FirstOrDefault(p => p is not null) ?? "",
             };
         }
@@ -1008,6 +1008,7 @@ public sealed partial class Hub : IDisposable
             Id = s.Id, Name = s.Name.Length > 0 ? s.Name : l is null ? s.Folder : NameOf(l), Cli = s.Cli, Folder = s.Folder, Model = s.Model, Account = s.Account, Host = s.Host,
             Group = Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), Status = l?.Status ?? (w != 0 && (Starting(s.Id) || s is { Cli: Cli.Shell }) ? "idle" : s.Asleep ? "asleep" : "closed"), Hibernates = s.Hibernates, Flags = s.Flags, Omitted = s.Omitted, Saved = saved, OpenedBy = s.OpenedBy is { } by ? NameBy(by) : null, Task = _deliveries.Tasks().GetValueOrDefault(s.Id)?.State, OpenAtStartup = s.OpenAtStartup, Queued = _deliveries.Waiting(s.Id), HasInbox = saved && _settings.Routes.Any(r => r.Agent == Deliveries.Prefix + s.Id && _routers.ContainsKey(r.Account)),
             Managed = w != 0, CanHide = shown != 0, Visible = shown != 0 ? Desktop.Current.IsWindowVisible(shown) : l is not null, Since = l is { StatusAt: > 0 } ? DateTimeOffset.FromUnixTimeMilliseconds(l.StatusAt) : null, MemoryMb = l is null || s.Host is not null ? 0 : Memory(l.Pid),
+            Why = l is null ? null : !saved ? Texts.T("opened outside of Agent Tray", "aberto por fora do Agent Tray") : !s.Hibernates || s.Host is not null || !Hibernate.Contains(s.Cli) ? Texts.T("set to stay open", "marcado para ficar aberto") : _hibernation.Said(s.Id),
         };
     }
 

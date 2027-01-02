@@ -158,6 +158,11 @@ internal sealed partial class Approvals
         return a;
     }
 
+    private volatile Dictionary<(int, DateTime), string> _names = [];
+
+    /// <summary>The name of what it asked the owner and has no answer yet, or null. Once its terminal is gone, the next round makes that name answer nothing.</summary>
+    internal string? Asking(LiveSession l) => _names.GetValueOrDefault((l.Pid, l.Started));
+
     /// <summary>Writes what is open on the screens, when it changed.</summary>
     private void Remember()
     {
@@ -167,6 +172,7 @@ internal sealed partial class Approvals
             Pid = s.Session.Pid, Started = s.Session.Started, At = s.At, Print = s.Told!, There = s.There, Id = s.Open!.Id, OnlyNo = s.Open.OnlyNo,
             CanAllow = s.Open.CanAllow, Options = [.. s.Open.Options.Keys.Order()], Words = s.Open.Words is not null, Reach = s.Open.Reach.Count,
         })];
+        _names = now.DistinctBy(t => (t.Pid, t.Started)).ToDictionary(t => (t.Pid, t.Started), t => t.Id);
         // Those of a terminal that was not looked at yet are still good.
         now.AddRange(Before());
         var text = JsonSerializer.Serialize(now, FileJson.Default.ListToldQuestion);

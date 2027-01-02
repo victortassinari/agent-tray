@@ -119,6 +119,18 @@ open, and `agent-tray.log` says the reason. One limit: a text typed and not sent
 It works in Claude Code, Codex, opencode, Qwen Code and Grok, on Windows and Linux. Antigravity, terminals on another computer and macOS stay open. Codex and opencode keep
 a service of their own running, shared by all their terminals: Agent Tray does not end it.
 
+**A terminal that an agent opened** does not stay open for having its window on the screen: when the work is over, the last message came from the agent and you do not have
+it in front, the time counts. If you wrote at its screen, it is yours and its window keeps it open. In the other CLIs Agent Tray cannot tell who wrote, so a window on the screen always keeps
+them open. A question of Claude Code does not keep it open either when nobody waits
+for the answer: its turn is over, and no helper of it works. Then the terminal closes, **no option is chosen**, the name of the question
+answers nothing anymore, and a message says that it expired. A question in the middle of a task stays until you answer.
+
+**Browsers.** Besides [the one of an agent](creating-agents.md#a-browser-of-its-own), two kinds are closed: what Playwright or Puppeteer left open after their program ended,
+known by the temporary profile and by the parent that is gone, once nobody uses it for 10 minutes, and, on Windows, a Chrome of the skill real-browser without use for the same time. Your own browser is never
+looked at. That is why a tab that an agent opened in your Chrome can only be closed by the agent: the skill tells it to.
+
+**What is open, and why**: `atray list --why`, or the line "Open: ..." of each terminal in the window and in the web panel.
+
 To keep one always open: `atray open --keep-open`, `atray edit <id> --hibernate off`, or the option in its window. Terminals from before this version stay open until
 you turn it on. For all of them: `atray settings hibernate off`, or a number of minutes.
 

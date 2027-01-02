@@ -69,6 +69,14 @@ void List(StateView s)
     foreach (var i in s.Items) Console.WriteLine($"{i.Id,-14} {i.Kind,-9} {i.Cli,-9} {i.Status,-8} {(i.Group.Length > 0 ? i.Group : "-"),-16} {i.Name}  ({(i.Host is null ? "" : i.Host + ":")}{i.Folder}){(i.Account is null ? "" : $"  [{i.Account}]")}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}{(i.Task is null ? "" : $"  task: {i.Task}")}");
 }
 
+void Open(StateView s)
+{
+    foreach (var i in s.Items.Where(i => i.Why is not null))
+        Console.WriteLine($"{i.Id,-14} {i.Status,-8} {i.Name}{(i.OpenedBy is null ? "" : $"  by {i.OpenedBy}")}: {(i.Why is { Length: > 0 } why ? why : "not looked at yet")}");
+    foreach (var b in s.Browsers) Console.WriteLine(b);
+    if (s.Items.All(i => i.Why is null) && s.Browsers.Count == 0) Console.WriteLine("Nothing is open.");
+}
+
 static void Spent(Response r, string[] by)
 {
     if (r.Usage!.Count == 0) { Console.WriteLine("Nothing was spent in these days, by what is written."); return; }
@@ -153,7 +161,7 @@ try
             await Channel.Send(new() { Command = "state" }, 20_000);
             return Print(new());
         }
-        case "list": { var s = await State(); return Print(new() { State = s }, () => List(s)); }
+        case "list": { Known(1, "--why"); var s = await State(); return Print(new() { State = s }, () => { if (args.Contains("--why")) Open(s); else List(s); }); }
         case "status":
         {
             var s = await State();

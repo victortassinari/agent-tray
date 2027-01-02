@@ -354,6 +354,8 @@ public sealed class ItemView
     /// <summary>What is going on with the last task sent to it: see <see cref="TaskView"/>.</summary>
     public string? Task { get; set; }
     public int MemoryMb { get; set; }
+    /// <summary>Why it is open now, or when it closes. Empty when that is not known yet, and null when it is not open.</summary>
+    public string? Why { get; set; }
     /// <summary>When it got to this status, if that is known.</summary>
     public DateTimeOffset? Since { get; set; }
     /// <summary>How much of its limit of the day it used, in percent. Null without a limit.</summary>
@@ -367,6 +369,8 @@ public sealed class StateView
     public List<string> CodexAccounts { get; set; } = [];
     public List<string> Hosts { get; set; } = [];
     public List<ItemView> Items { get; set; } = [];
+    /// <summary>Browsers that tools of the agents opened, and that are still open.</summary>
+    public List<string> Browsers { get; set; } = [];
     public Settings Settings { get; set; } = new();
     public List<string> Clis { get; set; } = [];
     public bool StartsWithWindows { get; set; }

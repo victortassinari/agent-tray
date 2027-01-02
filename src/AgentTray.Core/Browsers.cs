@@ -70,7 +70,19 @@ public sealed class Browsers(Store store)
         store.Log($"browser of {key}: {(await Close(key) ? "closed" : "did not close")} after {(int)after.TotalMinutes} minutes without use");
     }
 
-    private static bool Driven(int port) => port > 0 && System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()
+    /// <summary>The same for a browser that Agent Tray did not open, by the profile in its command line.</summary>
+    internal void Rest(string key, string argument, int port, TimeSpan after)
+    {
+        if (after <= TimeSpan.Zero) { _quiet.Remove(key); return; }
+        var (titles, front) = Desktop.Current.BrowserUse(argument);
+        if (front || titles.Length == 0 || Driven(port) || !_quiet.TryGetValue(key, out var q) || q.Titles != titles) { _quiet[key] = (titles, DateTime.UtcNow); return; }
+        if (DateTime.UtcNow - q.Since < after) return;
+        _quiet.Remove(key);
+        Desktop.Current.CloseBrowser(argument);
+        store.Log($"browser with {argument}: asked to close after {(int)after.TotalMinutes} minutes without use");
+    }
+
+    internal static bool Driven(int port) => port > 0 && System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()
         .Any(c => c.LocalEndPoint.Port == port && c.State == System.Net.NetworkInformation.TcpState.Established);
 
     /// <summary>Shown or hidden.</summary>
