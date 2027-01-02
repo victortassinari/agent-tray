@@ -39,8 +39,8 @@ In the window and in the [web panel](web-panel.md): the menu of the agent or ter
 - `--daily-tokens` stops a routine until tomorrow after about that many, and says so once. A run that is going on is not cut. What an agent spends also counts for
   [its own limit](whatsapp.md#summary-and-limit-of-the-day); over it, what repeats waits for the next day instead of asking you.
 - For a task typed in a terminal, the count is of all that the terminal spent meanwhile. Antigravity and Grok terminals give no numbers, so there this limit does not work.
-- A new conversation reads again all that the CLI loads by itself: instructions, skills, MCP servers. In a Claude Code with many of them that is some 45,000 tokens for each run, even with
-  nothing to say. See the first ones in `atray schedule` before you choose how often, and prefer a `--check` for what a script can see.
+- A new conversation reads again all that the CLI loads by itself: instructions, skills, MCP servers. In a Claude Code with many of them that is from 28,000 to 65,000 tokens for each run of Haiku, even with
+  nothing to say: every 30 minutes, day and night, 1.3 to 3 million a day. See the first ones in `atray schedule` before you choose how often, and prefer a `--check` for what a script can see.
 - `atray stats --by routine,model` shows what each one spent.
 
 ## Made by an agent or a terminal

@@ -38,6 +38,7 @@ internal static class Program
         using var hup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, c => c.Cancel = true); // started from a terminal that closed
         hub.QuitAsked += () => _quit();
         hub.Start();
+        _ = Task.Run(() => { try { Skill.Refresh(); } catch (Exception e) { store.LogOnce("skill", e); } }); // who installed it gets the one of this version
         _ = Task.Run(() => Channel.Serve(hub, store, end.Token));
         store.Log("started");
         if (Desktop.Current.HasScreen && !args.Contains("--no-icon"))
