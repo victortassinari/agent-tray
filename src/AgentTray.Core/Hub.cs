@@ -27,6 +27,7 @@ public sealed partial class Hub : IDisposable
     private readonly Notices _notices;
     private readonly Marks _marks;
     private readonly Approvals _approvals;
+    private readonly Copies _copies;
     private readonly Orders _orders;
     private readonly Agenda _agenda;
     private int _ticking;
@@ -87,6 +88,12 @@ public sealed partial class Hub : IDisposable
         };
         _pledges = new(l => _answers.FileOf("claude", l.SessionId!, l.ConfigFolder));
         _hibernation = NewHibernation();
+        _copies = new(store)
+        {
+            Groups = () => _settings.CopyBetween, Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
+            Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
+            Facts = l => AccountFacts.Read(l.SessionId is { Length: > 0 } id && Conversations.IsId(id) ? _answers.FileOf("claude", id, l.ConfigFolder) : null, l.ConfigFolder),
+        };
         _approvals = new(store)
         {
             Where = () => _settings.Approvals,
@@ -115,6 +122,7 @@ public sealed partial class Hub : IDisposable
             Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Look = Again,
             Press = (l, print, yes) => Desktop.Current.Answer(_terminals.Find(l.TrayId ?? ""), l.Pid, print, yes),
+            Copying = (l, c) => _copies.About(l, c),
             Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
             Calls = l => l is { Cli: "opencode", Remote: null, SessionId: { } open } ? _answers.Running(open) : l is { Cli: "claude" or "codex" or "qwen", Remote: null, SessionId: { } id } && _answers.FileOf(l.Cli, id, l.ConfigFolder) is { } file ? Pending.Read(l.Cli, file) : [],
             Deliver = (l, m) => { if (_deliveries.Add(l.TrayId!, m)) Changed?.Invoke(); },
@@ -459,7 +467,7 @@ public sealed partial class Hub : IDisposable
     private async Task Approve(List<LiveSession> live)
     {
         var before = _approvals.Problem;
-        try { See(live); await _approvals.Fields(MaySecret(live)); await _approvals.Watch(live); if (_approvals.Problem != before) Changed?.Invoke(); }
+        try { See(live); await _approvals.Fields(MaySecret(live)); var copied = await Task.Run(() => _copies.Answer(live)); await _approvals.Watch([.. live.Where(l => !copied.Contains(l.Pid))]); if (_approvals.Problem != before) Changed?.Invoke(); }
         catch (Exception e) { _store.Log($"approvals: {e}"); }
     }
 
@@ -1300,6 +1308,7 @@ public sealed partial class Hub : IDisposable
                     if ((_settings.Approvals?.Account, _settings.Approvals?.Conversation) != (place.Account, place.Conversation) && !(await new Courier(n2.CourierFolder, _store).Conversations()).Any(c => c.Account == place.Account && c.Alias == place.Conversation))
                         throw new ArgumentException($"There is no conversation {place.Conversation} in the account {place.Account}. See: atray routes");
                 }
+                if (n2.CopyBetween is { } copies) n2.CopyBetween = AccountGroup.Clean(copies);
                 n2.TerminalPermission = Permissions.Clean(n2.TerminalPermission);
                 n2.SummaryAt = n2.SummaryAt.Length == 0 ? "" : Agenda.Time(n2.SummaryAt) ?? throw new ArgumentException("The time of the summary is as 19:00.");
                 if (n2.SummaryAt.Length > 0 && n2.SummaryAt != _settings.SummaryAt && n2.Approvals is not { Conversation.Length: > 0 }) throw new ArgumentException("First choose the conversation of the approvals: the summary goes there.");
@@ -1317,7 +1326,8 @@ public sealed partial class Hub : IDisposable
                     var (was, to) = r.Text is { Length: > 0 } o && r.Id is { Length: > 0 } i && o != i ? (Walls.Group + o, Walls.Group + i) : ("", "");
                     // What an agent was not shown is still there.
                     if (by is not null && Walled) (n2.Groups, n2.Routes) = (_settings.Groups, _settings.Routes);
-                    // Who says nothing about the walls leaves them as they are.
+                    // Who says nothing about the accounts or the walls leaves them as they are.
+                    n2.CopyBetween ??= _settings.CopyBetween;
                     n2.Walls = (n2.Walls ?? _settings.Walls) is { } walls ? Walls.Clean(walls.Select(w => new Wall { Of = w.Of == was ? to : w.Of, From = w.From == was ? to : w.From, Allow = w.Allow }), [.. n2.Groups.Select(g => g.Name)]) : null;
                     _chosen |= n2.AgentsFolder != _settings.AgentsFolder; // choosing it is saying yes to what is there
                     _settings = n2;

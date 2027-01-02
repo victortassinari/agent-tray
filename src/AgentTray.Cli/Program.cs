@@ -441,6 +441,19 @@ try
         case "skill":
             foreach (var line in args.Length == 1 ? Skill.Where() : args[1] switch { "install" => Skill.Install(), "remove" => Skill.Remove(), _ => throw new ArgumentException("Use: atray skill, atray skill install or atray skill remove.") }) Console.WriteLine(line);
             return 0;
+        case "accounts":
+        {
+            var s = (await State()).Settings;
+            if (args.Length == 1) return Print(new() { State = new() { Settings = s } }, () => Console.WriteLine(s.CopyBetween is { Count: > 0 } all ? string.Join('\n', all) : "No groups, or none that you may see. Without one, you are always asked before a conversation goes on in another account."));
+            Known(1, "--remove");
+            var its = args.Skip(2).Where(a => a != "--remove").ToList();
+            var gone = args.Contains("--remove");
+            if (gone ? its.Count > 0 : its.Count == 0) throw new ArgumentException("Use: atray accounts <group> <e-mail or @domain>..., or atray accounts <group> --remove");
+            s.CopyBetween ??= [];
+            if (s.CopyBetween.RemoveAll(g => g.Name.Equals(args[1], StringComparison.OrdinalIgnoreCase)) == 0 && gone) throw new ArgumentException($"There is no group of accounts called {args[1]}. See: atray accounts");
+            if (!gone) s.CopyBetween.Add(new() { Name = args[1], Accounts = its });
+            return Print(await Ask(new() { Command = "settings", Settings = s }));
+        }
         case "walls":
         {
             Known(1);

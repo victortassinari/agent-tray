@@ -204,6 +204,30 @@ public sealed class WindowTests
         d.Done("");
     });
 
+    [Theory, InlineData("dark", "en", 1240, 780), InlineData("light", "pt", 1240, 780), InlineData("dark", "pt", 390, 700)]
+    public Task The_accounts_that_share_conversations_are_written_in_the_settings(string theme, string language, double width, double height) => On(theme, language, async (w, s) =>
+    {
+        s.Settings.CopyBetween = [new() { Name = "Work", Accounts = ["ann@work.example", "bob@work.example"] }, new() { Name = "Bank", Accounts = ["@bank.example", "@credit.example"] }];
+        var d = new SettingsDialog(s);
+        _ = w.Dialog(d);
+        d.Send = _ => Task.FromResult(new Response { State = s });
+        await Settle();
+        var box = Named<TextBox>(d, language == "pt" ? "Contas do Claude que compartilham conversas" : "Accounts of Claude that share conversations");
+        box.BringIntoView();
+        await Settle();
+        Shot(w, $"settings-accounts-{theme}-{width}");
+        Assert.Equal("Work: ann@work.example, bob@work.example\nBank: @bank.example, @credit.example", box.Text);
+        s.Settings.CourierFolder = ""; // the one of these tests is not on the disk
+        Named<TextBox>(d, language == "pt" ? "Pasta do whatsapp-agent-courier (opcional)" : "whatsapp-agent-courier folder (optional)").Text = "";
+        box.Text += "\r\nHome: me@home.example";
+        var groups = (await d.Build()).Item1.Settings!.CopyBetween!;
+        Assert.Equal(["Work", "Bank", "Home"], groups.Select(g => g.Name));
+        Assert.Equal(["me@home.example"], groups[2].Accounts);
+        box.Text = "me@home.example";
+        await Assert.ThrowsAsync<ArgumentException>(d.Build);
+        d.Done("");
+    }, width, height);
+
     private static List<QuotaView> Left()
     {
         var now = DateTimeOffset.Now;

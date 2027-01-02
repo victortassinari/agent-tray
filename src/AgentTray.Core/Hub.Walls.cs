@@ -238,7 +238,8 @@ public sealed partial class Hub
         if (r.Settings is not { } n) return;
         static string Text(Settings s) => JsonSerializer.Serialize(s, FileJson.Default.Settings);
         if (n.Walls is not null && Text(new() { AgentsFolder = "", Walls = n.Walls }) != Text(new() { AgentsFolder = "", Walls = _settings.Walls ?? [] })) throw new UnauthorizedAccessException("Only the owner changes what agents may do with each other.");
-        n.Walls = null; // as they are when this is saved
+        if (n.CopyBetween is not null && Text(new() { AgentsFolder = "", CopyBetween = n.CopyBetween }) != Text(new() { AgentsFolder = "", CopyBetween = _settings.CopyBetween ?? [] })) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking.");
+        (n.Walls, n.CopyBetween) = (null, null); // as they are when this is saved
         if (!Walled) return;
         var seen = Seen(by);
         if (r.Text is { Length: > 0 } || Text(new() { AgentsFolder = "", Groups = n.Groups }) != Text(new() { AgentsFolder = "", Groups = seen.Groups })) throw OnlyOwner("changes the groups");
@@ -274,7 +275,7 @@ public sealed partial class Hub
     {
         var s = JsonSerializer.Deserialize(JsonSerializer.Serialize(_settings, FileJson.Default.Settings), FileJson.Default.Settings)!;
         if (!Restricted(by)) return s;
-        s.Walls = null;
+        (s.Walls, s.CopyBetween) = (null, null);
         s.Groups = [.. s.Groups.Where(g => by.All.Any(c => GroupOfWho(Named(c.Who)) == g.Name) || Reaches(by, "", g.Name).HasFlag(Access.See))];
         s.Routes = [.. s.Routes.Where(x => x.Agent.Length > 0 && Reaches(by, Told(x.Agent)).HasFlag(Access.See))];
         return s;
