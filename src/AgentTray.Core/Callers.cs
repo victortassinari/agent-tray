@@ -4,7 +4,8 @@ namespace AgentTray.Core;
 /// <param name="Who">"agent:id" or "terminal:id".</param>
 /// <param name="Permission">The most it may give to what it opens or commands.</param>
 /// <param name="About">The message that the agent is working on.</param>
-internal sealed record Caller(string Who, string Name, string Permission, string Group, bool Talks, QueuedMessage? About);
+/// <param name="Cli">The CLI that it runs in, or nothing where that is not known.</param>
+internal sealed record Caller(string Who, string Name, string Permission, string Group, bool Talks, QueuedMessage? About, string Cli = "");
 
 public sealed partial class Hub
 {
@@ -39,17 +40,20 @@ public sealed partial class Hub
         return found.Count == 0 ? null : found.Aggregate(found[0], (a, b) => a with { Permission = Permissions.Rank(b.Permission) < Permissions.Rank(a.Permission) ? b.Permission : a.Permission, Talks = a.Talks || b.Talks });
     }
 
-    private static Caller Of(Agent a, AgentRun now) => new("agent:" + a.Id, Plain(a.Config.Name), now.Permission, a.Config.Group, now.Talks, now.For);
+    private static Caller Of(Agent a, AgentRun now) => new("agent:" + a.Id, Plain(a.Config.Name), now.Permission, a.Config.Group, now.Talks, now.For, a.Config.Cli);
 
     /// <summary>With more than one conversation at work it is not known which one asks, so it is taken for the one that may do less.</summary>
     private static Caller Of(Agent a) => a.Runs.OrderBy(r => !r.Talks).ThenBy(r => Permissions.Rank(r.Permission)).ToList() is [var now, ..] ? Of(a, now)
-        : new("agent:" + a.Id, Plain(a.Config.Name), a.Reach, a.Config.Group, a.Serves, null);
+        : new("agent:" + a.Id, Plain(a.Config.Name), a.Reach, a.Config.Group, a.Serves, null, a.Config.Cli);
 
     private Caller Of(string id, LiveSession? l)
     {
         var s = l is null ? _saved.FirstOrDefault(x => x.Id == id) : AsSaved(l);
-        return new("terminal:" + id, s?.Name is { Length: > 0 } n ? Plain(n) : id, l is null ? Permissions.Safe : PermissionOf(l.Args), s is null ? "" : Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), false, null);
+        return new("terminal:" + id, s?.Name is { Length: > 0 } n ? Plain(n) : id, l is null ? Permissions.Safe : PermissionOf(l.Args), s is null ? "" : Known(s.Group) is { Length: > 0 } g ? g : GroupOf(s.Folder), false, null, s?.Cli ?? "");
     }
+
+    /// <summary>The CLI of a new terminal: the one that was asked for, or the same as who opens it. A person, and a terminal without an agent, get Claude Code.</summary>
+    internal static string CliFor(string asked, Caller? by) => asked.Length > 0 ? asked : by is { Cli: not ("" or Cli.Shell) } ? by.Cli : "claude";
 
     /// <summary>A name goes in the middle of what Agent Tray itself says, so it cannot have what would end that and begin something else.</summary>
     private static string Plain(string name) => Agent.Short(new(name.Where(c => !char.IsControl(c) && c is not ('"' or '[' or ']')).ToArray()), 60);

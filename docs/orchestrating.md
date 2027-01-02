@@ -21,6 +21,8 @@ You can use the same commands. What you send is typed as you wrote it, without t
 
 ## How it works
 
+- **Without `--cli`, a new terminal runs the same CLI as the agent or terminal that opens it**: one in Codex opens Codex, one in Antigravity opens Antigravity.
+  Opened by you, it is Claude Code. `--cli` chooses another.
 - **A task is typed only when the terminal is free**, and a second one waits for the end of the first. Nothing is typed while it is stopped at a
   question: an Enter there would accept what nobody read. Only the messages of a conversation go in while it works: someone waits there.
 - **It ends when the terminal is free again.** The last answer goes to who gave the task: an agent is woken with it, in the conversation where it was working,
@@ -82,8 +84,8 @@ New agents get this in their `AGENTS.md`. For one that you already have, or for 
 
 With `atray` you can hand work to other CLIs, each one in its own terminal, that the owner can watch or take over at any time.
 
-1. Open one in the folder of the project: `atray open <folder> --cli claude --name "Tests"`. It prints the id. CLIs: claude, codex,
-   opencode, grok, qwen, agy. It stays in your group and has the permission that the owner chose for new terminals, never more than yours; `--permission safe|auto|full` asks for another.
+1. Open one in the folder of the project: `atray open <folder> --name "Tests"`. It prints the id. It runs the same CLI as you. Use another
+   (`--cli claude|codex|opencode|grok|qwen|agy`) only if the owner asked for it, or if a rule or skill says that it is better for that task. It stays in your group and has the permission that the owner chose for new terminals, never more than yours; `--permission safe|auto|full` asks for another.
 2. Give it a task: `atray send <id> "the task"`, or `atray send <id> -` to read a long one from standard input. Say what to do, where, how to check it and
    what to answer. Over 6000 characters, write a file in the project and send its path.
 3. End your turn. You are woken with its last answer when it ends, and also if it stops at a question. For something short, `atray wait <id>`.

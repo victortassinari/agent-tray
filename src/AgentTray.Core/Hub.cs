@@ -969,7 +969,7 @@ public sealed partial class Hub : IDisposable
             case "open":
             {
                 var s = r.Session ?? throw new ArgumentException("session");
-                _ = Cli.Get(s.Cli);
+                _ = Cli.Get(s.Cli = CliFor(s.Cli, by));
                 s.Permission = Born(_settings, s.Permission, by?.Permission);
                 s.Id = Store.NewId();
                 (s.OpenedBy, s.Asleep, s.Flags, s.Omitted, s.Blank) = (by?.Who, false, null, null, false);
