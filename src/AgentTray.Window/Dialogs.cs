@@ -67,7 +67,7 @@ public abstract class FormDialog : UserControl
         finally { _ok.IsEnabled = true; }
     }
 
-    private void Fail(string text) { _error.Text = text; _error.IsVisible = true; }
+    protected void Fail(string text) { _error.Text = text; _error.IsVisible = true; }
 
     // ---------------------------------------------------------------- fields
 

@@ -298,7 +298,7 @@ public sealed class AgendaTests : IDisposable
         Assert.Throws<ArgumentException>(() => hub.OrderSchedule("desk 08:00 daily x"));
         Assert.Throws<ArgumentException>(() => hub.OrderSchedule("reports tomorrow x"));
         Assert.Contains("only answers", (await Do(new() { Command = "schedule", Text = "daily", Schedule = new() { Agent = "desk", At = "08:00", Text = "x" } })).Error);
-        Assert.Contains("Only the owner", (await Do(new() { Command = "schedule", Text = "daily", FromAgent = "daily-reports", Schedule = new() { Agent = "daily-reports", At = "08:00", Text = "x" } })).Error);
+        Assert.Matches("Only the owner|only talks", (await Do(new() { Command = "schedule", Text = "daily", FromAgent = "desk-helper", Schedule = new() { Agent = "daily-reports", At = "08:00", Text = "x" } })).Error);
         var all = (await Do(new() { Command = "scheduled" })).Scheduled!;
         Assert.Equal(2, all.Count);
         Assert.False((await Do(new() { Command = "unschedule", Id = all[0].Id, FromAgent = "daily-reports" })).Ok);

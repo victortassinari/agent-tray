@@ -31,6 +31,7 @@ public sealed partial class Hub
                 if (!all.ContainsKey(pid) && (Opens(r.Command) || r is { Command: "open", Session.Cli: Cli.Shell })) throw new UnauthorizedAccessException("It is not known who asks.");
                 HashSet<int> above = [pid, .. Desktop.Ancestors(pid, all)];
                 found.AddRange(_agents.Values.SelectMany(a => a.Runs.Where(now => above.Contains(now.Pid)).Select(now => Of(a, now))));
+                found.AddRange(_errands.Where(e => above.Contains(e.Pid)).Select(e => e.Who));
                 if (_live.Any(l => !all.ContainsKey(l.Pid)) || !_live.Any(l => above.Contains(l.Pid))) _live = _terminals.Scan();
                 found.AddRange(_live.Where(l => above.Contains(l.Pid)).Select(l => Of(IdOf(l), l)));
             }
@@ -141,7 +142,7 @@ public sealed partial class Hub
                 lock (_lock) agent = _agents.ContainsKey(r.Id ?? "");
                 if (!agent) Terminal(r.Id ?? "");
                 break;
-            case "schedule" or "unschedule" when by.Permission != Permissions.Full: throw new UnauthorizedAccessException("Only the owner, or an agent with full permission, changes what is scheduled.");
+            case "schedule" or "unschedule" or "routine": AllowSchedule(by, r); break;
             case "view": Terminal(r.Id ?? ""); break;
             case "web" or "web-start" or "web-code" or "web-login" or "web-check" or "web-revoke": Needs(Permissions.Full, "The web panel"); break;
             case "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal": Needs(Permissions.Full, "The control of the courier"); break;
@@ -168,6 +169,13 @@ public sealed partial class Hub
     internal void Tell(Delivery d)
     {
         if (d.By is not { Length: > 0 } by) return;
+        if (by.StartsWith(Agenda.Giver))
+        {
+            // Stopped at a question, it goes on after the answer: the approvals take care of that.
+            if (d.Over.Length > 0) _agenda.OverInTerminal(by[Agenda.Giver.Length..], d.Answer, d.Over == "closed");
+            Changed?.Invoke();
+            return;
+        }
         string name;
         lock (_lock) name = _saved.FirstOrDefault(s => s.Id == d.Terminal)?.Name is { Length: > 0 } n ? n : d.Terminal;
         var (head, body, foot) = News(d, name);

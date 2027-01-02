@@ -92,6 +92,10 @@ public sealed class Agent
     internal Action<QueuedMessage, string> Warn { get; set; } = (_, _) => { };
     /// <summary>Whether a task that it gave because of a message did not end yet.</summary>
     internal Func<string, bool> Pending { get; set; } = _ => false;
+    /// <summary>A run of a scheduled task ended: its id, what it says and whether it failed. Whether that is to be said.</summary>
+    internal Func<string, string, bool, bool>? Concluded { get; set; }
+    /// <summary>What a run of a scheduled task spent.</summary>
+    internal Action<string, long>? Cost { get; set; }
     /// <summary>For the tests: answers in place of the CLI.</summary>
     internal Func<string, Task<string>>? Pretend { get; init; }
     /// <summary>For the tests: another program in place of the CLI.</summary>
@@ -112,10 +116,10 @@ public sealed class Agent
         _grant = Store.Read(_grantFile, FileJson.Default.Grant);
         LoadActivity();
         Reload();
-        foreach (var (key, m) in _state.Behind)
+        foreach (var (key, m) in _state.Behind.Where(b => !Begins(b.Value))) // one that begins a conversation each time has nothing to go back to
             // Whoever waits in the queue there is told the same by its own run.
             if (!_state.Queue.Any(q => q.Begun && SessionKey(q) == key))
-                _state.Queue.Insert(0, new() { Id = $"cut-{Guid.NewGuid():n}", From = m.From, Permission = m.Permission, Guest = m.Guest, Reply = m.Reply, Answers = m.Answers ?? m.Id, To = m.To, At = DateTimeOffset.Now, Text = Cut });
+                _state.Queue.Insert(0, new() { Id = $"cut-{Guid.NewGuid():n}", From = m.From, Permission = m.Permission, Guest = m.Guest, Reply = m.Reply, Answers = m.Answers ?? m.Id, To = m.To, At = DateTimeOffset.Now, Text = Cut, Model = m.Model, Effort = m.Effort });
         if (_state.Behind.Count > 0) { _state.Behind.Clear(); Save(); }
     }
 
@@ -280,7 +284,7 @@ public sealed class Agent
     }
 
     /// <summary>A step of a message of a conversation, in the record. What was asked at the computer, and the news of a task, are not one.</summary>
-    internal void Track(QueuedMessage m, string what, string? why = null) { if (m.Reply && m.Answers is null) _store.Trail.Put(m, what, Id, why); }
+    internal void Track(QueuedMessage m, string what, string? why = null) { if (m.Reply && m.Answers is null && !(m.Fresh && what is "queued" or "delivered" or "read" or "closed")) _store.Trail.Put(m, what, Id, why); }
 
     /// <summary>
     /// Nobody waits in silence: who wrote hears that the message arrived, then every ten minutes that it is still being worked on, and whether it looks
@@ -493,6 +497,10 @@ public sealed class Agent
     /// <summary>Tokens that it may use today, or 0 for no limit. Under the lock.</summary>
     private long Allowed => Serves || Config.DailyTokens <= 0 ? 0 : Config.DailyTokens + _state.Extra;
     private bool Over() { NewDay(); return Allowed is > 0 and var most && _state.Tokens >= most; }
+    /// <summary>It used all that it may today.</summary>
+    internal bool Spent { get { lock (_lock) return Over(); } }
+    /// <summary>Something from there waits, or is being done.</summary>
+    internal bool Has(string from) { lock (_lock) return _state.Queue.Any(m => m.From == from) || _lanes.Any(l => l.Value.Process is not null && l.Value.For?.From == from); }
     internal long Tokens { get { lock (_lock) { NewDay(); return _state.Tokens; } } }
     internal int? Used { get { lock (_lock) { NewDay(); return Allowed is > 0 and var most ? (int)Math.Min(999, _state.Tokens * 100 / most) : null; } } }
 
@@ -631,7 +639,7 @@ public sealed class Agent
                 // What arrived together is answered together: one run instead of several.
                 var head = mine[0];
                 batch = mine.TakeWhile(m => m.Reply == head.Reply && m.Permission == head.Permission && m.Renewed == head.Renewed).ToList();
-                session = key.Length == 0 ? _state.SessionId : _state.Sessions.GetValueOrDefault(key);
+                session = key.Length == 0 ? _state.SessionId : Begins(head) ? null : _state.Sessions.GetValueOrDefault(key);
                 if (Serves) { NewDay(); full = _state.Tokens >= Config.Service!.TokensPerDay; }
                 cut = batch.Any(m => m.Begun);
                 beside = !OnlyTalks(head.Permission) && _lanes.Values.Any(l => l != lane && l.Process is not null);
@@ -741,6 +749,7 @@ public sealed class Agent
         if (answer.Length == 0 && batch.Any(m => m.Answers is null)) (failed, told, text, answer) = (true, true, "It ended without an answer.", Texts.T("I ended without an answer. Please ask again.", "Terminei sem uma resposta. Peça de novo, por favor."));
         var to = batch.FirstOrDefault(m => m.Reply) ?? last;
         var reply = to.Reply && answer.Length > 0 && answer != "[silent]";
+        if (to.To is not null && RoutineOf(to) is { } routine && Concluded?.Invoke(routine, answer, failed) == false) reply = false;
         List<string> done = failed || !to.Reply ? [] : [.. batch.Where(m => m is { Reply: true, To: null }).Select(m => m.Answers ?? m.Id).Distinct().Where(id => !Pending(id))];
         // A customer does not read what went wrong here.
         if (failed && Serves) answer = Texts.T("Sorry, I could not answer now. A person will see your message.", "Desculpe, não consegui responder agora. Uma pessoa vai ver a sua mensagem.");
@@ -780,15 +789,32 @@ public sealed class Agent
 
     private readonly record struct Outcome(string Text, string? Error, bool Started);
 
-    /// <summary>The command for one request. A route may take freedom away, never give it.</summary>
-    internal RunCommand Command(string prompt, string? session, string? permission)
+    private static string? RoutineOf(QueuedMessage m) => m.From.StartsWith(Agenda.From) ? m.From[Agenda.From.Length..] : null;
+
+    /// <summary>It has a conversation of its own each time: it repeats, or it is of another CLI, which does not have the others.</summary>
+    private bool Begins(QueuedMessage m) => m.Fresh || m.Cli is { } cli && cli != Config.Cli;
+
+    /// <summary>The settings with what a routine chose. Another CLI gets nothing that was written for this one.</summary>
+    internal AgentConfig With(QueuedMessage m)
     {
-        var cli = Cli.Get(Config.Cli);
-        var config = Config;
+        if ((m.Cli ?? m.Model ?? m.Effort) is null) return Config;
+        var c = Config.Copy();
+        if (m.Cli is { } cli && cli != c.Cli) (c.Cli, c.Account, c.Model, c.Effort, c.McpConfig, c.ExtraArgs) = (cli, null, null, null, null, []);
+        // The effort was chosen for the other model.
+        if (m.Model is not null) (c.Model, c.Effort) = (m.Model, null);
+        c.Effort = m.Effort ?? c.Effort;
+        return c;
+    }
+
+    /// <summary>The command for one request. A route may take freedom away, never give it.</summary>
+    internal RunCommand Command(string prompt, string? session, string? permission, AgentConfig? with = null)
+    {
+        var config = with ?? Config;
+        var cli = Cli.Get(config.Cli);
         if (string.IsNullOrWhiteSpace(config.Model) && DefaultModel(config.Cli) is { Length: > 0 } model) (config = config.Copy()).Model = model;
         if (Config.McpConfig is { Length: > 0 } mcp && Serves && !Path.IsPathFullyQualified(mcp)) (config = config.Copy()).McpConfig = Path.Combine(Folder, mcp);
         if (permission is not null && Permissions.Rank(permission) < Permissions.Rank(Config.Permission)) (config = config.Copy()).Permission = permission;
-        if (OnlyTalks(permission) && cli.PersonalRules(Config.Account) is { } file) throw new InvalidOperationException(Personal(cli, file));
+        if (OnlyTalks(permission) && cli.PersonalRules(config.Account) is { } file) throw new InvalidOperationException(Personal(cli, file));
         // The tools of an agent for other people were chosen for them. The ones of any other agent are of its owner.
         if (!Serves && OnlyTalks(permission)) (config = config.Copy()).McpConfig = null;
         var c = !OnlyTalks(permission) ? cli.Run(config, prompt, session)
@@ -802,18 +828,20 @@ public sealed class Agent
             _small = small;
         }
         if (Approve is not null && !OnlyTalks(permission) && config.Permission != Permissions.Full) c = cli.Asking(c) ?? c;
-        return InAccount(c);
+        return InAccount(config, c);
     }
 
     /// <summary>The same command, in the account of this agent.</summary>
-    internal RunCommand InAccount(RunCommand c)
+    internal RunCommand InAccount(RunCommand c) => InAccount(Config, c);
+
+    internal static RunCommand InAccount(AgentConfig a, RunCommand c)
     {
-        if (Config.Cli == "codex")
+        if (a.Cli == "codex")
         {
-            var own = CodexAccounts.Variables(Config.Account);
+            var own = CodexAccounts.Variables(a.Account);
             return own.Count == 0 ? c : c with { Environment = new(own.Concat(c.Environment ?? [])) };
         }
-        return Accounts.Through(Config.Account, Config.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
+        return Accounts.Through(a.Account, a.Cli, c.Exe, c.Args) is var (exe, args) ? c with { Exe = exe, Args = args } : c;
     }
 
     /// <summary>The window that was too small, already said in the activity.</summary>
@@ -838,16 +866,15 @@ public sealed class Agent
     private async Task<Outcome> Run(string prompt, string? session, Lane lane, List<QueuedMessage> batch)
     {
         var from = batch[0];
-        var cli = Cli.Get(Config.Cli);
+        var with = With(from);
+        var cli = Cli.Get(with.Cli);
         var talks = OnlyTalks(from.Permission);
-        var c = Fake?.Invoke(prompt, session) ?? Command(prompt, session, from.Permission);
+        var c = Fake?.Invoke(prompt, session) ?? Command(prompt, session, from.Permission, with);
         using var p = new Process { StartInfo = StartInfo(c, Folder) };
         foreach (var (k, v) in c.Environment ?? []) p.StartInfo.Environment[k] = v;
         p.StartInfo.Environment["AGENT_TRAY_AGENT"] = Id;
-        p.StartInfo.Environment["PATH"] = $"{Environment.GetEnvironmentVariable("PATH")}{Path.PathSeparator}{AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)}"; // for `atray`
         p.StartInfo.Environment.Remove("AGENT_TRAY_ID"); // if Agent Tray was started from a terminal of its own
-        // A session that started this program does not pass its identity on to the agent.
-        foreach (var k in p.StartInfo.Environment.Keys.Where(k => k.StartsWith("CLAUDECODE") || k.StartsWith("CLAUDE_CODE_S")).ToList()) p.StartInfo.Environment.Remove(k);
+        Own(p.StartInfo);
         var first = new Handed(prompt, batch);
         lock (_lock)
         {
@@ -860,14 +887,14 @@ public sealed class Agent
         }
         long spent = 0;
         var size = prompt.Length;
-        var (began, counted, model) = (DateTimeOffset.Now, session, Config.Model ?? DefaultModel(Config.Cli));
+        var (began, counted, model) = (DateTimeOffset.Now, session, with.Model ?? DefaultModel(with.Cli));
         if (counted is not null) _store.Usage.Hold(counted);
         void Count(bool over)
         {
             if (counted is not { } here) return;
             UsageSource source;
             string? asked;
-            lock (_lock) (source, asked) = (Spending(here, here == _state.SessionId ? Config.Inbox?.Conversation : TalkOf(SessionKey(from))), AskedIn(lane.For ?? from));
+            lock (_lock) (source, asked) = (Spending(here, here == _state.SessionId ? Config.Inbox?.Conversation : TalkOf(SessionKey(from)), with, RoutineOf(from)), AskedIn(lane.For ?? from));
             // Apart: a long record may be being read, and the answer does not wait for that.
             Task.Run(() => { _store.Usage.Take(source, asked, began, settle: true); if (over) _store.Usage.Release(here); });
         }
@@ -931,16 +958,16 @@ public sealed class Agent
                     e = cli.Read(j.RootElement);
                 }
                 catch (JsonException) { continue; }
-                if (e.SessionId is not null && !lane.Leaving) Remember(e.SessionId, SessionKey(from));
+                if (e.SessionId is not null && !lane.Leaving && !Begins(from)) Remember(e.SessionId, SessionKey(from));
                 if (e.SessionId is not null && e.SessionId != counted)
                 {
                     Count(true);
                     _store.Usage.Hold(counted = e.SessionId);
                 }
                 model = e.Model ?? model;
-                if (e.Answer is { } answered) _store.Usage.Add(Spending(counted ?? "", AskedIn(lane.For ?? from)), answered with { Model = model, Effort = Config.Effort });
+                if (e.Answer is { } answered) _store.Usage.Add(Spending(counted ?? "", AskedIn(lane.For ?? from), with, RoutineOf(from)), answered with { Model = model, Effort = with.Effort });
                 if (e.Final is not null || e.Error is not null) Count(false);
-                if (e.Tokens > 0) lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; Near(); }
+                if (e.Tokens > 0) { lock (_lock) { NewDay(); _state.Tokens += e.Tokens; spent += e.Tokens; Near(); } if (RoutineOf(from) is { } routine) Cost?.Invoke(routine, e.Tokens); }
                 size += e.Text?.Length ?? 0;
                 if (!string.IsNullOrWhiteSpace(e.Text)) { last = e.Text; Started(); }
                 if (e.Tool is not null) { lane.Doing = e.Tool; Started(); Note("tool", e.Tool); }
@@ -1013,6 +1040,8 @@ public sealed class Agent
                 // Killed before saying what it spent: a guess from above, or a limit would be free to go around.
                 if ((Serves || Config.DailyTokens > 0) && spent == 0) { NewDay(); _state.Tokens += size / 3 + 5000; Save(); }
             }
+            // Out of the lock: it takes the one of the schedule.
+            if (spent == 0 && RoutineOf(from) is { } one) Cost?.Invoke(one, size / 3 + 5000);
         }
     }
 
@@ -1021,15 +1050,15 @@ public sealed class Agent
 
     private static string? TalkOf(string key) => key.StartsWith(Agenda.From) ? Usage.Scheduled : key == TalkOnly ? null : key[(key.IndexOf('/') + 1)..].Replace(TalkOnly, "");
 
-    private UsageSource Spending(string session, string? talk) => new("agent:" + Id, Config.Name, talk, Config.Cli, session, Config.Account,
-        Config.Cli == "codex" && Config.Account is { Length: > 0 } account && CodexAccounts.Names().Contains(account) ? CodexAccounts.HomeOf(account) : null);
+    private UsageSource Spending(string session, string? talk, AgentConfig? with = null, string? routine = null) => new("agent:" + Id, Config.Name, talk, (with ??= Config).Cli, session, with.Account,
+        with.Cli == "codex" && with.Account is { Length: > 0 } account && CodexAccounts.Names().Contains(account) ? CodexAccounts.HomeOf(account) : null, routine);
 
     /// <summary>Its conversations, to count what was spent in them.</summary>
     internal List<UsageSource> Spending()
     {
         lock (_lock)
         {
-            var all = _state.Sessions.Select(s => Spending(s.Value, TalkOf(s.Key))).ToList();
+            var all = _state.Sessions.Select(s => Spending(s.Value, TalkOf(s.Key), null, s.Key.StartsWith(Agenda.From) ? s.Key[Agenda.From.Length..].Replace(TalkOnly, "") : null)).ToList();
             if (_state.SessionId is { } own) all.Add(Spending(own, Config.Inbox?.Conversation));
             return all;
         }
@@ -1041,6 +1070,13 @@ public sealed class Agent
         if (!e.TryGetProperty("isReplay", out var replay) || replay.ValueKind != JsonValueKind.True || !e.TryGetProperty("message", out var m) || !m.TryGetProperty("content", out var c)) return null;
         return c.ValueKind == JsonValueKind.String ? c.GetString() : c.ValueKind != JsonValueKind.Array ? null
             : string.Concat(c.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("text", out var t) ? t.GetString() : ""));
+    }
+
+    /// <summary>For `atray`. And a session that started this program does not pass its identity on to what it runs.</summary>
+    internal static void Own(ProcessStartInfo s)
+    {
+        s.Environment["PATH"] = $"{Environment.GetEnvironmentVariable("PATH")}{Path.PathSeparator}{AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)}";
+        foreach (var k in s.Environment.Keys.Where(k => k.StartsWith("CLAUDECODE") || k.StartsWith("CLAUDE_CODE_S")).ToList()) s.Environment.Remove(k);
     }
 
     internal static ProcessStartInfo StartInfo(RunCommand c, string folder)

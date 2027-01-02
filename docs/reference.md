@@ -149,7 +149,7 @@ for each of its accounts, `agy usage` and `grok usage`. opencode and Qwen Code h
 
 ### What was spent, and how fast
 
-`atray stats` adds up the tokens of agents and terminals. `--by` takes one or several of `who`, `conversation`, `model`, `cli`, `account`, `effort`, `day` and
+`atray stats` adds up the tokens of agents and terminals. `--by` takes one or several of `who`, `conversation`, `model`, `cli`, `account`, `effort`, `routine`, `day` and
 `month`; `--days 30` or `--since 2027-01-31` says from when (the last 7 days, if nothing is said), and `--json` gives the exact numbers.
 
 ```
@@ -178,6 +178,7 @@ What is not known is a `-`, and never a guess:
 - The account of a Claude Code that did not choose one is the one that claude-swap had in use at that moment, by its log. The other CLIs have one login, or the provider in the name of the model.
 - The conversation of an agent is the one where the message was written; `another agent`, `schedule` and `this computer` are for what came from none. What is from before this existed goes to the
   conversation of the agent. A terminal counts all to the conversation that it answers, also what was typed in it.
+- `routine` is the id of the [scheduled task](routines.md), as `atray schedule` shows it. One that is typed in a terminal counts as that terminal.
 - A terminal on another computer is not counted, nor what a CLI spends without writing it in the conversation.
 
 ## Models

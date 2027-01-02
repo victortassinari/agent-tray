@@ -26,7 +26,7 @@ In a terminal it is the same: `atray connect <SSH name> --setup` once, and then 
 
 - **Terminals.** The real ones, with colors, mouse and keys, in tabs or side by side. Closing a tab only stops looking. On a phone there is a row with
   Esc, Tab, Ctrl and the arrows. On Linux you can also open a plain shell. On Windows the panel shows the console as it is there, with its size.
-- **Agents.** Create, ask, stop, schedule, and change rules, model and permission.
+- **Agents.** Create, ask, stop, give [routines](routines.md), and change rules, model and permission.
 - **Messages.** Install [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), start and stop it, see its accounts, choose who
   answers each conversation and what each person may ask for, quiet hours and limits. What asks for a number, a code or a token runs in a terminal: it is
   between you and the courier, and does not pass through the panel.

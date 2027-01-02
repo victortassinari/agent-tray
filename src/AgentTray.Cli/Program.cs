@@ -58,10 +58,16 @@ const string help = """
       atray agent <agent>                          its settings and folder
       atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
       atray stop | new <agent>                     stops what it is doing; starts another conversation
-      atray schedule                               what each agent does by itself, and when
-      atray schedule <agent> <08:00> <daily|weekdays|mon,wed,fri> <what to do> [--conversation <alias>]
-                                                   the answer goes to the conversation of the approvals, or to that one
-      atray schedule --remove <id>
+      atray schedule                               what each agent and terminal does by itself, when, how the last one ended, and what it spent today
+      atray schedule <agent or terminal> <08:00> <daily|weekdays|mon,wed,fri> <what to do> [options]
+      atray schedule <agent or terminal> <30m> [09:00-18:00] [days] <what to do> [options]
+                                                   repeats (every-2h for hours). `me` is the agent or terminal that runs this. A closed terminal is opened
+                                                   --model M [--effort E] [--cli C]: only for this, as a small model for a simple look. See: atray models
+                                                   --check <file>: a script that runs first; when it ends with 0, no model is woken
+                                                   --daily-tokens N: after about that many it stops until tomorrow
+                                                   --conversation <alias>: where it speaks, and only when it has something to say; without it, where you approve things
+                                                   An agent or terminal may make up to 5 for itself, every 5 minutes at most, and only speaks in a conversation of its own
+      atray schedule --on | --off | --remove <id>
       atray activity <agent>                       what it did lately
       atray browser <agent or group:Name> [--hide|--close]  its own browser; closed, it keeps the logins
 
@@ -416,12 +422,24 @@ try
         case "schedule":
         {
             if (Option("--remove") is { } gone) return Print(await Ask(new() { Command = "unschedule", Id = gone }));
-            var to = Option("--conversation");
-            // The words of the task, without the option and its value.
-            var words = args.Skip(1).Where((a, i) => a != "--json" && a != "--conversation" && args[i] != "--conversation").ToList();
+            if (Option("--on") is { } on) return Print(await Ask(new() { Command = "routine", Id = on, Flag = true }));
+            if (Option("--off") is { } off) return Print(await Ask(new() { Command = "routine", Id = off }));
+            // The words of the task, without the options and their values.
+            string[] options = ["--conversation", "--model", "--effort", "--cli", "--check", "--daily-tokens"];
+            var words = args.Skip(1).Where((a, i) => !options.Contains(a) && !options.Contains(args[i])).ToList();
             if (words.Count == 0) { var all = await Ask(new() { Command = "scheduled" }); return Print(all, () => Console.WriteLine(all.Text)); }
-            if (words.Count < 4) throw new ArgumentException("Use: atray schedule <agent> <08:00> <daily, weekdays or mon,wed,fri> <what to do> [--conversation <alias>]");
-            return Print(await Ask(new() { Command = "schedule", Text = words[2], Schedule = new() { Agent = words[0], At = words[1], Text = string.Join(' ', words.Skip(3)), Conversation = to } }));
+            const string use = "Use: atray schedule <agent or terminal> <08:00 or 30m> <daily, weekdays or mon,wed,fri> <what to do>. See: atray help";
+            if (Agenda.Parse(words.Skip(1).ToList()) is not { Text.Length: > 0 } said || said.Days is null && Agenda.Minutes(said.At) is null) throw new ArgumentException(use);
+            var hours = said.Hours is { } h ? Agenda.Hours(h) : null;
+            return Print(await Ask(new()
+            {
+                Command = "schedule", Text = said.Days ?? "daily", Schedule = new()
+                {
+                    Agent = words[0], At = said.At, From = hours?.From, To = hours?.To, Text = said.Text == "-" ? Input() : said.Text, Conversation = Option("--conversation"), Model = Option("--model"), Effort = Option("--effort"),
+                    Cli = Option("--cli"), Check = Option("--check") is { } file ? Path.GetFullPath(file) : null,
+                    Limit = Option("--daily-tokens") is not { } n ? 0 : long.TryParse(n, out var most) ? most : throw new ArgumentException($"This is not a number of tokens: {n}"),
+                },
+            }));
         }
         case "new": return Print(await Ask(new() { Command = "new-conversation", Id = Needs(1) }));
         case "browser": return Print(await Ask(new() { Command = args.Contains("--close") ? "close-browser" : "browser", Id = Needs(1), Flag = args.Contains("--hide") }));

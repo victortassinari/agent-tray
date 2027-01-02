@@ -274,7 +274,7 @@ These are only for the `owner`, and only in the conversation of [the approvals](
 | `/screen shop` or `/tela shop` | the end of the screen of that terminal, with what looks like a password hidden; `/screen shop 60` shows 60 lines, up to 80 |
 | `/stop shop` | stops that agent or terminal |
 
-| `/schedule` or `/agenda` | what is [scheduled](#tasks-with-a-time), and how to add or take away |
+| `/schedule` or `/agenda` | what is [scheduled](#tasks-with-a-time), and how to add, turn off or take away. Also [what repeats](routines.md): `/schedule shop every 30m 09:00-18:00 weekdays ...` |
 | `/summary` or `/resumo` | the last 24 hours; `/summary 19:00` sends it every day, `/summary off` stops it |
 
 The name may be a part of it, or the id. When it fits more than one, nothing is done and you see the ids.
@@ -293,7 +293,9 @@ atray schedule reports 08:00 weekdays "Sum up the open pull requests" --conversa
 - Each task has a conversation of its own, so the agent remembers what it did the day before. It runs with the permission of the agent, and what needs an approval asks for it as always.
 - **If the computer was off at that time**, it runs when it comes back, up to three hours late. After that it is left out until the next day, and the summary says so. It
   never runs twice for the same day.
-- Only the owner, or an agent with full permission, schedules. An agent that serves other people cannot have a schedule, and neither can a terminal.
+- An agent that serves other people cannot have a schedule.
+
+What repeats every so many minutes, runs in a terminal, has a model of its own or is made by an agent is in [Routines](routines.md).
 
 ## Summary and limit of the day
 

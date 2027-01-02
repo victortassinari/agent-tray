@@ -25,6 +25,8 @@ folder of personal agents that only spend tokens when someone talks to them.
   open Claude Code terminal, answers each group or person. Waiting costs no tokens. What stops for an approval can ask you there, and you approve or deny by message.
 - **Customer service.** An agent can talk to strangers without touching your computer: no files, no commands, a separate conversation for each person
   and daily limits.
+- **Routines.** An agent or a terminal can [do something by itself](docs/routines.md) at a time or every so many minutes, with a small model or a script that looks first, and only
+  speaks when there is something to say.
 - **Groups and browsers.** Put sessions in groups like Personal or Work. An agent or a group can have a separate Chrome or Edge profile.
 - **Models.** Choose a default model for each CLI, from the list the CLI itself gives, and another one for any agent.
 - **Fits a phone.** The window adapts to a small screen, for when you reach your computer by remote access.

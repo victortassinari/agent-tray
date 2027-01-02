@@ -3,12 +3,13 @@ using System.Text.RegularExpressions;
 
 namespace AgentTray.Core;
 
-/// <summary>Something that an agent does by itself at a time of the day, because the owner asked for it.</summary>
+/// <summary>Something that an agent or a terminal does by itself: at a time of the day, or every so many minutes.</summary>
 public sealed class ScheduledTask
 {
     public string Id { get; set; } = "";
+    /// <summary>The id of an agent, or terminal:id.</summary>
     public string Agent { get; set; } = "";
-    /// <summary>As 08:00, in the time of the computer.</summary>
+    /// <summary>As 08:00, in the time of the computer. Empty for one that repeats.</summary>
     public string At { get; set; } = "";
     /// <summary>0 is Sunday.</summary>
     public List<int> Days { get; set; } = [];
@@ -18,6 +19,43 @@ public sealed class ScheduledTask
     public DateTime Made { get; set; }
     /// <summary>The last day that was taken care of: done, or left out.</summary>
     public DateOnly? Last { get; set; }
+
+    /// <summary>In minutes, for one that repeats.</summary>
+    public int? Every { get; set; }
+    /// <summary>The part of the day when it repeats. Null: all of it.</summary>
+    public string? From { get; set; }
+    public string? To { get; set; }
+    /// <summary>What it runs with, when it is not what the agent or the terminal has.</summary>
+    public string? Cli { get; set; }
+    public string? Model { get; set; }
+    public string? Effort { get; set; }
+    /// <summary>A program that runs first: when it ends with 0, no model is woken.</summary>
+    public string? Check { get; set; }
+    /// <summary>Of the file of the check, as it was when someone said yes to it.</summary>
+    public string? Seal { get; set; }
+    /// <summary>Who made it, as agent:id or terminal:id, and what it could do then. Null: the owner.</summary>
+    public string? By { get; set; }
+    public string? ByName { get; set; }
+    public string? Permission { get; set; }
+    /// <summary>Who turned it off: owner, agent:id, terminal:id, or check when its file changed. Null: it is on.</summary>
+    public string? Off { get; set; }
+    /// <summary>Tokens for a day, about. 0: no limit of its own.</summary>
+    public long Limit { get; set; }
+    public DateOnly Day { get; set; }
+    public long Used { get; set; }
+    /// <summary>The last turn that was taken care of, when that was, and how it ended.</summary>
+    public DateTime? Slot { get; set; }
+    public DateTime? Ran { get; set; }
+    public string? Outcome { get; set; }
+    /// <summary>What it said last, so as not to say it again.</summary>
+    public string? Said { get; set; }
+    public DateTime? SaidAt { get; set; }
+    public bool Failing { get; set; }
+    /// <summary>The day when the owner heard that it does not run.</summary>
+    public DateOnly? Told { get; set; }
+    /// <summary>What its terminal had spent before this run, and when the run ended.</summary>
+    public long? Before { get; set; }
+    public DateTime? Ended { get; set; }
 }
 
 public sealed class AgendaState
@@ -25,6 +63,13 @@ public sealed class AgendaState
     public List<ScheduledTask> Items { get; set; } = [];
     /// <summary>What did not run at its time, and why, until the next summary says it.</summary>
     public List<string> Missed { get; set; } = [];
+    /// <summary>What routines said and did not go out yet.</summary>
+    public List<Outgoing> Out { get; set; } = [];
+    /// <summary>What was spent today by the routines that are no longer here, for who made them.</summary>
+    public DateOnly GoneDay { get; set; }
+    public Dictionary<string, long> Gone { get; set; } = [];
+    /// <summary>The programs that run now for routines, and when each began.</summary>
+    public Dictionary<int, DateTime> Pids { get; set; } = [];
     /// <summary>The time of the summary that <see cref="SummaryDay"/> is about.</summary>
     public string SummaryFor { get; set; } = "";
     public DateOnly? SummaryDay { get; set; }
@@ -91,16 +136,19 @@ internal sealed partial class Agenda
         return days.Count == 0 || days.Contains(-1) ? null : [.. days.Distinct().Order()];
     }
 
-    internal static string When(ScheduledTask t) => (t.Days.Count == 7 ? Texts.T("every day", "todo dia") : t.Days.SequenceEqual([1, 2, 3, 4, 5]) ? Texts.T("on weekdays", "em dias úteis")
-        : string.Join(", ", t.Days.Select(d => Texts.T(Names[d][0], Names[d][2])))) + Texts.T(" at ", " às ") + t.At;
+    internal static string When(ScheduledTask t) => t.Every is { } every ? $"{Often(every)}, {DaysIn(t)}{(t.From is null ? "" : Texts.T($", from {t.From} to {t.To}", $", das {t.From} às {t.To}"))}"
+        : DaysIn(t) + Texts.T(" at ", " às ") + t.At;
+    private static string DaysIn(ScheduledTask t) => t.Days.Count == 7 ? Texts.T("every day", "todo dia") : t.Days.SequenceEqual([1, 2, 3, 4, 5]) ? Texts.T("on weekdays", "em dias úteis")
+        : string.Join(", ", t.Days.Select(d => Texts.T(Names[d][0], Names[d][2])));
 
-    internal ScheduledTask Add(string agent, string at, string days, string text, string? conversation, DateTime now)
+    internal ScheduledTask Add(string agent, string at, string days, string text, string? conversation, DateTime now) =>
+        Add(new() { Agent = agent, At = at, Text = text, Conversation = string.IsNullOrWhiteSpace(conversation) ? null : conversation.Trim() }, days, now);
+
+    internal ScheduledTask Add(ScheduledTask t, string days, DateTime now)
     {
-        var t = new ScheduledTask
-        {
-            Id = Store.NewId(), Agent = agent, At = Time(at) ?? throw new ArgumentException($"This is not a time, as 08:00: {at}"), Text = text.Trim(), Made = now,
-            Days = DaysOf(days) ?? throw new ArgumentException($"Use daily, weekdays or days as mon,wed,fri: {days}"), Conversation = string.IsNullOrWhiteSpace(conversation) ? null : conversation.Trim(),
-        };
+        (t.Id, t.Made, t.Text) = (Store.NewId(), now, t.Text.Trim());
+        t.Days = DaysOf(days) ?? throw new ArgumentException($"Use daily, weekdays or days as mon,wed,fri: {days}");
+        Weigh(t, now);
         if (t.Text.Length is 0 or > Longest) throw new ArgumentException($"Say what to do, in up to {Longest} characters.");
         if ((t.Conversation ?? Place()) is not { Length: > 0 }) throw new ArgumentException("There is nowhere to send the answer: choose the conversation of the approvals in the settings, or one for this task.");
         lock (_lock)
@@ -120,16 +168,30 @@ internal sealed partial class Agenda
             if (i < 0) throw new ArgumentException($"There is no scheduled task {id}.");
             var t = _state.Items[i];
             _state.Items.RemoveAt(i);
+            Left(t);
             try { Save(); } catch { _state.Items.Insert(i, t); throw; }
             return t;
         }
     }
 
-    internal string Listed()
+    internal string Listed(List<ScheduledTask>? some = null)
     {
-        var all = Items;
+        var all = some ?? Items;
         return all.Count == 0 ? Texts.T("Nothing is scheduled.", "Nada está agendado.")
-            : string.Join('\n', all.OrderBy(t => t.At).Select(t => $"🗓️ {t.Id}: {NameOf(t.Agent)}, {When(t)}{(t.Conversation is { } c ? $" → {c}" : "")}\n   {Agent.Short(t.Text.ReplaceLineEndings(" "), 160)}"));
+            : string.Join('\n', all.OrderBy(t => t.At).Select(t => $"{(t.Off is not null ? "⏸️" : t.Every is null ? "🗓️" : "🔁")} {t.Id}: {NameOf(t.Agent)}, {When(t)}{(t.Conversation is { } c ? $" → {c}" : "")}{More(t)}\n   {Agent.Short(t.Text.ReplaceLineEndings(" "), 160)}"));
+    }
+
+    private static string More(ScheduledTask t)
+    {
+        var used = t.Day == DateOnly.FromDateTime(DateTime.Now) ? t.Used : 0;
+        var all = new[]
+        {
+            string.Join(' ', new[] { t.Cli, t.Model, t.Effort }.OfType<string>()), t.Check is { } file ? Texts.T("check ", "checagem ") + Path.GetFileName(file) : "",
+            t.Limit > 0 ? Texts.T($"{Count(used)} of {Count(t.Limit)} tokens today", $"{Count(used)} de {Count(t.Limit)} tokens hoje") : used > 0 ? Texts.T($"{Count(used)} tokens today", $"{Count(used)} tokens hoje") : "",
+            t.By is not null ? Texts.T($"made by {t.ByName}", $"criada por {t.ByName}") : "", t.Off is not null ? Texts.T("OFF", "DESLIGADA") : "",
+            t.Outcome is { Length: > 0 } how ? $"{t.Ran:dd/MM HH:mm}: {Agent.Short(how, 80)}" : "",
+        }.Where(x => x.Length > 0).ToList();
+        return all.Count == 0 ? "" : " · " + string.Join(" · ", all);
     }
 
     // ---------------------------------------------------------------- the time
@@ -155,29 +217,34 @@ internal sealed partial class Agenda
     internal async Task Tick(DateTime now)
     {
         foreach (var t in Items)
-            if (Due(t.At, t.Days, t.Made, t.Last, now) is { } slot)
-            {
-                // Its folder may be on a disk that is not here yet, or its settings being written.
-                var ready = Ready(t.Agent);
-                if (!ready && now - slot <= Late) continue;
-                var why = !ready ? Texts.T("the agent was not found, or has a problem in its settings", "o agente não foi encontrado, ou está com problema na configuração")
-                    : now - slot > Late ? Texts.T("the computer was off", "o computador estava desligado")
-                    : (t.Conversation ?? Place()) is not { Length: > 0 } to ? Texts.T("there is nowhere to send the answer", "não há para onde mandar a resposta")
-                    // The same id for the same day: if this falls before it is written down here, the agent knows that it has it.
-                    : Ask(t.Agent, new() { Id = $"schedule-{t.Id}-{slot:yyyyMMdd}", From = From + t.Id, To = to, Reply = true, By = Texts.T("the schedule of the owner", "a agenda do dono"), At = DateTimeOffset.Now, Text = Said(t, slot, now) });
-                lock (_lock)
-                {
-                    t.Last = DateOnly.FromDateTime(slot);
-                    if (why is not null) _state.Missed = [.. _state.Missed.TakeLast(19), $"{NameOf(t.Agent)}, {slot:dd/MM HH:mm}: {why}"];
-                    Save();
-                }
-                _store.Log($"schedule {t.Id}: {(why is null ? "given to " + t.Agent : "left out, " + why)}");
-            }
+            // One that cannot be written down, or has something odd, does not stop the others: it is tried again.
+            try { Settle(t, now, false); if (t.Off is null) Take(t, now); }
+            catch (Exception e) { _store.LogOnce($"schedule {t.Id}", e); }
+        Mail(now);
         await Summarize(now);
     }
 
-    private static string Said(ScheduledTask t, DateTime slot, DateTime now) =>
-        $"[Agent Tray: this is a task that the owner scheduled, {When(t)}.{(now - slot > TimeSpan.FromMinutes(10) ? $" It is late: it was for {slot:HH:mm}." : "")} Nobody waits in front of it. Your answer goes to the owner as a message: say only what matters. If there is nothing worth saying, answer [silent].]\n{t.Text}";
+    private void Take(ScheduledTask t, DateTime now)
+    {
+        if ((t.Every is null ? Due(t.At, t.Days, t.Made, t.Last, now) : Turn(t, now)) is not { } slot) return;
+        // Its folder may be on a disk that is not here yet, or its settings being written.
+        var ready = Ready(t.Agent);
+        if (t.Every is null && !ready && now - slot <= Late) return;
+        var why = !ready ? Texts.T("the agent was not found, or has a problem in its settings", "o agente não foi encontrado, ou está com problema na configuração")
+            : t.Every is null && now - slot > Late ? Texts.T("the computer was off", "o computador estava desligado")
+            : (t.Conversation ?? Place()) is not { Length: > 0 } ? Texts.T("there is nowhere to send the answer", "não há para onde mandar a resposta") : Barred(t);
+        if (why is null)
+        {
+            lock (_lock) Renew(t, now);
+            if (Going(t) || t.Every is not null && Busy(t)) { Mark(t, slot, now, null, Texts.T("the one before did not end yet", "a anterior ainda não terminou")); return; }
+            if (t.Limit > 0 && t.Used >= t.Limit) { Mark(t, slot, now, null, Texts.T("it used its tokens of today", "usou os tokens de hoje")); Tired(t, now); return; }
+            // Written down first: what it runs is not a message that can be known by its id.
+            if (t.Check is not null || Alone(t)) { Mark(t, slot, now, null, Texts.T("running", "rodando")); Launch(t, slot, now); return; }
+            why = Give(t, Message(t, slot, now, null), now);
+        }
+        Mark(t, slot, now, why, Texts.T("running", "rodando"));
+        if (why is null && t.Every is null) _store.Log($"schedule {t.Id}: given to {t.Agent}");
+    }
 
     private DateTime _again;
 

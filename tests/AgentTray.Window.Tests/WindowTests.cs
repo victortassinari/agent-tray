@@ -89,7 +89,7 @@ public sealed class WindowTests
         }
     }, width, height);
 
-    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers", "routines" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
 
     [Theory, MemberData(nameof(Dialogs))]
     public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
@@ -98,7 +98,7 @@ public sealed class WindowTests
         {
             "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
             "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
-            "quotas" => new QuotasDialog(s), "computers" => new ComputersDialog(s),
+            "routines" => new RoutinesDialog(s, new() { Id = "shop", Kind = "agent", Name = "Shop", Cli = "claude" }), "quotas" => new QuotasDialog(s), "computers" => new ComputersDialog(s),
             "routes" => new RoutesDialog(s, Talks()), "service" => new AgentDialog(s, new() { Name = "Front desk", Cli = "claude", Service = new() { Enabled = true } }, "Shop", "front"),
             _ => new SettingsDialog(s),
         };
@@ -224,6 +224,37 @@ public sealed class WindowTests
         w.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         await Settle();
         Assert.Equal([false, true], asked); // only the second one has to be new
+        Assert.False(ended.IsCompleted);
+        d.Done("");
+    }, width, height);
+
+    [Theory, InlineData("dark", "en", 1240, 780), InlineData("light", "pt", 1240, 780), InlineData("dark", "pt", 390, 700)]
+    public Task Routines_are_seen_switched_and_made(string theme, string language, double width, double height) => On(theme, language, async (w, s) =>
+    {
+        var asked = new List<Request>();
+        var d = new RoutinesDialog(s, new() { Id = "aaaaa1", Name = "Shop", Cli = "claude" });
+        List<ScheduledTask> all =
+        [
+            new() { Id = "r1", Agent = "terminal:aaaaa1", Every = 30, From = "09:00", To = "18:00", Days = [1, 2, 3, 4, 5], Text = "See if the site answers", Model = "haiku", Limit = 200000, Ran = DateTime.Now, Outcome = "nothing to say" },
+            new() { Id = "r2", Agent = "terminal:aaaaa1", At = "08:00", Days = [0, 1, 2, 3, 4, 5, 6], Text = "Sum up the day before", Off = "owner" }, new() { Id = "r3", Agent = "other", At = "08:00", Text = "Not of this one" },
+        ];
+        var ended = w.Dialog(d);
+        d.Send = r => { asked.Add(r); return Task.FromResult(r.Command == "scheduled" ? new Response { Scheduled = all } : new Response { Id = "r4" }); };
+        await Settle();
+        Shot(w, $"routines-full-{theme}-{width}");
+        var texts = d.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
+        Assert.Contains("See if the site answers", texts);
+        Assert.DoesNotContain("Not of this one", texts);
+        var on = d.GetVisualDescendants().OfType<ToggleSwitch>().ToList();
+        Assert.Equal([true, false], on.Select(x => x.IsChecked == true));
+        on[0].IsChecked = false;
+        await Settle();
+        var off = Assert.Single(asked, r => r.Command == "routine");
+        Assert.Equal(("r1", false), (off.Id, off.Flag));
+        Named<TextBox>(d, language == "pt" ? "O que fazer" : "What to do").Text = "See the queue";
+        Named<TextBox>(d, language == "pt" ? "Faixa de horário, quando repete" : "Hours, when it repeats").Text = "9:00-18:00";
+        var made = (await d.Build()).Item1;
+        Assert.Equal(("schedule", "daily", "terminal:aaaaa1", "30m", "09:00", "18:00", "See the queue", null), (made.Command, made.Text, made.Schedule!.Agent, made.Schedule.At, made.Schedule.From, made.Schedule.To, made.Schedule.Text, made.Schedule.Model));
         Assert.False(ended.IsCompleted);
         d.Done("");
     }, width, height);

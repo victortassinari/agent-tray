@@ -7,7 +7,7 @@ public sealed partial class Hub
 
     /// <summary>What the web panel may ask for. Ending Agent Tray would end the panel with it, and the rest is not of a person.</summary>
     public static bool FromWeb(string command) => command is "state" or "show" or "hide" or "hide-all" or "close" or "open" or "save" or "forget" or "send" or "task" or "peek" or "view" or "messages" or "message"
-        or "models" or "quotas" or "stats" or "ask" or "scheduled" or "schedule" or "unschedule" or "stop" or "new-conversation" or "agent" or "create-agent" or "save-agent" or "conversations" or "route" or "browser"
+        or "models" or "quotas" or "stats" or "ask" or "scheduled" or "schedule" or "unschedule" or "routine" or "stop" or "new-conversation" or "agent" or "create-agent" or "save-agent" or "conversations" or "route" or "browser"
         or "close-browser" or "settings" or "startup" or "recent" or "web" or "web-code" or "web-revoke" or "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal";
 
     private WebView Panel(string? code = null)
