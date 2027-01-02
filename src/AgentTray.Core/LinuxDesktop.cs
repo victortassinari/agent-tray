@@ -76,7 +76,13 @@ public sealed partial class LinuxDesktop : Desktop
 
     public override bool HasScreen => Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is { Length: > 0 } || Environment.GetEnvironmentVariable("DISPLAY") is { Length: > 0 };
     public override bool OpensHidden => true;
-    public override int TerminalServer() => Programs.Find("tmux") is not null && int.TryParse(Tmux("list-sessions", "-F", "#{pid}").Output.Split('\n')[0], out var pid) ? pid : 0;
+    public override int? TerminalServer()
+    {
+        if (Programs.Find("tmux") is null) return 0;
+        var (code, output, error) = Tmux("list-sessions", "-F", "#{pid}");
+        if (code == 0) return int.TryParse(output.Split('\n')[0], out var pid) ? pid : null;
+        return error.Contains("no server running") || error.Contains("No such file") ? 0 : null;
+    }
 
     internal const string Config = """
         set -g status off

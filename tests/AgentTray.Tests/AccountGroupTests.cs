@@ -223,7 +223,7 @@ public sealed class AccountGroupTests : IDisposable
         var mineToo = await Enter(new() { Command = "web-code", Device = mine }, 4242);
         var itsToo = await Enter(new() { Command = "web-code", Device = its }, 4242);
 
-        Request Off(string? device) => new() { Command = "accounts", Id = "Work", Device = device, Trust = new() { Name = "Work", Accounts = Groups[0].Accounts, Off = true } };
+        Request Off(string? device) => new() { Command = "accounts", Id = "Work", Device = device, Text = "off" };
         // While the panel is ending, or beginning, its process is not known to be the one of the panel.
         foreach (var pid in new[] { 4242, Environment.ProcessId })
             foreach (var device in new[] { its, itsToo, "nonsense", "" })
@@ -236,7 +236,7 @@ public sealed class AccountGroupTests : IDisposable
         foreach (var device in new[] { mine, mineToo })
         {
             Assert.True((await hub.Handle(Off(device), 4242)).Accounts!.Groups[0].Off);
-            Assert.Null((await hub.Handle(new() { Command = "accounts", Id = "Work", Device = device, Trust = Groups[0] }, 4242)).Error);
+            Assert.Null((await hub.Handle(new() { Command = "accounts", Id = "Work", Device = device, Text = "on" }, 4242)).Error);
         }
         // A program that ended before it was looked at may have been of an agent.
         Assert.Contains("not known", (await hub.Handle(new() { Command = "web-code" }, int.MaxValue - 3)).Error);
@@ -272,7 +272,9 @@ var stolen = Off(mine);
         Assert.NotNull(await Put(new() { Name = "New" }));
         Assert.NotNull(await Put(null));
         Assert.NotNull(await Put(null, "Other"));
-        Assert.Null(await Put(new() { Name = "Shop", Accounts = ["me@home.example"], Off = true }, "WORK"));
+        Assert.Null((await hub.Handle(new() { Command = "accounts", Id = "work", Text = "off" })).Error);
+        Assert.Equal(Groups[0].Accounts, hub.Settings.CopyBetween![0].Accounts);
+        Assert.Null(await Put(new() { Name = "Shop", Accounts = ["me@home.example"] }, "WORK")); // still off: a screen from before does not turn it on
         Assert.Equal(["Shop", "Bank"], hub.Settings.CopyBetween!.Select(g => g.Name)); // in its place
         Assert.Null((await hub.Handle(new() { Command = "settings", Settings = new() { AgentsFolder = agents, CopyBetween = [] } })).Error);
         Assert.True(hub.Settings.CopyBetween![0].Off);

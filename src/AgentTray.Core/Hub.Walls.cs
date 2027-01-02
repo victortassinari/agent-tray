@@ -236,8 +236,14 @@ public sealed partial class Hub
     /// Whether it is the person. An agent with full permission may enter the web panel with a code that it asked for, so what comes from a browser counts by who got its code, also while the panel is ending and its
     /// process is not known any more. And in Linux it may type in a plain shell that Agent Tray opened, where no agent is seen above.
     /// </summary>
-    private bool IsOwner(Request r, int caller) => r.Device is { } d ? _web.Owns(d)
-        : caller == 0 || caller > 0 && caller != PanelPid && !(Desktop.Current.TerminalServer() is > 0 and var ours && Desktop.Ancestors(caller, Desktop.Current.Processes()).Contains(ours));
+    private bool IsOwner(Request r, int caller)
+    {
+        if (r.Device is { } d) return _web.Owns(d);
+        if (caller == 0) return true; // the menu, in this same program
+        if (caller < 0 || caller == PanelPid || Desktop.Current.TerminalServer() is not { } ours) return false;
+        var all = Desktop.Current.Processes(); // after that: one that ended meanwhile is not known
+        return all.ContainsKey(caller) && !(ours > 0 && Desktop.Ancestors(caller, all).Contains(ours));
+    }
 
     /// <summary>Only the person says between which accounts a conversation is copied. One group at a time, over the ones that there are now.</summary>
     private void Trust(Request r)
@@ -250,13 +256,14 @@ public sealed partial class Hub
             var at = r.Id is { Length: > 0 } old ? At(old) : -1;
             if (r.Id is { Length: > 0 } && at < 0 || r.Trust is null && at < 0) throw new ArgumentException(Texts.T($"There is no group of accounts called {r.Id}.", $"Não há grupo de contas chamado {r.Id}."));
             if (r.Flag) all.RemoveAt(at);
+            else if (r.Trust is null) all[at] = new() { Name = all[at].Name, Accounts = all[at].Accounts, Off = r.Text == "off" };
             else
             {
                 var made = r.Trust!;
                 if (string.IsNullOrWhiteSpace(made.Name)) throw new ArgumentException(Texts.T("The group needs a name.", "Falta o nome do grupo."));
                 if (!made.Accounts.Any(a => a.Trim().Length > 0)) throw new ArgumentException(Texts.T("The group needs an account.", "Falta uma conta no grupo."));
                 if (At(made.Name.Trim()) is >= 0 and var same && same != at) throw new ArgumentException(Texts.T("There is a group with this name: change that one.", "Já existe um grupo com esse nome: mude aquele."));
-                if (at < 0) all.Add(made); else all[at] = made;
+                if (at < 0) all.Add(made); else { made.Off = all[at].Off; all[at] = made; } // a screen that is old does not turn it on again
             }
             _settings.CopyBetween = AccountGroup.Clean(all);
             Store.Write(SettingsFile, _settings, FileJson.Default.Settings);

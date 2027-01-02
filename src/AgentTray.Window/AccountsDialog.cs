@@ -56,7 +56,7 @@ public sealed class AccountsDialog : FormDialog
 
     protected internal override Task<(Request, string)> Build()
     {
-        var made = new AccountGroup { Name = (_name.Text ?? "").Trim(), Accounts = [.. (_accounts.Text ?? "").Split(['\n', '\r', ',', ';', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)], Off = _all.Groups.FirstOrDefault(g => g.Name == _old)?.Off == true };
+        var made = new AccountGroup { Name = (_name.Text ?? "").Trim(), Accounts = [.. (_accounts.Text ?? "").Split(['\n', '\r', ',', ';', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)] };
         if (made.Name.Length == 0) throw new ArgumentException(Texts.T("The group needs a name.", "Falta o nome do grupo."));
         if (made.Accounts.Count == 0) throw new ArgumentException(Texts.T("The group needs an account.", "Falta uma conta no grupo."));
         return Task.FromResult((new Request { Command = "accounts", Id = _old, Trust = made }, ""));
@@ -111,7 +111,7 @@ public sealed class AccountsDialog : FormDialog
         }
         var on = new ToggleSwitch { IsChecked = !g.Off, OnContent = "", OffContent = "", Margin = new(8, 0, 0, 0) };
         AutomationProperties.SetName(on, $"{Texts.T("On", "Ligado")}: {g.Name}");
-        on.IsCheckedChanged += async (_, _) => await Do(new() { Command = "accounts", Id = g.Name, Trust = new() { Name = g.Name, Accounts = g.Accounts, Off = on.IsChecked != true } });
+        on.IsCheckedChanged += async (_, _) => await Do(new() { Command = "accounts", Id = g.Name, Text = on.IsChecked == true ? "on" : "off" });
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top,

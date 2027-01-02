@@ -1361,7 +1361,7 @@ public sealed partial class Hub : IDisposable
                 if (follow) { if (_panel.Running && n2.WebPanel && _panel.Port != n2.WebPort) _panel.Stop(); FollowPanel(); }
                 return new();
             case "accounts":
-                if (r.Trust is not null || r.Flag) Trust(r);
+                if (r.Trust is not null || r.Flag || r.Text is "on" or "off") Trust(r);
                 return new() { Accounts = AccountsView.Of(_settings.CopyBetween, AccountFacts.Known(), _copies.Made(), r.Owner) };
             case "startup": Desktop.Current.StartsWithComputer = r.Flag; return new();
             case "recent": return new() { Recent = Recent.Claude(40) };

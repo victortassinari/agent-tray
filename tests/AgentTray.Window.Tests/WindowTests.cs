@@ -215,7 +215,7 @@ public sealed class WindowTests
         {
             Assert.Equal("accounts", r.Command);
             var at = s.Settings.CopyBetween!.FindIndex(g => g.Name == r.Id);
-            if (r.Flag) s.Settings.CopyBetween.RemoveAt(at); else if (r.Trust is { } made) s.Settings.CopyBetween[at] = made;
+            if (r.Flag) s.Settings.CopyBetween.RemoveAt(at); else if (r.Trust is { } made) { made.Off = s.Settings.CopyBetween[at].Off; s.Settings.CopyBetween[at] = made; } else if (r.Text is not null) s.Settings.CopyBetween[at].Off = r.Text == "off";
             return Task.FromResult(new Response { State = s, Accounts = new()
             {
                 Groups = s.Settings.CopyBetween!, May = true, Known = new() { ["ann@work.example"] = "Work", ["bob@work.example"] = "Work", ["me@home.example"] = "", ["z@bank.example"] = "Bank" },

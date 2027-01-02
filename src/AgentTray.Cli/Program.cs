@@ -466,8 +466,8 @@ try
             if (name.StartsWith("--") || what.Count + (its.Count > 0 ? 1 : 0) != 1 || what.Contains("--log")) throw new ArgumentException("Use: atray accounts <group> <e-mail or @domain>..., or one of --on, --off and --remove after the name");
             var old = (await Ask(new() { Command = "accounts" })).Accounts?.Groups.FirstOrDefault(g => g.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (its.Count == 0 && old is null) throw new ArgumentException($"There is no group of accounts called {name}. See: atray accounts");
-            return Print(await Ask(what.Contains("--remove") ? new() { Command = "accounts", Id = old!.Name, Flag = true }
-                : new() { Command = "accounts", Id = old?.Name, Trust = new() { Name = old?.Name ?? name, Accounts = its.Count > 0 ? its : old!.Accounts, Off = what.Count > 0 ? what[0] == "--off" : old?.Off == true } }));
+            return Print(await Ask(what.Count > 0 ? new() { Command = "accounts", Id = old!.Name, Flag = what[0] == "--remove", Text = what[0][2..] }
+                : new() { Command = "accounts", Id = old?.Name, Trust = new() { Name = old?.Name ?? name, Accounts = its } }));
         }
         case "walls":
         {

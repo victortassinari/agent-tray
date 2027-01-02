@@ -417,7 +417,7 @@ public sealed class Request
     /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
     public string? FromAgent { get; set; }
     public string? FromTerminal { get; set; }
-    /// <summary>A group of accounts, made or changed. The name it had goes in the id, and the flag removes it.</summary>
+    /// <summary>A group of accounts, made or changed. The name it had goes in the id. Without this, the flag removes the one of the id, and "on" or "off" in the text turns it on or off.</summary>
     public AccountGroup? Trust { get; set; }
     /// <summary>The key of the browser that asks, put there by the web panel.</summary>
     public string? Device { get; set; }

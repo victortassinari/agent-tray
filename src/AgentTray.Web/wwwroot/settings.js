@@ -28,21 +28,21 @@ function draw() {
     sect(T('Accounts of Claude', 'Contas do Claude'), h('div.set', h('div.quiet.grow', T('When a conversation of one account is opened in another, Claude Code asks whether to copy it. Between accounts of the same group, Agent Tray answers yes for you, that one time. In any other case, you are asked.', 'Quando uma conversa de uma conta é aberta em outra, o Claude Code pergunta se pode copiar. Entre contas do mesmo grupo, o Agent Tray responde que sim por você, só naquela vez. Em qualquer outro caso, você é perguntado.'))),
       !trust.may && h('div.set', h('div.grow', T('This browser only sees the groups. To change them, open the panel from the window of Agent Tray on the computer ("In the browser").', 'Este navegador só vê os grupos. Para mudar, abra o painel pela janela do Agent Tray no computador ("No navegador").'))),
       trust.groups.map(g => h('div.set', h('div.grow', h('div', g.name, g.off && h('span.quiet', ' · ' + T('off: always asks', 'desligado: sempre pergunta'))), h('div.quiet', g.accounts.join(', ')), h('div.quiet', `${T('On this computer', 'Neste computador')}: ${mails(g.name).join(', ') || T('none', 'nenhuma')}`)),
-        trust.may && [toggle(!g.off, v => accounts(g.name, { ...g, off: !v }), `${T('On', 'Ligado')}: ${g.name}`), ib('edit', `${T('Change', 'Mudar')}: ${g.name}`, () => trusted(g)), ib('trash', `${T('Remove', 'Remover')}: ${g.name}`, () => sure(T('Remove this group?', 'Remover este grupo?'), g.name + T(': you will be asked again.', ': você volta a ser perguntado.'), T('Remove', 'Remover'), () => accounts(g.name)))])),
+        trust.may && [toggle(!g.off, v => accounts(g.name, { text: v ? 'on' : 'off' }), `${T('On', 'Ligado')}: ${g.name}`), ib('edit', `${T('Change', 'Mudar')}: ${g.name}`, () => trusted(g)), ib('trash', `${T('Remove', 'Remover')}: ${g.name}`, () => sure(T('Remove this group?', 'Remover este grupo?'), g.name + T(': you will be asked again.', ': você volta a ser perguntado.'), T('Remove', 'Remover'), () => accounts(g.name, { flag: true })))])),
       mails('').length > 0 && h('div.set', h('div.quiet.grow', `${T('In no group, always asked', 'Em nenhum grupo, sempre pergunta')}: ${mails('').join(', ')}`)),
       h('div.set', trust.may && button('text', T('New group of accounts', 'Novo grupo de contas'), () => trusted(), 'plus'), button('text', T('What was copied without asking', 'O que foi copiado sem perguntar'), copied))),
     sect(T('This computer', 'Este computador'), line(T('Start with the computer', 'Ligar junto com o computador'), null, toggle(now.state.startsWithWindows, v => ask('startup', { flag: v }), 'startup')), line(T('Folder of the agents', 'Pasta dos agentes'), null, text('agentsFolder', 'agents', { class: 'mono' })), line(T('Folder of the courier', 'Pasta do courier'), null, text('courierFolder', 'courier', { class: 'mono' }))));
 }
 const mails = group => Object.entries(trust.known).filter(([, g]) => g === group).map(([m]) => m);
 /** One group at a time: made, changed or removed. */
-async function accounts(id, made) { trust = (await ask('accounts', made ? { id, trust: made } : { id, flag: true })).accounts; draw(); }
+async function accounts(id, change) { trust = (await ask('accounts', { id, ...change })).accounts; draw(); }
 function trusted(g) {
   const name = input(g?.name), list = h('textarea.mono', { rows: 4, value: (g?.accounts || []).join('\n') }), free = mails('');
   const add = m => { if (!list.value.split('\n').includes(m)) list.value = `${list.value.trimEnd()}\n${m}`.trimStart(); };
   dialog(g ? g.name : T('New group of accounts', 'Novo grupo de contas'), [field(T('Name of the group', 'Nome do grupo'), name), field(T('Accounts, one in each line', 'Contas, uma por linha'), list, T('A whole e-mail, or @company.com for everybody of that domain, also the accounts to come.', 'Um e-mail inteiro, ou @empresa.com para todas as contas desse domínio, inclusive as que vierem.')),
     free.length > 0 && h('div', free.map(m => button('text', m, () => add(m), 'plus')))],
     close => [button('text', T('Cancel', 'Cancelar'), close), button('fill', T('Save', 'Salvar'), async () => {
-      await accounts(g?.name, { name: name.value.trim(), accounts: list.value.split(/[\s,;]+/).filter(Boolean), off: !!g?.off }); close();
+      await accounts(g?.name, { trust: { name: name.value.trim(), accounts: list.value.split(/[\s,;]+/).filter(Boolean) } }); close();
     })]);
 }
 async function copied() {
