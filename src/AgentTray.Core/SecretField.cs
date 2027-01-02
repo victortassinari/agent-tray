@@ -60,12 +60,24 @@ internal sealed partial record SecretField(string Label, string Print)
         bool Same() => Read(cli, screen(), caret())?.Print == print;
         if (!Same()) return Filled.No;
         Thread.Sleep(pause);
-        if (!Same()) return Filled.No; // someone may have begun to write there
+        var head = caret()?.Line.TrimEnd() ?? "";
+        if (!Same() || head.Length == 0) return Filled.No; // someone may have begun to write there
         if (!type(value)) return Filled.Left;
         Thread.Sleep(pause * 2 + Math.Min(value.Length / 4, 2000));
-        // The program may have given up in between: a shell that shows it would run it, and keep it in its history.
-        if (cli == Cli.Shell && caret()?.Line.Contains(value) != false) return Filled.Left;
+        // The program may have given up in between: a shell would run it, and keep it in its history.
+        if (cli == Cli.Shell && !Only(screen(), head, value)) return Filled.Left;
         return enter() ? Filled.Yes : Filled.Left;
+    }
+
+    /// <summary>After the question there is nothing but the value, the same mark for each letter, or nothing at all.</summary>
+    private static bool Only(string screen, string head, string value)
+    {
+        var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
+        var at = lines.FindLastIndex(l => l.StartsWith(head, StringComparison.Ordinal));
+        if (at < 0) return false;
+        static string Joined(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c)));
+        var after = Joined(string.Concat(lines[at..])[head.Length..]);
+        return after.Length == 0 || after == Joined(value) || after.Length <= value.Length && !char.IsLetterOrDigit(after[0]) && after.All(c => c == after[0]);
     }
 }
 

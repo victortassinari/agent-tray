@@ -267,8 +267,8 @@ Quote it with only the value, or begin with its name (`kfm7 value`). Agent Tray 
 - **Answer only what you expected.** Any program in a terminal can write "password:" on the screen, an agent included. The request says which terminal it is, and what the program wrote.
 - **Quote it, or use its name.** One word alone in the 15 minutes after the request is closed as well, but not used: you are told, and answer again. A text of several words that
   says nothing of what it answers goes where it always goes, which may be an agent.
-- A program that shows what is typed shows it on its screen too, where who may look at that terminal sees it. In a shell, Enter is not pressed if the value appears.
-- `no` leaves it as it is.
+- A program that shows what is typed shows it on its screen too, where who may look at that terminal sees it. In a shell, Enter is not pressed if the question is no longer the last thing there.
+- Quoted with `no`, it stays as it is.
 
 It needs whatsapp-agent-courier 1.3.0; with an older one, it only tells you that the terminal waits. A program that asks without one of the usual words, or that
 hides the line where it asks, is not noticed. Not on macOS terminals.

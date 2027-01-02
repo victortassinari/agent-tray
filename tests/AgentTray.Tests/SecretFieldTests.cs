@@ -67,6 +67,17 @@ public sealed class SecretFieldTests : IDisposable
         Assert.Equal([Value], typed);
     }
 
+    [Theory]
+    [InlineData("code: ", "code: @", true), InlineData("code: ", "code: ", true), InlineData("code: ", "code: ******", true)] // it shows it, or not, or a mark for each
+    [InlineData("code: ", "code: Xy-9sec\nretvalue", true)] // in two lines
+    [InlineData("code: ", "code:\nbye\n$ @", false), InlineData("code: ", "code:\n$ Xy-9sec\nretvalue", false), InlineData("code: ", "$ @", false)]
+    public void Enter_only_while_it_still_asks(string before, string after, bool enters)
+    {
+        var (shown, entered) = (before, false);
+        var got = SecretField.Fill("shell", () => shown, () => shown == before ? (before.Length, "", before) : (0, "", shown.Split('\n')[^1]), t => { shown = after.Replace("@", t); return true; }, () => entered = true, Read("shell", "code: ¦")!.Print, Value, 0);
+        Assert.Equal((enters ? Filled.Yes : Filled.Left, enters), (got, entered));
+    }
+
     /// <summary>As the courier does it.</summary>
     private static string Close(string key, string text, bool alone = false)
     {

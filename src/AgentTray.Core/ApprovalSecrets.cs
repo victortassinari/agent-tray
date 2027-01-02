@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace AgentTray.Core;
 
 /// <summary>
@@ -52,8 +54,8 @@ internal sealed partial class Approvals
             try
             {
                 var how = await SendSealed(project, head + "\n" + Texts.T(
-                    $"*Quote this message* with only the value, or answer *{f.Id} value*: without one of these it may reach an agent. It is typed in that program and kept nowhere: not in a record, and no agent reads it. Mind the capital letter that the phone puts by itself. Answer only if you expected this. To leave it, answer *no*.",
-                    $"*Cite esta mensagem* só com o valor, ou responda *{f.Id} valor*: sem isso, ele pode parar num agente. Ele é digitado nesse programa e não fica guardado: nem em registro, nem na conversa de um agente. Cuidado com a maiúscula que o celular põe sozinho. Responda só se você esperava este pedido. Para deixar, responda *não*."), f.Seal.Public);
+                    $"*Quote this message* with only the value, or answer *{f.Id} value*: without one of these it may reach an agent. It is typed in that program and kept nowhere: not in a record, and no agent reads it. Mind the capital letter that the phone puts by itself. Answer only if you expected this. To leave it, quote it with *no*.",
+                    $"*Cite esta mensagem* só com o valor, ou responda *{f.Id} valor*: sem isso, ele pode parar num agente. Ele é digitado nesse programa e não fica guardado: nem em registro, nem na conversa de um agente. Cuidado com a maiúscula que o celular põe sozinho. Responda só se você esperava este pedido. Para deixar, cite com *não*."), f.Seal.Public);
                 if (how == Handover.Refused) await OnlyHere(f, project, head);
             }
             catch (CourierUnsealed) { await OnlyHere(f, project, head, Texts.T("The courier has to be updated for you to answer from here.", "Para responder daqui, o courier precisa ser atualizado.")); }
@@ -76,9 +78,22 @@ internal sealed partial class Approvals
     /// <summary>Under the lock.</summary>
     private void Forget(int pid) { if (_fields.Remove(pid, out var f)) f.Seal?.Dispose(); }
 
-    private readonly Dictionary<int, DateTime> _typed = [];
-    /// <summary>Some programs show what was written in them: for a while, nothing of a screen that is not known goes out.</summary>
-    private bool JustTyped(LiveSession l) { lock (_lock) return _typed.TryGetValue(l.Pid, out var at) && DateTime.UtcNow - at < TimeSpan.FromMinutes(10); }
+    /// <summary>By terminal, the last value typed in it: only its length and a print that says nothing without a key that is only in memory.</summary>
+    private readonly Dictionary<int, (DateTime At, int Length, byte[] Print)> _typed = [];
+    private readonly byte[] _printKey = RandomNumberGenerator.GetBytes(32);
+    private byte[] PrintOf(ReadOnlySpan<char> text) => HMACSHA256.HashData(_printKey, System.Runtime.InteropServices.MemoryMarshal.AsBytes(text));
+    private static string Joined(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c is not ('│' or '┃' or '|')));
+
+    /// <summary>Some programs show what was written in them: nothing of a screen that is not known goes out for a while, nor later if the value is there.</summary>
+    private bool JustTyped(LiveSession l, string screen)
+    {
+        (DateTime At, int Length, byte[] Print) last;
+        lock (_lock) if (!_typed.TryGetValue(l.Pid, out last)) return false;
+        if (DateTime.UtcNow - last.At < TimeSpan.FromMinutes(10)) return true;
+        var all = Joined(screen);
+        for (var i = 0; i + last.Length <= all.Length; i++) if (PrintOf(all.AsSpan(i, last.Length)).AsSpan().SequenceEqual(last.Print)) return true;
+        return false;
+    }
 
     private bool AsksSecret(LiveSession l) { lock (_lock) return _fields.ContainsKey(l.Pid); }
 
@@ -133,7 +148,7 @@ internal sealed partial class Approvals
             f.Seal.Dispose();
             (f.Seal, f.Id, f.Next) = (null, null, DateTime.UtcNow.AddSeconds(8)); // the same field again is a wrong one: it asks again, with another key
         }
-        lock (_lock) _typed[f.Session.Pid] = DateTime.UtcNow;
+        lock (_lock) _typed[f.Session.Pid] = (DateTime.UtcNow, Joined(value).Length, PrintOf(Joined(value)));
         switch (Fill(f.Session, f.Print, value))
         {
             case Filled.No: return Closed();

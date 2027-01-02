@@ -324,7 +324,7 @@ internal sealed partial class Approvals(Store store)
                 var screen = Screen(l);
                 var q = l.Cli == "claude" ? ScreenQuestion.Read(screen) : null;
                 var c = q is null ? ScreenChoice.Read(screen, l.Cli) : null;
-                if (q is null && c is null && JustTyped(l)) continue; // it may show what was typed
+                if (q is null && c is null && JustTyped(l, screen)) continue; // it may show what was typed
                 PendingCall? behind = null;
                 if (l.Cli == "claude" && q is null && c is null)
                 {
