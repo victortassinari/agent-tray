@@ -1,4 +1,4 @@
-import { T, h, fill, button, ib, line, toggle, segment, input, select, toast, sure, dialog, field, ago, copy, icon } from '/ui.js';
+import { T, h, fill, button, ib, line, toggle, segment, input, select, toast, sure, dialog, field, ago, copy, icon, lang } from '/ui.js';
 import { ask, now, logout, keep, events } from '/api.js';
 import { permissions } from '/home.js';
 import { theme } from '/app.js';
@@ -55,7 +55,7 @@ function trusted(g) {
 }
 async function copied() {
   const all = (await ask('accounts')).accounts.copied;
-  dialog(T('Copied without asking', 'Copiado sem perguntar'), all.length ? all.map(c => h('div.set', h('div.grow', h('div', `${c.from} → ${c.to}`), h('div.quiet', `${new Date(c.at).toLocaleString()} · ${c.group} · ${c.name}`)))) : h('p.quiet', T('Nothing yet.', 'Nada ainda.')), close => button('text', T('Close', 'Fechar'), close));
+  dialog(T('Copied without asking', 'Copiado sem perguntar'), all.length ? all.map(c => h('div.set', h('div.grow', h('div', `${c.from} → ${c.to}`), h('div.quiet', `${new Date(c.at).toLocaleString(lang())} · ${c.group} · ${c.name}`)))) : h('p.quiet', T('Nothing yet.', 'Nada ainda.')), close => button('text', T('Close', 'Fechar'), close));
 }
 async function code() {
   const w = (await ask('web-code')).web, link = `${location.origin}/#code=${w.code}`;
