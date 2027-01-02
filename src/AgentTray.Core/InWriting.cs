@@ -46,7 +46,7 @@ internal sealed partial class InWriting(Store store)
     private const string Mark = "[Agent Tray] ", Off = "AskUserQuestion,EnterPlanMode";
     /// <summary>Only letters that go through every command line as they are.</summary>
     internal const string Rule = Mark + "The owner speaks to you at this screen or from far, and you ask where they last spoke. If the last message begins with [Agent Tray], nobody looks at this screen: do not use the box of questions nor plan mode. "
-        + "Write the whole question as text, with the options and the one you recommend, in your answer to that message. If the owner typed the last message here, use the box of questions as always. "
+        + "Write the whole question as text in plain words, with what each option does, the one you recommend and the risk, in your answer to that message. If the owner typed the last message here, use the box of questions as always. "
         + "When nobody waits in either place, as in a work of a schedule, run this command - atray question YOUR TEXT - (or with a single hyphen "
         + "as the text, to read it from standard input). After a question in writing, end your turn and do not wait in a loop. The answer is typed here when it comes. Ask only what you cannot decide alone, and all at once. "
         + "Never ask for a password or a code in a conversation. If you have the tools of a password vault, as the one of Acervo, ask it for the confirmation link, send only that link to the owner in the same way, "

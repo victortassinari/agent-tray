@@ -184,7 +184,8 @@ internal sealed partial class Approvals(Store store)
     }
 
     /// <summary>Shows it to the owner. Null when they may say yes to it from there; otherwise why not, for an agent.</summary>
-    private async Task<string?> Tell(Approval a, string what, bool now)
+    /// <param name="does">What it is about in the words of the tool, when they are known apart from the screen: for the explanation.</param>
+    private async Task<string?> Tell(Approval a, string what, bool now, string? does = null, bool trust = false)
     {
         var body = Apart(Secrets.Hide(Clean(what), out var hidden)).Trim();
         // What was hidden may be a command that only looks like a password, so there is no yes to it from here.
@@ -220,7 +221,11 @@ internal sealed partial class Approvals(Store store)
         {
             if (i > 0) lock (_lock) if (!_open.ContainsKey(a.Id)) return null; // denied already: nobody needs the rest
             var end = i == parts.Count - 1;
-            var text = $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{(end ? Foot() : More(i))}";
+            // Nothing is explained of what nobody can answer anymore.
+            var plain = end && (a.CanAllow || a.OnScreen) ? Explain.Permission(does ?? what, a.CanAllow, a.Reach.Count, trust, a.Who == Signature) + "\n\n" : "";
+            string Said() => $"{(i == 0 ? head + "\n" : "")}{Block(parts[i])}\n{plain}{(end ? Foot() : More(i))}";
+            if (Said().Length > Room && plain.Length > 0) { await Aside(Project(no), $"*{a.Who}*\n{plain.Trim()}", now); plain = ""; }
+            var text = Said();
             Handover how;
             // The text says it all: the buttons only write the same answer.
             List<(string, string)> buttons = !end ? [] : [.. a.CanAllow ? [(Texts.T("✅ Approve", "✅ Aprovar"), $"{Texts.T("approve", "aprovar")} {a.Id}")] : Array.Empty<(string, string)>(),
@@ -252,6 +257,16 @@ internal sealed partial class Approvals(Store store)
             return Private;
         }
         return hidden ? Private : tooLong ? TooLong : held ? Partly : null;
+    }
+
+    /// <summary>What one notice of the courier holds, with some to spare.</summary>
+    private const int Room = 1400;
+
+    /// <summary>The explanation in a message of its own, when it does not fit with the question. Without it the question still goes.</summary>
+    private async Task Aside(string project, string text, bool now)
+    {
+        try { await Send(project, null, text, now); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { store.Log($"an explanation did not go out: {e.Message}"); }
     }
 
     internal const string SaidNo = "The owner said no.", Late = "The owner did not answer in time. It was not approved.", Unreached = "The owner could not be reached. It was not approved.";
@@ -425,7 +440,10 @@ internal sealed partial class Approvals(Store store)
                             (s.Told, s.Next) = (null, DateTime.UtcNow);
                             return Gone;
                         }));
-                        await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, false);
+                        var same = call ?? Pending.Of(q, Waiting(l));
+                        string? does = null;
+                        try { if (same is not null) does = Questions.Describe(same.Tool, same.Input); } catch (InvalidOperationException) { }
+                        await Tell(s.Open, whole is null ? q.File is { } f && Secrets.IsFile(f) ? $"{Secrets.Hidden}\nDo you want to change {f}?" : q.Text : whole, false, does, q.Trust);
                     }
                     s.Times++;
                     s.Unknown = null;
@@ -458,7 +476,7 @@ internal sealed partial class Approvals(Store store)
         var head = Texts.T($"⏸️ *{who}* is stopped at a question that has to be answered on the computer.", $"⏸️ *{who}* está parado numa pergunta que precisa ser respondida no computador.");
         var project = Texts.T("approvals", "aprovacoes");
         var shown = Apart(Secrets.Hide(Clean(string.Join('\n', screen.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Trim(' ', '─', '╌', '▔').Length > 0).TakeLast(12))))).Trim();
-        if (shown.Length == 0 || await Send(project, null, $"{head}\n{Block(Agent.Short(shown, Part - 1))}", false) == Handover.Refused) await Send(project, null, head, false);
+        if (shown.Length == 0 || await Send(project, null, $"{head}\n{Block(Agent.Short(shown, Part - 1))}\n{Explain.Screen()}", false) == Handover.Refused) await Send(project, null, head, false);
     }
 
     private Approval List(string who, ScreenChoice c, Func<int, Task<string?>> pick, Func<QueuedMessage, string, Task<string?>>? words)
@@ -503,7 +521,9 @@ internal sealed partial class Approvals(Store store)
         var project = $"{Texts.T("request", "pedido")} {a.Id}";
         // Only the last message has the name that chooses: the ones before it have another.
         var before = project;
-        string Last() => $"{list}\n{Foot()}";
+        var plain = Explain.Choice(c with { Whole = c.Whole && a.Options.Keys.Any(k => k > 0) }, a.Words is not null, a.Options.GetValueOrDefault(0)) + "\n\n";
+        if (head.Length + list.Length + plain.Length + Foot().Length > Room) { await Aside(project, $"*{a.Who}*\n{plain.Trim()}", false); plain = ""; }
+        string Last() => $"{list}\n{plain}{Foot()}";
         var together = parts[^1].Length + Last().Length + head.Length < 1350;
         if (parts.Count > 1 || !together)
         {

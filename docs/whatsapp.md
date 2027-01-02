@@ -232,6 +232,24 @@ It is on from the next time that each terminal opens; `atray settings written-qu
 `--settings` of its own keeps it, and is only told this in words; one with an `--append-system-prompt` of its own keeps that, and only the box is checked. Terminals on another computer are
 as Claude Code makes them. Permissions, and the questions of Claude Code itself when it starts, are not affected: they arrive as above.
 
+### What it means, in plain words
+
+Below the words of the program, which are always there, each question says what it asks, what each answer does, which one is advised, and the risk:
+
+```text
+💡 In plain words (made by rules, not by a model)
+It asks: to run a command on the computer. It deletes files.
+Answers: approve does it once; deny does not do it, and the agent goes on or stops there.
+Advice: deny, unless you asked exactly for this.
+Risk: high: what is deleted, closed or overwritten may not come back.
+```
+
+It comes from rules, so it spends no tokens and nothing leaves the computer for it. They know the usual commands, changes in files, tools of MCP servers, the trust in a folder, plans, the message
+of another session that Claude Code holds, how to sign in, and passwords. Of a command, the worst part counts. **What they do not know, they say that they do not know**, and then the advice is to refuse or to
+look at the computer. They do not know what you asked for, so read the original too: the advice is about the kind of request, and a name can lie about what a program does.
+
+A question that an agent writes has its own words and options. There it says only that, and which option the agent recommends. With `atray question`, the agent is told to explain it by itself.
+
 ### A yes that lasts
 
 When Claude Code offers more than a yes for this time ("Yes, and don't ask again for…", "allow all edits during this session"), the request also has that option, in the words of the program,

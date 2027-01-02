@@ -166,6 +166,7 @@ internal static partial class Help
             Example
               atray question "Go with A (faster) or B (cheaper)?"
 
+            Say in plain words what you need, what each option does, which one you advise, and the risk. If you do not know one of these, say so.
             One question, that can be answered in one line. It goes to the conversation of the approvals; end the turn, and the answer is typed in the terminal.
             Without an answer, do not do what depended on it.
             """,

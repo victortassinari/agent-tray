@@ -53,12 +53,12 @@ internal sealed partial class Approvals
             var project = $"{Texts.T("request", "pedido")} {f.Id}";
             try
             {
-                var how = await SendSealed(project, head + "\n" + Texts.T(
+                var how = await SendSealed(project, head + "\n" + Explain.Secret(found.Label) + "\n\n" + Texts.T(
                     $"*Quote this message* with only the value, or answer *{f.Id} value*: without one of these it may reach an agent. It is typed in that program and kept nowhere: not in a record, and no agent reads it. Mind the capital letter that the phone puts by itself. Answer only if you expected this. To leave it, quote it with *no*.",
                     $"*Cite esta mensagem* só com o valor, ou responda *{f.Id} valor*: sem isso, ele pode parar num agente. Ele é digitado nesse programa e não fica guardado: nem em registro, nem na conversa de um agente. Cuidado com a maiúscula que o celular põe sozinho. Responda só se você esperava este pedido. Para deixar, cite com *não*."), f.Seal.Public);
-                if (how == Handover.Refused) await OnlyHere(f, project, head);
+                if (how == Handover.Refused) await OnlyHere(f, project, head + "\n" + Explain.Secret(found.Label) + "\n");
             }
-            catch (CourierUnsealed) { await OnlyHere(f, project, head, Texts.T("The courier has to be updated for you to answer from here.", "Para responder daqui, o courier precisa ser atualizado.")); }
+            catch (CourierUnsealed) { await OnlyHere(f, project, head + "\n" + Explain.Secret(found.Label) + "\n", Texts.T("The courier has to be updated for you to answer from here.", "Para responder daqui, o courier precisa ser atualizado.")); }
             catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
             {
                 store.Log($"a field of a terminal: {e.Message}");

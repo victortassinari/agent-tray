@@ -27,7 +27,7 @@ public sealed partial record ScreenChoice
     public bool Blind { get; init; }
     /// <summary>The buttons of opencode, where nothing but the preview of the second one says which is marked.</summary>
     private bool Buttons { get; init; }
-    private bool Previews { get; init; }
+    internal bool Previews { get; init; }
 
     [GeneratedRegex(@"^[\s│┃]*(?:┃|│)\s?")] private static partial Regex Border();
     [GeneratedRegex(@"\s*[▀█▄]$")] private static partial Regex Bar();
