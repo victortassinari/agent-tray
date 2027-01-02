@@ -79,7 +79,7 @@ internal static class Site
                 case "/api/do":
                     if (Key(c.Request) is not { } key || !await door.Opens(key, now: r.Command is "web-code")) { await Say(c, 401, "Sign in first."); return; }
                     if (!Hub.FromWeb(r.Command)) { await Say(c, 400, $"Unknown command: {r.Command}"); return; }
-                    (r.FromAgent, r.FromTerminal) = (null, null);
+                    (r.FromAgent, r.FromTerminal, r.Device) = (null, null, key);
                     var answer = await ask(r);
                     if (r.Command == "web-revoke") door.Forget();
                     live.Hurry();

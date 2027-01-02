@@ -91,6 +91,7 @@ public sealed partial class Hub : IDisposable
         _hibernation = NewHibernation();
         _copies = new(store)
         {
+            NameOf = l => { lock (_lock) return AsSaved(l).Name is { Length: > 0 } n ? n : NameOf(l); },
             Groups = () => _settings.CopyBetween, Screen = l => Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid),
             Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
             Facts = l => AccountFacts.Read(l.SessionId is { Length: > 0 } id && Conversations.IsId(id) ? _answers.ClaudeFiles(id, l.ConfigFolder) : [], l.ConfigFolder),
@@ -1051,12 +1052,13 @@ public sealed partial class Hub : IDisposable
         try
         {
             var by = CallerOf(r, caller);
-            if (by is null && caller > 0 && caller == PanelPid && r is { Command: "settings", Settings: { } sent }) KeepAccounts(sent);
+            r.Owner = by is null && (caller == 0 || caller != PanelPid || _web.Owns(r.Device ?? ""));
+            if (!r.Owner && r is { Command: "settings", Settings: { } sent }) KeepAccounts(sent);
             if (by is not null) Wall(by, r); // first: what it may not see is not there, whatever permission it has
             if (by is not null && !Free(r.Command)) Allow(by, r);
             var response = await Do(r, by);
             if (by is not null) response = Shown(by, r, response);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "scheduled" or "task" or "peek" or "message" or "web" or "web-check" or "web-code" or "courier" or "reach")) Changed?.Invoke();
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "scheduled" or "task" or "peek" or "message" or "web" or "accounts" or "web-check" or "web-code" or "courier" or "reach")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -1359,6 +1361,7 @@ public sealed partial class Hub : IDisposable
                 if (!follow && Fixed && _panel.Running && _panel.Port != n2.WebPort) { _panel.Stop(); _ = Task.Run(async () => { try { await _panel.Start(n2.WebPort, true); } catch (Exception e) { _store.LogOnce("web panel", e); } }); }
                 if (follow) { if (_panel.Running && n2.WebPanel && _panel.Port != n2.WebPort) _panel.Stop(); FollowPanel(); }
                 return new();
+            case "accounts": return new() { Accounts = AccountsView.Of(_settings.CopyBetween, AccountFacts.Known(), _copies.Made(), r.Owner) };
             case "startup": Desktop.Current.StartsWithComputer = r.Flag; return new();
             case "recent": return new() { Recent = Recent.Claude(40) };
             case "quit": QuitAsked?.Invoke(); return new();

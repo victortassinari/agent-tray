@@ -417,6 +417,10 @@ public sealed class Request
     /// <summary>Agent and terminal where the command line runs, as it says itself. Agent Tray also looks at who really called.</summary>
     public string? FromAgent { get; set; }
     public string? FromTerminal { get; set; }
+    /// <summary>The key of the browser that asks, put there by the web panel.</summary>
+    public string? Device { get; set; }
+    /// <summary>It is the person: nobody else is behind it, nor a browser that came in with a code of an agent. Agent Tray finds it out, and nobody says it.</summary>
+    [JsonIgnore] internal bool Owner { get; set; }
 }
 
 public sealed class Response
@@ -438,6 +442,7 @@ public sealed class Response
     public Dictionary<string, List<string>>? Reach { get; set; }
     public List<ScheduledTask>? Scheduled { get; set; }
     public WebView? Web { get; set; }
+    public AccountsView? Accounts { get; set; }
     /// <summary>What another program answered, as it came.</summary>
     public System.Text.Json.JsonElement? Data { get; set; }
     /// <summary>The process of a terminal.</summary>
@@ -474,6 +479,7 @@ public sealed partial class FileJson : JsonSerializerContext;
 [JsonSerializable(typeof(ActivityEntry))]
 [JsonSerializable(typeof(Step))]
 [JsonSerializable(typeof(Spent))]
+[JsonSerializable(typeof(CopyMade))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject))]
 public sealed partial class WireJson : JsonSerializerContext;

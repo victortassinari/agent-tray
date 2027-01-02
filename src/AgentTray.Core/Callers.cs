@@ -167,6 +167,7 @@ public sealed partial class Hub
             case "view": Terminal(r.Id ?? ""); break;
             case "web" or "web-start" or "web-code" or "web-login" or "web-check" or "web-revoke": Needs(Permissions.Full, "The web panel"); break;
             case "courier" or "courier-run" or "courier-send" or "courier-settings" or "courier-person" or "courier-terminal": Needs(Permissions.Full, "The control of the courier"); break;
+            case "accounts": Needs(Permissions.Auto, "The accounts"); break;
             case "quit" or "startup": Needs(Permissions.Full, "Agent Tray itself"); break;
         }
     }

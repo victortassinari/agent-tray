@@ -14,6 +14,8 @@ public sealed class WebDevice
     public DateTimeOffset Seen { get; set; }
     /// <summary>It came by a way of SSH that lasts as long as its window, and will not come back.</summary>
     public bool Passing { get; set; }
+    /// <summary>The person asked for its code, and not an agent.</summary>
+    public bool Own { get; set; }
 }
 
 public sealed class WebView
@@ -35,7 +37,7 @@ internal sealed class WebAccess(Store store)
     private const string Letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     internal static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(10), DeviceLasts = TimeSpan.FromDays(30), PassingLasts = TimeSpan.FromMinutes(45);
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, (DateTimeOffset Until, bool Passing)> _codes = [];
+    private readonly Dictionary<string, (DateTimeOffset Until, bool Passing, bool Own)> _codes = [];
     private List<WebDevice>? _devices;
     internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
@@ -46,14 +48,14 @@ internal sealed class WebAccess(Store store)
     private void Save() => Store.Write(File, All, FileJson.Default.ListWebDevice);
 
     /// <summary>A hundred bits: it cannot be guessed in the minutes that it lasts.</summary>
-    internal string NewCode(bool passing = false)
+    internal string NewCode(bool passing = false, bool own = false)
     {
         var code = RandomNumberGenerator.GetString(Letters, 20);
         lock (_lock)
         {
             foreach (var old in _codes.Where(c => c.Value.Until <= Now()).Select(c => c.Key).ToList()) _codes.Remove(old);
             if (_codes.Count >= 50) _codes.Clear();
-            _codes[Hash(code)] = (Now() + CodeLasts, passing);
+            _codes[Hash(code)] = (Now() + CodeLasts, passing, own);
         }
         return string.Join('-', code.Chunk(5).Select(c => new string(c)));
     }
@@ -68,7 +70,7 @@ internal sealed class WebAccess(Store store)
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             name = new(name.Where(c => !char.IsControl(c)).Take(60).ToArray());
             All.RemoveAll(Over);
-            All.Add(new() { Passing = given.Passing, Id = Store.NewId(), Name = name.Length > 0 ? name : "browser", Hash = Hash(key), Created = Now(), Seen = Now() });
+            All.Add(new() { Passing = given.Passing, Own = given.Own, Id = Store.NewId(), Name = name.Length > 0 ? name : "browser", Hash = Hash(key), Created = Now(), Seen = Now() });
             Save();
             return key;
         }
@@ -88,6 +90,14 @@ internal sealed class WebAccess(Store store)
             if (idle > TimeSpan.FromMinutes(10)) { device.Seen = Now(); Save(); }
             return true;
         }
+    }
+
+    /// <summary>Whether this browser is of the person. One from before this was written down is not known, and has to come in again.</summary>
+    internal bool Owns(string key)
+    {
+        if (!Check(key)) return false;
+        var hash = Hash(key);
+        lock (_lock) return All.Any(d => d.Hash == hash && d.Own);
     }
 
     /// <summary>Takes a browser away by its id or its own key; "all" takes them all.</summary>

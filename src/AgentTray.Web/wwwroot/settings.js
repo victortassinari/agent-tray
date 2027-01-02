@@ -3,10 +3,10 @@ import { ask, now, logout, keep, events } from '/api.js';
 import { permissions } from '/home.js';
 import { theme } from '/app.js';
 
-let box, web;
+let box, web, trust;
 export async function enter(e) { box = h('div.in', h('div.spin')); fill(e, h('div.page', box)); await load(); }
 export const leave = () => { box = null; };
-async function load() { const mine = box; web = (await ask('web')).web; if (mine === box && box) draw(); }
+async function load() { const mine = box; [web, trust] = (await Promise.all([ask('web'), ask('accounts')])).map((r, i) => i ? r.accounts : r.web); if (mine === box && box) draw(); }
 /** Always over what is now: something else may have changed the rest. */
 const save = async more => { const s = (await ask('state')).state.settings; await ask('settings', { settings: { ...s, ...more } }); Object.assign(now.state.settings, more); };
 const change = (k, of = v => v) => async v => { await save({ [k]: of(v) }); toast(T('Saved', 'Salvo')); };
@@ -25,7 +25,37 @@ function draw() {
     sect(T('Groups', 'Grupos'), s.groups.map(g => h('div.set', h('i', { style: { width: '12px', height: '12px', borderRadius: '6px', background: g.color } }), h('div.grow', h('div', g.name), h('div.quiet.mono.cut', g.folders.join('  '))), ib('edit', T('Change', 'Mudar'), () => group(g)))), h('div.set', button('text', T('New group', 'Novo grupo'), () => group(), 'plus'))),
     sect(T('Between groups', 'Entre grupos'), h('div.set', h('div.quiet.grow', T('What agents and terminals may do with each other. Without a rule, whatever their permission lets them. A rule only takes away, and you always see everything. It is not a wall of the system: an agent that may run any command still reads your files.', 'O que agentes e terminais podem fazer uns com os outros. Sem regra, vale o que a permissão deles deixa. Uma regra só tira acesso, e você sempre vê tudo. Não é uma barreira do sistema: um agente que pode rodar qualquer comando ainda lê os seus arquivos.'))),
       (s.walls || []).map(w => h('div.set', h('div.grow', h('div', `${w.from === w.of ? T('Each other, in the same group', 'Uns aos outros, no mesmo grupo') : called(w.from)} → ${called(w.of)}`), h('div.quiet', `${T('May', 'Pode')}: ${w.allow.length === 4 ? T('everything', 'tudo') : w.allow.map(a => verbs()[a][0]).join(', ') || T('nothing', 'nada')}`)), ib('edit', T('Change', 'Mudar'), () => wall(w)), ib('trash', T('Take away', 'Remover'), () => walls(w)))), h('div.set', button('text', T('New rule', 'Nova regra'), () => wall(), 'plus'))),
+    sect(T('Accounts of Claude', 'Contas do Claude'), h('div.set', h('div.quiet.grow', T('When a conversation of one account is opened in another, Claude Code asks whether to copy it. Between accounts of the same group, Agent Tray answers yes for you, that one time. In any other case, you are asked.', 'Quando uma conversa de uma conta é aberta em outra, o Claude Code pergunta se pode copiar. Entre contas do mesmo grupo, o Agent Tray responde que sim por você, só naquela vez. Em qualquer outro caso, você é perguntado.'))),
+      !trust.may && h('div.set', h('div.grow', T('This browser only sees the groups. To change them, open the panel from the window of Agent Tray on the computer ("In the browser").', 'Este navegador só vê os grupos. Para mudar, abra o painel pela janela do Agent Tray no computador ("No navegador").'))),
+      trust.groups.map(g => h('div.set', h('div.grow', h('div', g.name, g.off && h('span.quiet', ' · ' + T('off: always asks', 'desligado: sempre pergunta'))), h('div.quiet', g.accounts.join(', ')), h('div.quiet', `${T('On this computer', 'Neste computador')}: ${mails(g.name).join(', ') || T('none', 'nenhuma')}`)),
+        trust.may && [toggle(!g.off, v => accounts(all => all.map(x => x.name === g.name ? { ...x, off: !v } : x)), `${T('On', 'Ligado')}: ${g.name}`), ib('edit', `${T('Change', 'Mudar')}: ${g.name}`, () => trusted(g)), ib('trash', `${T('Remove', 'Remover')}: ${g.name}`, () => sure(T('Remove this group?', 'Remover este grupo?'), g.name + T(': you will be asked again.', ': você volta a ser perguntado.'), T('Remove', 'Remover'), () => accounts(all => all.filter(x => x.name !== g.name))))])),
+      mails('').length > 0 && h('div.set', h('div.quiet.grow', `${T('In no group, always asked', 'Em nenhum grupo, sempre pergunta')}: ${mails('').join(', ')}`)),
+      h('div.set', trust.may && button('text', T('New group of accounts', 'Novo grupo de contas'), () => trusted(), 'plus'), button('text', T('What was copied without asking', 'O que foi copiado sem perguntar'), copied))),
     sect(T('This computer', 'Este computador'), line(T('Start with the computer', 'Ligar junto com o computador'), null, toggle(now.state.startsWithWindows, v => ask('startup', { flag: v }), 'startup')), line(T('Folder of the agents', 'Pasta dos agentes'), null, text('agentsFolder', 'agents', { class: 'mono' })), line(T('Folder of the courier', 'Pasta do courier'), null, text('courierFolder', 'courier', { class: 'mono' }))));
+}
+const mails = group => Object.entries(trust.known).filter(([, g]) => g === group).map(([m]) => m);
+/** Over the groups that there are now. */
+async function accounts(change) {
+  const s = (await ask('state')).state.settings; await ask('settings', { settings: { ...s, copyBetween: change(s.copyBetween || []) } });
+  trust = (await ask('accounts')).accounts; now.state.settings.copyBetween = trust.groups; draw();
+}
+function trusted(g) {
+  const name = input(g?.name), list = h('textarea.mono', { rows: 4, value: (g?.accounts || []).join('\n') }), free = mails('');
+  const add = m => { if (!list.value.split('\n').includes(m)) list.value = `${list.value.trimEnd()}\n${m}`.trimStart(); };
+  dialog(g ? g.name : T('New group of accounts', 'Novo grupo de contas'), [field(T('Name of the group', 'Nome do grupo'), name), field(T('Accounts, one in each line', 'Contas, uma por linha'), list, T('A whole e-mail, or @company.com for everybody of that domain, also the accounts to come.', 'Um e-mail inteiro, ou @empresa.com para todas as contas desse domínio, inclusive as que vierem.')),
+    free.length > 0 && h('div', free.map(m => button('text', m, () => add(m), 'plus')))],
+    close => [button('text', T('Cancel', 'Cancelar'), close), button('fill', T('Save', 'Salvar'), async () => {
+      const made = { name: name.value.trim(), accounts: list.value.split(/[\s,;]+/).filter(Boolean) };
+      if (!made.name) throw new Error(T('It needs a name.', 'Falta o nome.')); if (!made.accounts.length) throw new Error(T('It needs an account.', 'Falta uma conta.'));
+      await accounts(all => {
+        if (!g && all.some(x => x.name.toLowerCase() === made.name.toLowerCase())) throw new Error(T('There is a group with this name: change that one.', 'Já existe um grupo com esse nome: mude aquele.'));
+        return g && all.some(x => x.name === g.name) ? all.map(x => x.name === g.name ? { ...x, ...made } : x) : [...all, made];
+      }); close();
+    })]);
+}
+async function copied() {
+  const all = (await ask('accounts')).accounts.copied;
+  dialog(T('Copied without asking', 'Copiado sem perguntar'), all.length ? all.map(c => h('div.set', h('div.grow', h('div', `${c.from} → ${c.to}`), h('div.quiet', `${new Date(c.at).toLocaleString()} · ${c.group} · ${c.name}`)))) : h('p.quiet', T('Nothing yet.', 'Nada ainda.')), close => button('text', T('Close', 'Fechar'), close));
 }
 async function code() {
   const w = (await ask('web-code')).web, link = `${location.origin}/#code=${w.code}`;

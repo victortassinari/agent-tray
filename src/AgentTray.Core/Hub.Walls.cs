@@ -233,12 +233,12 @@ public sealed partial class Hub
     private static UnauthorizedAccessException OnlyOwner(string what) => new($"With groups set apart, only the owner {what}.");
 
     /// <summary>
-    /// Between which accounts a conversation is copied is said in the window or in the command line. Not by an agent, and not in the web panel, which one with full permission may enter.
+    /// Only the person says between which accounts a conversation is copied. An agent with full permission may enter the web panel, with a code that it asked for: that browser does not count as the person.
     /// </summary>
     private void KeepAccounts(Settings n)
     {
         static string Text(List<AccountGroup>? all) => JsonSerializer.Serialize(new() { AgentsFolder = "", CopyBetween = all ?? [] }, FileJson.Default.Settings);
-        if (n.CopyBetween is not null && Text(n.CopyBetween) != Text(_settings.CopyBetween)) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking, in the window or in the command line.");
+        if (n.CopyBetween is not null && Text(n.CopyBetween) != Text(_settings.CopyBetween)) throw new UnauthorizedAccessException("Only the owner says between which accounts a conversation is copied without asking. In the web panel, it takes a browser that came in with a code given to you: open it from the window of Agent Tray.");
         n.CopyBetween = null; // as it is when this is saved
     }
 
@@ -248,7 +248,6 @@ public sealed partial class Hub
         if (r.Settings is not { } n) return;
         static string Text(Settings s) => JsonSerializer.Serialize(s, FileJson.Default.Settings);
         if (n.Walls is not null && Text(new() { AgentsFolder = "", Walls = n.Walls }) != Text(new() { AgentsFolder = "", Walls = _settings.Walls ?? [] })) throw new UnauthorizedAccessException("Only the owner changes what agents may do with each other.");
-        KeepAccounts(n);
         n.Walls = null; // as they are when this is saved
         if (!Walled) return;
         var seen = Seen(by);

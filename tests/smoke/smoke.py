@@ -71,6 +71,14 @@ def panel():
     assert post("/api/login", {"command": "", "text": web["code"]})[0] == 401, "a code is good once"
     assert post("/api/do", {"command": "state"}, key, "http://evil.example")[0] == 403
     assert len(post("/api/do", {"command": "state"}, key)[1]["state"]["items"]) >= 2
+    # The code was asked for by the person, in a terminal of theirs: this browser may change what only they change.
+    groups = [{"name": "Work", "accounts": ["@work.example"], "off": True}]
+    settings = post("/api/do", {"command": "state"}, key)[1]["state"]["settings"]
+    assert post("/api/do", {"command": "settings", "settings": {**settings, "copyBetween": groups}}, key)[1]["ok"]
+    seen = post("/api/do", {"command": "accounts"}, key)[1]["accounts"]
+    assert seen["may"] and seen["groups"][0]["off"], seen
+    assert atray("accounts", "work", "--on")["ok"] and not atray("accounts")["accounts"]["groups"][0].get("off")
+    atray("accounts", "Work", "--remove")
     if not mac:
         listening = subprocess.run(["ss", "-ltnH", f"sport = :{web['port']}"], capture_output=True, text=True).stdout
         assert "127.0.0.1" in listening and "0.0.0.0:" + str(web["port"]) not in listening and "[::]" not in listening.split()[3], listening

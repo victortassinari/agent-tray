@@ -30,7 +30,7 @@ In a terminal it is the same: `atray connect <SSH name> --setup` once, and then 
 - **Messages.** Install [whatsapp-agent-courier](https://github.com/victortassinari/whatsapp-agent-courier), start and stop it, see its accounts, choose who
   answers each conversation and what each person may ask for, quiet hours and limits. What asks for a number, a code or a token runs in a terminal: it is
   between you and the courier, and does not pass through the panel.
-- **Usage and settings**, as in the window.
+- **Usage and settings**, as in the window, with the [accounts of Claude that share conversations](reference.md#conversations-in-another-account).
 
 ## From a phone, or without Agent Tray in the other side
 

@@ -181,6 +181,75 @@ public sealed class AccountGroupTests : IDisposable
     public void What_is_not_clear_is_not_kept(string text) => Assert.Throws<ArgumentException>(() => AccountGroup.Clean(AccountGroup.Read(text)));
 
     [Fact]
+    public void A_group_that_is_off_asks_and_is_kept()
+    {
+        var off = AccountGroup.Clean(AccountGroup.With(Groups, new() { Name = "WORK", Accounts = Groups[0].Accounts, Off = true }));
+        Assert.Equal(["WORK", "Bank"], off.Select(g => g.Name)); // in its place, and not a second one
+        Assert.True(off[0].Off);
+        var c = Make(() => First("ann@work.example", "bob@work.example"), new(["ann@work.example"], "bob@work.example"), off);
+        Assert.Empty(c.Answer([Stopped()]));
+        Assert.Contains("The group WORK is turned off.", c.About(Stopped(), ScreenChoice.Read(First("ann@work.example", "bob@work.example"))!));
+        Assert.Equal(["Shop", "Bank"], AccountGroup.With(Groups, new() { Name = "Shop" }, "Work").Select(g => g.Name));
+    }
+
+    [Fact]
+    public void What_was_copied_is_written_down_once_and_read_back()
+    {
+        var screen = First("ann@work.example", "bob@work.example");
+        var c = Make(() => screen, new(["ann@work.example"], "bob@work.example"));
+        c.Answer([Stopped()]);
+        Assert.Empty(c.Made()); // the first step copies nothing
+        screen = Second("bob@work.example");
+        c.Answer([Stopped()]);
+        var made = Assert.Single(c.Made());
+        Assert.Equal(("ann@work.example", "bob@work.example", "Work", "s1", "/code"), (made.From, made.To, made.Group, made.Session, made.Name));
+        File.AppendAllText(_store.PathOf("copies.jsonl"), "{\"at\":");
+        Assert.Single(c.Made());
+
+        var v = AccountsView.Of(Groups, ["ann@work.example", "me@home.example", "z@bank.example"], c.Made(), true);
+        Assert.Equal(["Work", "", "Bank"], v.Known.Values);
+    }
+
+    [Fact]
+    public async Task In_the_web_panel_only_a_browser_of_the_owner_changes_it()
+    {
+        var agents = Path.Combine(_dir, "agents");
+        Agent.Create(agents, new() { Name = "helper", Permission = "full", Enabled = false });
+        Store.Write(_store.PathOf("settings.json"), new() { AgentsFolder = agents, CopyBetween = Groups }, FileJson.Default.Settings);
+        using var hub = new Hub(_store) { AsPanel = 4242 };
+        Assert.Null((await hub.Handle(new() { Command = "settings", Settings = new() { AgentsFolder = agents, CopyBetween = Groups } })).Error); // loads the agents too
+        async Task<string> Enter(Request code, int pid = 0) => (await hub.Handle(new() { Command = "web-login", Text = (await hub.Handle(code, pid)).Web!.Code, Id = "b" }, 4242)).Text!;
+        var mine = await Enter(new() { Command = "web-code" });
+        var its = await Enter(new() { Command = "web-code", FromAgent = "helper" });
+        // A browser gives to another what it has, and no more.
+        var mineToo = await Enter(new() { Command = "web-code", Device = mine }, 4242);
+        var itsToo = await Enter(new() { Command = "web-code", Device = its }, 4242);
+
+        async Task<(string? Error, bool May)> Save(string? device, List<AccountGroup>? groups)
+        {
+            var may = (await hub.Handle(new() { Command = "accounts", Device = device }, 4242)).Accounts!.May;
+            return ((await hub.Handle(new() { Command = "settings", Device = device, Settings = new() { AgentsFolder = agents, CopyBetween = groups, Theme = "dark" } }, 4242)).Error, may);
+        }
+        foreach (var device in new[] { its, itsToo, null, "nonsense" })
+        {
+            var (error, may) = await Save(device, []);
+            Assert.Contains("Only the owner", error);
+            Assert.False(may);
+            Assert.Null((await Save(device, Groups)).Error); // the other settings are saved as before
+        }
+        Assert.Equal(2, hub.Settings.CopyBetween!.Count);
+        foreach (var device in new[] { mine, mineToo })
+        {
+            Assert.Equal((null, true), await Save(device, [Groups[0]]));
+            Assert.Single(hub.Settings.CopyBetween!);
+            Assert.Null((await Save(device, Groups)).Error);
+        }
+        // Who says by the wire that it is the owner is not believed, nor one that says a browser without being the panel.
+        Assert.DoesNotContain("owner", JsonSerializer.Serialize(new Request { Command = "x", Owner = true }, WireJson.Default.Request), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Only the owner", (await hub.Handle(new() { Command = "settings", FromAgent = "helper", Device = mine, Settings = new() { AgentsFolder = agents, CopyBetween = [] } })).Error);
+    }
+
+    [Fact]
     public async Task Only_the_owner_changes_it_whatever_the_permission_of_the_agent()
     {
         var agents = Path.Combine(_dir, "agents");
@@ -200,7 +269,7 @@ public sealed class AccountGroupTests : IDisposable
         Assert.Null(await Save(Copy().CopyBetween)); // nor who sends it back as it is
         Assert.Equal(2, hub.Settings.CopyBetween!.Count);
         // One with full permission may enter the web panel, and one that already ended is not known.
-        Assert.Contains("Only the owner", await Save([], null, 4242));
+        Assert.Contains("Only the owner", await Save([], null, 4242)); // without a browser that is known
         Assert.Null(await Save(Copy().CopyBetween, null, 4242));
         Assert.Contains("not known who asks", await Save([], null, 999999999));
         Assert.Equal(2, hub.Settings.CopyBetween!.Count);

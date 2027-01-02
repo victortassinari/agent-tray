@@ -100,7 +100,7 @@ public sealed class WindowTests
         }
     }, width, height);
 
-    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers", "routines", "walls" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers", "routines", "walls", "accounts" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
 
     [Theory, MemberData(nameof(Dialogs))]
     public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
@@ -110,7 +110,7 @@ public sealed class WindowTests
             "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
             "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
             "routines" => new RoutinesDialog(s, new() { Id = "shop", Kind = "agent", Name = "Shop", Cli = "claude" }), "quotas" => new QuotasDialog(s), "computers" => new ComputersDialog(s),
-            "walls" => new WallsDialog(s, "Shop"),
+            "walls" => new WallsDialog(s, "Shop"), "accounts" => new AccountsDialog(s),
             "routes" => new RoutesDialog(s, Talks()), "service" => new AgentDialog(s, new() { Name = "Front desk", Cli = "claude", Service = new() { Enabled = true } }, "Shop", "front"),
             _ => new SettingsDialog(s),
         };
@@ -205,26 +205,49 @@ public sealed class WindowTests
     });
 
     [Theory, InlineData("dark", "en", 1240, 780), InlineData("light", "pt", 1240, 780), InlineData("dark", "pt", 390, 700)]
-    public Task The_accounts_that_share_conversations_are_written_in_the_settings(string theme, string language, double width, double height) => On(theme, language, async (w, s) =>
+    public Task The_groups_of_accounts_are_seen_made_changed_and_turned_off(string theme, string language, double width, double height) => On(theme, language, async (w, s) =>
     {
-        s.Settings.CopyBetween = [new() { Name = "Work", Accounts = ["ann@work.example", "bob@work.example"] }, new() { Name = "Bank", Accounts = ["@bank.example", "@credit.example"] }];
-        var d = new SettingsDialog(s);
-        _ = w.Dialog(d);
-        d.Send = _ => Task.FromResult(new Response { State = s });
+        var pt = language == "pt";
+        s.Settings.CopyBetween = [new() { Name = "Work", Accounts = ["ann@work.example", "bob@work.example"] }, new() { Name = "Bank", Accounts = ["@bank.example"], Off = true }];
+        var d = new AccountsDialog(s);
+        var ended = w.Dialog(d);
+        d.Send = r =>
+        {
+            if (r.Command == "settings") s.Settings = r.Settings!;
+            return Task.FromResult(new Response { State = s, Accounts = new()
+            {
+                Groups = s.Settings.CopyBetween!, May = true, Known = new() { ["ann@work.example"] = "Work", ["bob@work.example"] = "Work", ["me@home.example"] = "", ["z@bank.example"] = "Bank" },
+                Copied = [new() { At = DateTimeOffset.Now, From = "ann@work.example", To = "bob@work.example", Group = "Work", Name = "Shop checkout" }],
+            } });
+        };
         await Settle();
-        var box = Named<TextBox>(d, language == "pt" ? "Contas do Claude que compartilham conversas" : "Accounts of Claude that share conversations");
-        box.BringIntoView();
+        Shot(w, $"accounts-full-{theme}-{width}");
+        var texts = d.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
+        Assert.Contains(texts, t => t.Contains(pt ? "Em nenhum grupo, sempre pergunta: me@home.example" : "In no group, always asked: me@home.example"));
+        Assert.Contains("ann@work.example → bob@work.example", texts);
+        Assert.Equal([true, false], d.GetVisualDescendants().OfType<ToggleSwitch>().Select(t => t.IsChecked == true));
+        void Press(string name) => d.GetVisualDescendants().OfType<Button>().First(b => Avalonia.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+        d.GetVisualDescendants().OfType<ToggleSwitch>().First().IsChecked = false;
         await Settle();
-        Shot(w, $"settings-accounts-{theme}-{width}");
-        Assert.Equal("Work: ann@work.example, bob@work.example\nBank: @bank.example, @credit.example", box.Text);
-        s.Settings.CourierFolder = ""; // the one of these tests is not on the disk
-        Named<TextBox>(d, language == "pt" ? "Pasta do whatsapp-agent-courier (opcional)" : "whatsapp-agent-courier folder (optional)").Text = "";
-        box.Text += "\r\nHome: me@home.example";
-        var groups = (await d.Build()).Item1.Settings!.CopyBetween!;
-        Assert.Equal(["Work", "Bank", "Home"], groups.Select(g => g.Name));
-        Assert.Equal(["me@home.example"], groups[2].Accounts);
-        box.Text = "me@home.example";
+        Assert.True(s.Settings.CopyBetween![0].Off);
+
+        Press(pt ? "Mudar: Work" : "Change: Work");
+        Press(pt ? "Adicionar me@home.example" : "Add me@home.example");
+        Named<TextBox>(d, pt ? "Nome do grupo" : "Name of the group").Text = "Ours";
+        await Settle();
+        Shot(w, $"accounts-change-{theme}-{width}");
+        await d.Send((await d.Build()).Item1);
+        Assert.Equal(["Ours", "Bank"], s.Settings.CopyBetween!.Select(g => g.Name));
+        Assert.Equal(["ann@work.example", "bob@work.example", "me@home.example"], s.Settings.CopyBetween![0].Accounts);
+        Assert.True(s.Settings.CopyBetween![0].Off);
+
+        Press(pt ? "Remover: Bank" : "Remove: Bank");
+        await Settle();
+        Assert.Equal(["Ours"], s.Settings.CopyBetween!.Select(g => g.Name));
+        Named<TextBox>(d, pt ? "Nome do grupo" : "Name of the group").Text = "";
         await Assert.ThrowsAsync<ArgumentException>(d.Build);
+        Assert.False(ended.IsCompleted);
         d.Done("");
     }, width, height);
 
