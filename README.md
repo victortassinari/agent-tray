@@ -75,6 +75,9 @@ agents and settings stay.
 | control a server without a screen | Computers | `atray connect <SSH name>` |
 | choose the default model of a CLI | Settings | `atray settings model <cli> <model>` |
 
+`atray help <command>` says all about one of them, with examples and how not to waste tokens. `atray skill install` teaches the same to the CLIs of your computer: it puts a [skill](skill/SKILL.md) where
+Claude Code, Codex, opencode, Grok, Qwen Code and Antigravity look for one, and each new version keeps it up to date, unless you changed it.
+
 `atray help` lists the rest, and `--json` makes the answers easy to read for a program or an agent.
 
 More: [web panel and servers](docs/web-panel.md), [agents](docs/creating-agents.md), [an agent that leads others](docs/orchestrating.md), [WhatsApp and Telegram](docs/whatsapp.md), [how it works on each system](docs/reference.md).

@@ -1,3 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup><InternalsVisibleTo Include="AgentTray.Tests" /><InternalsVisibleTo Include="atray" /><InternalsVisibleTo Include="AgentTray.Window" /><InternalsVisibleTo Include="AgentTray.Window.Tests" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="..\..\skill\SKILL.md" LogicalName="SKILL.md" /></ItemGroup>
 </Project>

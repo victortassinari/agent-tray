@@ -3,124 +3,27 @@ using System.Text;
 using System.Text.Json;
 using AgentTray.Core;
 
-const string help = """
-    atray: controls Agent Tray. Whatever the window does can be done here.
-
-    The program
-      atray start | quit                           starts it; ends it (hidden terminals are shown again)
-      atray status                                 what is open, and the accounts, computers and CLIs that can be used
-      atray settings                               shows them
-      atray settings <name> <value>                agents-folder, courier-folder, restore, restore-hidden, continue, hibernate, open-hidden, trust-folders, terminal-permission, summary, theme, language, startup
-                                               written-questions on | off: Claude Code asks where you last spoke: at the screen, or in the conversation
-                                               received on | off | <seconds>: "I got it", said to who waits in a conversation
-                                                   hibernate on | off | <minutes>: without use, a terminal is closed until someone needs it
-      atray settings approvals <account> <conversation>
-                                                   where you are asked to approve what stopped, and answer; off turns it off
-      atray settings model <cli> <model>           the model of whatever does not choose one
-      atray models [cli]                           the ones each CLI says it has
-      atray quotas [--fresh]                       what is left of each account of each CLI, and when it starts again; the one with more room comes first
-      atray stats [--by who,model] [--days 7 | --since 2027-01-31]
-                                                   the tokens of agents and terminals, and how fast each model wrote. By who, conversation, model, cli,
-                                                   account, effort, day or month, one or several together
-      atray codex-account <name> [--login | --current]
-                                                   makes an account of Codex, with the same settings and a login of its own; --login signs in to it
-                                                   --current gives this name to the one that Codex already uses
-
-    Terminals
-      atray list                                   agents and terminals, with their status
-      atray open [folder] [--cli C, or the same as the agent that opens it | --cli shell, without an agent] [--name "My project"] [--group Work] [--model opus]
-                 [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
-                 [--account <of claude-swap, or of Codex>] [--host <SSH name; the folder is there>]
-      atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
-      atray wait <task or terminal> [--timeout 90] waits, in seconds, for it to end, and prints its last answer
-      atray question <text>                        run inside a terminal: asks the owner by message, and the answer is typed there (- reads it from standard input)
-      atray result <task or terminal>              the last answer, without waiting
-      atray peek <id>                              what its screen shows now
-      atray recent                                 past conversations, to use with --resume
-      atray show | hide | close <id>               the id is in `list`
-      atray stop <id>                              ends what it is doing now, as Esc does; it stays open
-      atray attach <id>                            sees it in this terminal (Linux; Ctrl+] leaves it running)
-      atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off] [--hibernate on|off]
-      atray forget <id>                            takes it out of the list
-
-    An agent, or a CLI in a terminal, can lead others with this: `open` in the same folder, `send`, and end its turn. It is woken when the task ends or
-    stops at a question. What it opens stays in its group, and never has more permission than it has.
-
-    Agents
-      atray new-agent <name> [--new-group "Name of the WhatsApp group"] [the options of edit-agent]
-                                                   with --new-group, creates the group too, and what is written there wakes the agent
-      atray edit-agent <agent> [--name N] [--about text] [--group G] [--cli C] [--model M] [--effort E] [--permission P]
-                       [--account A] [--timeout minutes] [--daily-tokens 500000|off] [--enabled on|off] [--browser on|off] [--browser-port N] [--browser-keep-open on|off]
-                       [--conversation <courier conversation> --project <courier project>]
-                       [--service on|off] [--messages-per-day 40] [--tokens-per-day 500000] [--limit-text text]
-                                                   --service: for customers. It only talks: no files, commands or your settings
-                       [--grant [code]]            shows what its agent.json asks for beyond what you gave it, and a code; with the code, grants that
-      atray agent <agent>                          its settings and folder
-      atray ask <agent> <text>                     queues a request (the text may come from standard input, with -)
-      atray stop | new <agent>                     stops what it is doing; starts another conversation
-      atray schedule                               what each agent and terminal does by itself, when, how the last one ended, and what it spent today
-      atray schedule <agent or terminal> <08:00> <daily|weekdays|mon,wed,fri> <what to do> [options]
-      atray schedule <agent or terminal> <30m> [09:00-18:00] [days] <what to do> [options]
-                                                   repeats (every-2h for hours). `me` is the agent or terminal that runs this. A closed terminal is opened
-                                                   --model M [--effort E] [--cli C]: only for this, as a small model for a simple look. See: atray models
-                                                   --check <file>: a script that runs first; when it ends with 0, no model is woken
-                                                   --daily-tokens N: after about that many it stops until tomorrow
-                                                   --conversation <alias>: where it speaks, and only when it has something to say; without it, where you approve things
-                                                   An agent or terminal may make up to 5 for itself, every 5 minutes at most, and only speaks in a conversation of its own
-      atray schedule --on | --off | --remove <id>
-      atray activity <agent>                       what it did lately
-      atray browser <agent or group:Name> [--hide|--close]  its own browser; closed, it keeps the logins
-
-    WhatsApp and Telegram (with whatsapp-agent-courier)
-      atray routes                                 every conversation, and the agent that answers it
-      atray route <account> <conversation> <agent> [--permission safe|auto|full]
-                                                   what arrives there wakes the agent; the permission may only take freedom away
-      atray route <account> <conversation> terminal:<id>
-                                                   typed in that Claude Code terminal, open or not; what it answers goes back with:
-      atray reply <message> <text>                 the message says its own id; the text may come from standard input, with -
-      atray message <message>                      all of a message that was too long to be typed in the terminal; a long text comes as a list of pieces to be joined
-      atray route <account> --others <agent>       whoever is in no other route; only an agent with --service on
-      atray route <account> <conversation or --others> --remove
-      atray messages [conversation or id] [--all]  what happened to the last messages: received, delivered, read, answered or dropped, and why
-
-    The web panel: everything of here, and the terminals themselves, in a browser
-      atray web [--no-open]                        starts it, and prints its address with a code that is good for one sign-in, for ten minutes
-      atray web on | off                           on: it starts together with Agent Tray
-      atray web devices                            the browsers that signed in
-      atray web revoke <id | all>                  takes a browser away
-      atray web port <number>                      it listens only on this computer, always
-      atray web allow | refuse <name>              the name that a proxy of yours, as Tailscale, gives to this computer
-      atray connect <SSH name>                     opens the panel of another computer, by SSH, until Ctrl+C
-      atray connect <SSH name> --setup             leaves that computer ready: key, installation and the rest
-
-    Groups
-      atray groups
-      atray group <name> [--rename N] [--color #1A73E8] [--folder F]... [--browser on|off] [--browser-keep-open on|off] [--remove]
-      atray walls                                  what agents and terminals may do with each other. Without any, whatever their permission lets them
-      atray wall <of whom> [--from others] --allow see,talk,watch,meddle | all | none | default
-                                                   of whom: a group, an agent, a terminal, or no-group. from: others (those of other groups), self (the group
-                                                   with itself), or a group, an agent, a terminal. What is said of an agent or a terminal counts before its group
-                                                   see: it is in the list. talk: send and ask. watch: peek, result, agent, messages and stats. meddle: open, stop,
-                                                   close, edit and schedule for it. It only takes away, and only you change it
-      atray reach <pid>...                         for other programs where agents meet: what who runs this may do with who runs those processes
-
-    --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running, 3 not finished (wait).
-    """;
-
 Console.OutputEncoding = Encoding.UTF8;
 var json = args.Contains("--json");
 args = [.. args.Where(a => a != "--json")];
-if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(help); return 0; }
+if (args.Length == 0 || args[0] is "-h" or "--help" || args is ["help"]) { Console.WriteLine(Help.All); return 0; }
+if (args[0] == "help" || Help.Wanted(args))
+{
+    var about = args[0] == "help" ? args[1] : args[0];
+    if (Help.Of(about) is not { } said) { Console.Error.WriteLine($"Unknown command: {about}. See: atray help"); return 1; }
+    Console.WriteLine(said);
+    return 0;
+}
 
 string? Option(string name) { var i = Array.IndexOf(args, name); return i < 0 ? null : i + 1 < args.Length ? args[i + 1] : throw new ArgumentException($"{name} needs a value."); }
 bool? Switch(string name) => Option(name) is { } v ? OnOff(v) : null;
-string Needs(int i) => args.Length > i && !args[i].StartsWith("--") ? args[i] : throw new ArgumentException("Something is missing. See: atray help");
+string Needs(int i) => args.Length > i && !args[i].StartsWith("--") ? args[i] : throw new ArgumentException($"Something is missing. See: atray help {args[0]}");
 // Not the code page of the console: whoever writes to a program writes UTF-8.
 // The output is taken before the console is left.
 static int Tell(nint window) { using var o = Console.OpenStandardOutput(); o.Write(Encoding.ASCII.GetBytes(window.ToString())); return 0; }
 static int PrintText(string? text) { if (text is null) return 1; using var o = Console.OpenStandardOutput(); o.Write(Encoding.UTF8.GetBytes(text)); return 0; }
 static string Input() { using var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)); return r.ReadToEnd(); }
-string Words(int from) => args.Length > from && args[from] == "-" ? Input() : args.Length > from ? string.Join(' ', args.Skip(from)) : throw new ArgumentException("Something is missing. See: atray help");
+string Words(int from) => args.Length > from && args[from] == "-" ? Input() : args.Length > from ? string.Join(' ', args.Skip(from)) : throw new ArgumentException($"Something is missing. See: atray help {args[0]}");
 static bool OnOff(string v) => v.ToLowerInvariant() switch { "on" or "true" or "yes" => true, "off" or "false" or "no" => false, _ => throw new ArgumentException($"Use on or off, not {v}.") };
 static string? Clear(string? v) => string.IsNullOrWhiteSpace(v) ? null : v;
 async Task<StateView> State() => (await Ask(new() { Command = "state" })).State!;
@@ -158,7 +61,7 @@ int Told(Response r)
 
 void Known(int from, params string[] names)
 {
-    foreach (var a in args.Skip(from).Where(a => a.StartsWith("--") && !names.Contains(a))) throw new ArgumentException($"Unknown option: {a}. See: atray help");
+    foreach (var a in args.Skip(from).Where(a => a.StartsWith("--") && !names.Contains(a))) throw new ArgumentException($"Unknown option: {a}. See: atray help {args[0]}");
 }
 
 void List(StateView s)
@@ -435,7 +338,7 @@ try
             string[] options = ["--conversation", "--model", "--effort", "--cli", "--check", "--daily-tokens"];
             var words = args.Skip(1).Where((a, i) => !options.Contains(a) && !options.Contains(args[i])).ToList();
             if (words.Count == 0) { var all = await Ask(new() { Command = "scheduled" }); return Print(all, () => Console.WriteLine(all.Text)); }
-            const string use = "Use: atray schedule <agent or terminal> <08:00 or 30m> <daily, weekdays or mon,wed,fri> <what to do>. See: atray help";
+            const string use = "Use: atray schedule <agent or terminal> <08:00 or 30m> <daily, weekdays or mon,wed,fri> <what to do>. See: atray help schedule";
             if (Agenda.Parse(words.Skip(1).ToList()) is not { Text.Length: > 0 } said || said.Days is null && Agenda.Minutes(said.At) is null) throw new ArgumentException(use);
             var hours = said.Hours is { } h ? Agenda.Hours(h) : null;
             return Print(await Ask(new()
@@ -464,11 +367,10 @@ try
             var others = args.Contains("--others");
             var words = args.Skip(2).Where((a, i) => !a.StartsWith("--") && args[i + 1] != "--permission").ToList();
             var remove = args.Contains("--remove");
-            if (words.Count != (others ? 0 : 1) + (remove ? 0 : 1)) throw new ArgumentException("Something is missing. See: atray help");
+            if (words.Count != (others ? 0 : 1) + (remove ? 0 : 1)) throw new ArgumentException($"Something is missing. See: atray help {args[0]}");
             var r = await Ask(new() { Command = "route", Route = new() { Account = Needs(1), Conversation = others ? "" : words[0], Agent = remove ? "" : words[^1], Permission = Permission(Option("--permission")) } });
             return Print(r, () => Console.WriteLine(r.Text is { } careful ? $"ok\n{careful}" : "ok"));
         }
-        case "web" when args.Contains("--help"): Console.WriteLine(help[help.IndexOf("    The web panel", StringComparison.Ordinal)..help.IndexOf("    Groups", StringComparison.Ordinal)]); return 0;
         case "web":
         {
             Known(1, "--no-open", "--passing");
@@ -499,7 +401,7 @@ try
                         if (!args.Contains("--no-open") && Desktop.Current.HasScreen && !Console.IsOutputRedirected) Desktop.Browse(link);
                     });
                 }
-                default: throw new ArgumentException($"Unknown option: {args[1]}. See: atray help");
+                default: throw new ArgumentException($"Unknown option: {args[1]}. See: atray help {args[0]}");
             }
         }
         case "connect":
@@ -526,6 +428,9 @@ try
             var s = await State();
             return Print(new() { State = s }, () => { foreach (var g in s.Settings.Groups) Console.WriteLine($"{g.Name,-20} {g.Color}  {string.Join("  ", g.Folders)}"); });
         }
+        case "skill":
+            foreach (var line in args.Length == 1 ? Skill.Where() : args[1] switch { "install" => Skill.Install(), "remove" => Skill.Remove(), _ => throw new ArgumentException("Use: atray skill, atray skill install or atray skill remove.") }) Console.WriteLine(line);
+            return 0;
         case "walls":
         {
             Known(1);
@@ -548,7 +453,7 @@ try
                 : throw new ArgumentException($"There is no group, agent or terminal called {who}.");
             var of = Who(Needs(1));
             var from = Option("--from") is not { } f || f == Walls.Others ? Walls.Others : f == "self" ? of.StartsWith(Walls.Group) ? of : throw new ArgumentException("self is for a group.") : Who(f);
-            var allow = Option("--allow") ?? throw new ArgumentException("Say what is allowed, with --allow. See: atray help");
+            var allow = Option("--allow") ?? throw new ArgumentException("Say what is allowed, with --allow. See: atray help wall");
             s.Walls ??= [];
             s.Walls.RemoveAll(w => w.Of == of && w.From == from);
             if (allow != "default") s.Walls.Add(new() { Of = of, From = from, Allow = allow switch { "all" => [.. Walls.Words], "none" or "" => [], _ => Walls.Write(Walls.Read(allow.Split(','))) } });
@@ -581,7 +486,7 @@ try
             var view = await State();
             var s = view.Settings;
             if (args.Length == 1) return Print(new() { State = view }, () => Console.WriteLine($"startup: {(view.StartsWithWindows ? "on" : "off")}\n{JsonSerializer.Serialize(s, FileJson.Default.Settings)}"));
-            var value = args.Length > 2 ? args[2] : throw new ArgumentException("Something is missing. See: atray help");
+            var value = args.Length > 2 ? args[2] : throw new ArgumentException($"Something is missing. See: atray help {args[0]}");
             string One(params string[] of) => of.Contains(value) ? value : throw new ArgumentException($"Use {string.Join(", ", of)}.");
             switch (args[1])
             {
@@ -605,7 +510,7 @@ try
                     break;
                 case "theme": s.Theme = One("system", "light", "dark"); break;
                 case "language": s.Language = One("system", "en", "pt"); break;
-                default: throw new ArgumentException($"Unknown setting: {args[1]}. See: atray help");
+                default: throw new ArgumentException($"Unknown setting: {args[1]}. See: atray help settings");
             }
             return Print(await Ask(new() { Command = "settings", Settings = s }));
         }

@@ -92,4 +92,4 @@ $s.Save()
 if (-not $NoStartup) { if (-not (Test-Path $run)) { New-Item $run | Out-Null }; Set-ItemProperty $run AgentTray "`"$exe`" --quiet" }
 $path = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($path -split ';') -notcontains $target) { [Environment]::SetEnvironmentVariable('Path', "$($path.TrimEnd(';'));$target", 'User') }
-"Agent Tray is running: look for the blue icon next to the clock. In a new terminal, 'atray help' shows the commands."
+"Agent Tray is running: look for the blue icon next to the clock. In a new terminal, 'atray help' shows the commands, and 'atray skill install' teaches them to your agents."

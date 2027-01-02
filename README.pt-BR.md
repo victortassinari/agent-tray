@@ -66,6 +66,9 @@ permita que o Agent Tray controle o Terminal: é assim que ele abre, esconde e m
 | controlar um servidor sem tela | Computadores | `atray connect <nome no SSH>` |
 | escolher o modelo padrão de um CLI | Configurações | `atray settings model <cli> <modelo>` |
 
+`atray help <comando>` explica um deles, com exemplos e como não desperdiçar tokens. `atray skill install` ensina o mesmo aos CLIs do seu computador: põe uma [skill](skill/SKILL.md) onde Claude Code, Codex,
+opencode, Grok, Qwen Code e Antigravity procuram, e cada versão nova a mantém em dia, se você não a mudou.
+
 `atray help` mostra o resto. A documentação completa está em inglês: [painel web e servidores](docs/web-panel.md), [agentes](docs/creating-agents.md), [um agente que comanda outros](docs/orchestrating.md), [WhatsApp e Telegram](docs/whatsapp.md) e
 [como funciona em cada sistema](docs/reference.md).
 
