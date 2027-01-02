@@ -152,7 +152,14 @@ public static partial class Native
     /// <summary>The same for a question with a list: an option from 1, or 0 to leave it.</summary>
     public static bool Choose(int pid, string print, int option, string cli = "claude") =>
         Attach(pid) is var (input, output) && ScreenChoice.Answer(() => Screen(output), down => Arrow(input, down), () => Press(input, '\r', 13), () => Press(input, '\x1b', 27), print, option, cli: cli,
-            key: k => _ = k switch { "Enter" => Press(input, '\r', 13), "Space" => Press(input, ' ', 32), _ => Press(input, '\0', (ushort)(k == "Up" ? 38 : k == "Down" ? 40 : 39)) });
+            key: k => _ = k switch
+            {
+                "Enter" => Press(input, '\r', 13), "Space" => Press(input, ' ', 32), "Esc" => Press(input, '\x1b', 27), "Tab" => Press(input, '\t', 9),
+                "Up" => Press(input, '\0', 38), "Down" => Press(input, '\0', 40), "Left" => Press(input, '\0', 37), "Right" => Press(input, '\0', 39),
+                "C-f" => Press(input, '\x06', 'F', 8),
+                [var c] => Press(input, c, char.ToUpperInvariant(c), char.IsAsciiLetterUpper(c) ? 16u : 0),
+                _ => false,
+            });
 
     /// <summary>Types in a CLI that is in the middle of a turn, if that is safe.</summary>
     public static Slipped Slip(int pid, string cli, string line)

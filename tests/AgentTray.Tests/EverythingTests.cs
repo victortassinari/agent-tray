@@ -141,9 +141,9 @@ public sealed class EverythingTests : IDisposable
     public void An_option_that_lasts_is_never_pressed()
     {
         var print = ScreenChoice.Read(Codex(), "codex")!.Print;
-        Assert.False(ScreenChoice.Answer(() => Codex(), _ => Assert.Fail("moved"), () => Assert.Fail("chose"), () => Assert.Fail("left"), print, 2, 1, "codex"));
+        Assert.False(ScreenChoice.Answer(() => Codex(), _ => Assert.Fail("moved"), () => Assert.Fail("chose"), () => Assert.Fail("left"), print, 2, 1, "codex", k => Assert.Fail(k)));
         var entered = false;
-        Assert.True(ScreenChoice.Answer(() => entered ? "" : Codex(), _ => Assert.Fail("moved"), () => entered = true, () => Assert.Fail("left"), print, 1, 1, "codex"));
+        Assert.True(ScreenChoice.Answer(() => entered ? "" : Codex(), _ => Assert.Fail("moved"), () => Assert.Fail("typed"), () => Assert.Fail("left"), print, 1, 1, "codex", k => entered = k == "Enter"));
     }
 
     // ---------------------------------------------------------------- from the phone
@@ -372,5 +372,67 @@ public sealed class EverythingTests : IDisposable
     {
         var r = Approvals.Careful(what);
         if (said is null) Assert.Null(r); else Assert.Contains(said, r);
+    }
+
+    private const string AgyTrust = "Do you trust the contents of this project?\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ navigate · enter confirm";
+    private const string AgySizes = "Question\n──────────────────────────────\nQuestion 2/2: Which sizes?\n> 1. [ ] Small\n  2. [ ] Large\n  3. [ ] Huge\n  4. Write-in...\n\n  ↑/↓ navigate · space toggle · enter submit all · esc skip";
+
+    [Fact]
+    public async Task The_trust_in_a_folder_is_answered_from_the_phone_and_only_by_the_owner()
+    {
+        var a = Make(AgyTrust);
+        await a.Watch([Stopped("agy")]);
+        Assert.Contains("Yes, I trust this folder", Last.Text);
+        Assert.Contains("\n/", Last.Text); // which folder, even when the screen cuts it
+        var id = Id;
+        Assert.True(a.Take(Message("1", "execute", quotes: "request " + id)));
+        await Until(() => _said.Count == 2);
+        Assert.Empty(_chosen);
+        Assert.True(a.Take(Message("1", quotes: "request " + id)));
+        await Until(() => _chosen.Count == 1);
+        Assert.Equal([1], _chosen);
+    }
+
+    [Theory, InlineData("1 3", true), InlineData("1, 3", true), InlineData("1 e 3", true), InlineData("1 9", false)]
+    public async Task More_than_one_option_goes_in_one_answer(string words, bool good)
+    {
+        var a = Make(AgySizes);
+        await a.Watch([Stopped("agy")]);
+        Assert.Contains("More than one", Last.Text);
+        Assert.True(a.Take(Message(words, quotes: "request " + Id)));
+        await Until(() => _said.Count == 2);
+        Assert.Equal(good ? [ScreenChoice.Together([1, 3])] : [], _chosen);
+        Assert.Empty(_given);
+    }
+
+    [Fact]
+    public async Task The_words_of_the_owner_go_to_any_program()
+    {
+        var a = Make(AgySizes);
+        await a.Watch([Stopped("agy")]);
+        Assert.True(a.Take(Message("all of them, please", quotes: "request " + Id)));
+        await Until(() => _given.Count == 1);
+        await Until(() => _chosen.Count == 1);
+        Assert.Equal([0], _chosen);
+    }
+
+    [Fact]
+    public async Task A_screen_that_comes_after_the_one_that_was_told_is_told_too()
+    {
+        var screen = "  Finish signing in via your browser\n\n  Press esc to cancel";
+        var a = new Approvals(_store)
+        {
+            Where = () => new() { Account = "phone", Conversation = "home" }, Grace = TimeSpan.Zero, Screen = _ => screen, Look = l => l, Calls = _ => [],
+            Send = (project, _, text, _) => { lock (_said) _said.Add((project, text)); return Task.FromResult(Handover.Sent); }, SendFile = (_, _, _, _) => Task.FromResult(Handover.Sent),
+            Reply = (_, _) => Task.CompletedTask, Press = (_, _, _) => true, Choose = (_, _, _) => true, Deliver = (_, _) => { },
+        };
+        var stopped = Stopped("codex");
+        stopped.Still = true;
+        for (var i = 0; i < 3; i++) await a.Watch([stopped]);
+        Assert.Single(_said);
+        screen = "  Signed in with your account\n\n  Press enter to continue";
+        for (var i = 0; i < 4; i++) await a.Watch([stopped]);
+        Assert.Equal(2, _said.Count);
+        Assert.Contains("Press enter to continue", Last.Text);
     }
 }

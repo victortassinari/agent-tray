@@ -109,7 +109,7 @@ public sealed partial class Hub : IDisposable
             Look = Again,
             Press = (l, print, yes) => Desktop.Current.Answer(_terminals.Find(l.TrayId ?? ""), l.Pid, print, yes),
             Choose = (l, print, option) => Desktop.Current.Choose(_terminals.Find(l.TrayId ?? ""), l.Pid, print, option, l.Cli),
-            Calls = l => l is { Cli: "claude", Remote: null, SessionId: { } id } && _answers.FileOf("claude", id, l.ConfigFolder) is { } file ? Pending.Read(file) : [],
+            Calls = l => l is { Cli: "opencode", Remote: null, SessionId: { } open } ? _answers.Running(open) : l is { Cli: "claude" or "codex" or "qwen", Remote: null, SessionId: { } id } && _answers.FileOf(l.Cli, id, l.ConfigFolder) is { } file ? Pending.Read(l.Cli, file) : [],
             Deliver = (l, m) => { if (_deliveries.Add(l.TrayId!, m)) Changed?.Invoke(); },
             SendFile = (project, file, caption, _) => new Courier(_settings.CourierFolder, _store).HandFile(project, _settings.Approvals!.Conversation, file, caption),
             Reply = async (m, text) =>
@@ -394,13 +394,23 @@ public sealed partial class Hub : IDisposable
             foreach (var (l, status, _) in _terminals.OnScreens([.. live.Where(l => l.TrayId is not null && (l.Cli != "claude" || l.Remote is not null))]))
             {
                 if (l.Seen.Length == 0) continue; // it could not be read now
-                var waiting = l.Cli == "claude" ? ScreenQuestion.Read(l.Seen) is not null || ScreenChoice.Read(l.Seen) is not null : status == "waiting";
+                var waiting = l.Cli == "claude" ? ScreenQuestion.Read(l.Seen) is not null || ScreenChoice.Read(l.Seen) is not null : status == "waiting" || Still(l);
                 if (waiting && (l.Status != "waiting" || l.StatusAt == 0)) (l.Status, l.StatusAt) = ("waiting", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 else if (!waiting && l.Status == "waiting") (l.Status, l.StatusAt) = ("idle", 0);
             }
             _nextLook = DateTime.UtcNow.AddSeconds(5);
         }
         finally { Volatile.Write(ref _looking, 0); }
+    }
+
+    private readonly Dictionary<int, (string Screen, DateTime Since)> _still = [];
+
+    /// <summary>A screen that is not known, and did not change for a minute: a hidden terminal would wait there without anyone knowing.</summary>
+    private bool Still(LiveSession l)
+    {
+        if (!ScreenState.MayWait(l.Cli, l.Seen)) { _still.Remove(l.Pid); return l.Still = false; }
+        if (!_still.TryGetValue(l.Pid, out var s) || s.Screen != l.Seen) _still[l.Pid] = s = (l.Seen, DateTime.UtcNow);
+        return l.Still = DateTime.UtcNow - s.Since > TimeSpan.FromMinutes(1);
     }
 
     private async Task Approve(List<LiveSession> live)

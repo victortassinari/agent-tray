@@ -27,7 +27,8 @@ public static partial class ScreenState
     [GeneratedRegex(@"\b(enter|esc|y|q)\b[^·|]*\bto (confirm|cancel|continue|submit|go back|close|select)\b|enter confirm", RegexOptions.IgnoreCase)] private static partial Regex Asks();
     [GeneratedRegex(@"\besc (again )?(to )?interrupt\b", RegexOptions.IgnoreCase)] private static partial Regex Interrupt();
     [GeneratedRegex(@"^\s*[─━]{10,}")] private static partial Regex Rule();
-    [GeneratedRegex(@"\([○●]\)")] private static partial Regex Radio();
+    [GeneratedRegex(@"^\s*(❯ )?\[[ ✓x]\] \d+\. ")] private static partial Regex Boxes();
+    [GeneratedRegex(@"^\s*┃.*\([○●]\) ")] private static partial Regex Radio();
     [GeneratedRegex(@"^\s*│ ❯.*│$")] private static partial Regex GrokBox();
     [GeneratedRegex(@"trust the (contents|files)", RegexOptions.IgnoreCase)] private static partial Regex Trust();
 
@@ -42,13 +43,18 @@ public static partial class ScreenState
         return cli switch
         {
             "codex" => Any(Elsewhere()) || Any(Choice()) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : Any(Interrupt()) ? "working" : Codex(end) ? "idle" : null,
-            "opencode" => end.Any(l => l.Contains("Permission required")) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : OpenCode(end),
-            "grok" => Any(Radio()) ? "waiting" : end.Any(l => l.Contains("stop]") || l.Contains("Starting session")) ? "working" : Any(GrokBox()) ? "idle" : null,
-            "qwen" => Any(AnyChoice()) ? "waiting" : Any(Spinner()) ? "working" : Boxed(end, '>') || Boxed(end, '*') ? "idle" : null,
+            "opencode" => end.Any(l => l.Contains("Permission required")) || end.TakeLast(3).Any(l => l.TrimStart().StartsWith('┃') && l.Contains("esc dismiss")) || end.TakeLast(3).Any(l => Asks().IsMatch(l)) ? "waiting" : OpenCode(end),
+            "grok" => Any(Radio()) || end.TakeLast(3).Any(l => l.Contains("Shift+x:dismiss") || l.Contains("Select ↑/↓")) ? "waiting" : end.Any(l => l.Contains("stop]") || l.Contains("Starting session")) ? "working" : Any(GrokBox()) ? "idle" : null,
+            "qwen" => Any(AnyChoice()) || Any(Boxes()) ? "waiting" : Any(Spinner()) ? "working" : Boxed(end, '>') || Boxed(end, '*') ? "idle" : null,
             "agy" => Agy(end),
             _ => null,
         };
     }
+
+    [GeneratedRegex(@"\b(?:enter|esc|press|select|choose|sign in|log ?in|continue|password|api key|code|y/n|navigate)\b|[↑↓]|^[\s│┃]*[›❯▶>] \S", RegexOptions.IgnoreCase)] private static partial Regex Cue();
+
+    /// <summary>A screen that is not known but seems to wait for a person, as a sign in of a new version: it only counts when it stays the same for a while.</summary>
+    public static bool MayWait(string cli, string screen) => cli != "claude" && Read(cli, screen) is null && screen.Split('\n').Where(l => l.Trim().Length > 0).TakeLast(24).Any(Cue().IsMatch);
 
     /// <summary>
     /// Whether an Esc ends a turn there, and does nothing else. Claude Code says by other means that it works, so for it this only leaves out a question, where Esc
@@ -128,7 +134,9 @@ public static partial class ScreenState
 
     private static string? Agy(List<string> end)
     {
-        if (!Boxed(end, '>')) return end.TakeLast(3).Any(l => l.Contains("Navigate") || Asks().IsMatch(l)) ? "waiting" : null;
+        // Above a question there may be what was asked before, between two rules, as if it was the box.
+        if (end.TakeLast(3).Any(l => l.Contains("↑/↓ navigate"))) return "waiting";
+        if (!Boxed(end, '>')) return end.TakeLast(3).Any(l => l.Contains("Navigate", StringComparison.OrdinalIgnoreCase) || Asks().IsMatch(l)) ? "waiting" : null;
         var footer = end[(end.FindLastIndex(Rule().IsMatch) + 1)..];
         return footer.Any(l => l.Contains("esc to cancel") || l.Contains("edit queued messages")) ? "working" : footer.Any(l => l.Contains("? for shortcuts")) ? "idle" : null;
     }

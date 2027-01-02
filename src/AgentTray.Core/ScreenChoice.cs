@@ -12,7 +12,7 @@ public sealed partial record ChoiceOption(string Label, string About, bool Types
     public bool Lasts { get; init; }
     /// <summary>A long option goes on in the next line.</summary>
     internal ChoiceOption Marked() => this with { Lasts = Lasting().IsMatch($"{Label} {About}") };
-    [GeneratedRegex(@"^(?:Yes, proceed|Yes, allow once|Yes, continue|Sim, permitir uma vez|No\b|N[ãa]o\b)", RegexOptions.IgnoreCase)] private static partial Regex Once();
+    [GeneratedRegex(@"^(?:Yes, proceed|Yes, allow once|Yes, continue|(?:Allow|Cancel|Decline|Deny)$|Allow once|Run the tool and continue|Sim, permitir uma vez|No\b|N[ãa]o\b)", RegexOptions.IgnoreCase)] private static partial Regex Once();
     /// <summary>For a CLI that speaks many languages: only what is known to be for one time.</summary>
     internal ChoiceOption Known() => this with { Lasts = !Once().IsMatch(Label) || Lasting().IsMatch(Label) };
 }
@@ -47,7 +47,13 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     internal static string Bare(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c != Secrets.Broken));
     internal static string PrintOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
 
-    public static ScreenChoice? Read(string screen, string cli = "claude") => cli == "claude" ? OfClaude(screen) : OfOther(cli, screen);
+    public static ScreenChoice? Read(string screen, string cli = "claude") => cli switch
+    {
+        "claude" => OfClaude(screen),
+        "opencode" => OfOpenCode(screen),
+        "grok" => OfGrok(screen) ?? (ScreenState.Read(cli, screen) is "waiting" or null ? OfList(cli, screen) : null),
+        _ => OfOther(cli, screen) ?? (ScreenState.Read(cli, screen) is "waiting" or null ? OfList(cli, screen) : null),
+    };
 
     [GeneratedRegex(@"^(\s*)› (\d+)\. (\S.*)$")] private static partial Regex Marked();
     [GeneratedRegex(@"^\s+(\d+)\. (\S.*)$")] private static partial Regex Unmarked();
@@ -56,7 +62,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     [GeneratedRegex(@"\[… .*lines?\]|\bview all\b|\blines? hidden\b|\bshow more lines\b|\bfullscreen\b", RegexOptions.IgnoreCase)] private static partial Regex Cut();
 
     /// <summary>
-    /// The list of Codex, and the one of Qwen Code. The others are left alone: opencode does not say which button is marked, and cuts a command without saying it.
+    /// What Codex and Qwen Code ask to do. Their other lists, and the ones of the other CLIs, are read elsewhere.
     /// </summary>
     private static ScreenChoice? OfOther(string cli, string screen)
     {
@@ -82,6 +88,9 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
             last = i;
         }
         if (starts.Count < 2) return null;
+        // A question of the model is not a permission.
+        if (cli == "qwen" && AsksPerson(lines)) return null;
+        if (cli == "codex" && !lines.Any(CodexAsks().IsMatch)) return null;
         var options = starts.Select((s, n) => new ChoiceOption(string.Join(' ', lines[s..(n + 1 < starts.Count ? starts[n + 1] : last + 1)].Select((l, i) => i == 0 ? One(s)!.Value.Label : l.Trim())), "", false).Known()).ToList();
         // The first one that looks like it: a command may have a line like that, and what comes before it would not be seen.
         var top = lines.FindIndex(l => (cli == "codex" ? CodexAsks() : QwenAsks()).IsMatch(l));
@@ -89,6 +98,8 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
         var body = lines[(top < 0 ? Math.Max(0, starts[0] - 20) : top)..starts[0]];
         // Only a command, or the trust in a folder, is known to be all there: a change in a file, or a tool of a server, may show only a part and not say it.
         var known = top >= 0 && (cli == "qwen" ? lines[top].StartsWith("  ? Shell ") : lines[top].StartsWith("  Do you trust") || lines[top].StartsWith("  Would you like to run") && body.Any(l => l.StartsWith("  $ ")));
+        // What the model wrote above may look like the question, and this is then another one.
+        if (top >= 0 && lines[(top + 1)..starts[0]].Any((cli == "codex" ? CodexAsks() : QwenAsks()).IsMatch)) known = false;
         var whole = known && !lines[top..].Any(Cut().IsMatch);
         var width = lines.Max(l => l.Length);
         var text = new StringBuilder();
@@ -170,6 +181,12 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     [GeneratedRegex(@"\bbypass|\blog ?in\b|\bsign in\b|\bpassword\b|\bAPI key\b|\bpaste\b", RegexOptions.IgnoreCase)] private static partial Regex Delicate();
     [GeneratedRegex(@"\bto (?:confirm|select|submit|continue|navigate|toggle|expand|cancel|exit)\b|\bPress \S+ to\b", RegexOptions.IgnoreCase)] private static partial Regex Keyed();
 
+    /// <summary>To choose how to sign in is what the owner was asked. What is secret is never typed from far.</summary>
+    [GeneratedRegex(@"\bbypass|\bpassword\b|\bsenha\b", RegexOptions.IgnoreCase)] private static partial Regex Secret();
+    [GeneratedRegex(@"\b(?:allow|permission|permitir|permiss[ãa]o|approve|aprovar|do you want|do you trust|overwrite|delete|make this edit|aplicar|apply)\b", RegexOptions.IgnoreCase)] private static partial Regex Dialog();
+    [GeneratedRegex(@"\s{4,}[│╭╰].*$")] private static partial Regex Sample();
+    [GeneratedRegex(@"\bpress enter to continue\b|\benter continue\b", RegexOptions.IgnoreCase)] private static partial Regex OnlyEnter();
+
     /// <summary>What each option presses, from 1.</summary>
     private static readonly string[] Pressed = ["Enter", "Up", "Down", "Right", "Space"];
     internal const int Opens = 4;
@@ -181,17 +198,34 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     /// </summary>
     public static ScreenChoice? Keys(string screen, string cli = "claude", bool known = false)
     {
-        if (cli != "claude" || Read(screen) is not null || ScreenQuestion.Read(screen) is not null) return null;
+        if (Read(screen, cli) is not null || cli == "claude" && ScreenQuestion.Read(screen) is not null || cli != "claude" && ScreenState.Read(cli, screen) is "idle" or "working") return null;
         var lines = screen.Split('\n').Select(l => l.TrimEnd()).ToList();
         var top = lines.FindLastIndex(l => l.StartsWith("──────────") || l.StartsWith("▔▔▔▔▔▔▔▔▔▔"));
         var body = lines[(top + 1)..].SkipWhile(l => l.Length == 0).ToList();
-        if (!body.Any(Keyed().IsMatch)) return null;
-        var text = Blank().Replace(string.Join('\n', body.Select(l => Secrets.Unmarked(l))), "\n\n").TrimEnd();
-        var marked = body.Where(l => l.TrimStart().StartsWith('❯')).ToList();
-        var seen = top >= 0 && !(known ? marked : body).Any(Unseen().IsMatch) && !body.Any(l => More().IsMatch(l));
-        var confirms = seen && marked.Count == 1 && !body.Any(l => Permission().IsMatch(l) || Delicate().IsMatch(l)) && !body.Any(l => new ChoiceOption(l, "", false).Marked().Lasts);
+        if (body.Count == 0 || cli == "claude" && !body.Any(Keyed().IsMatch)) return null;
+        var text = Blank().Replace(string.Join('\n', (cli == "claude" ? body : Joined(body)).Select(l => Secrets.Unmarked(l))), "\n\n").TrimEnd();
+        var marked = body.Select(l => cli == "claude" ? l : Sample().Replace(l, "")).Where(l => (cli == "qwen" ? l.TrimStart().TrimStart('│', ' ') : l.TrimStart()) is ['❯' or '›' or '▶' or '>', ..]).ToList();
+        var seen = (top >= 0 || cli != "claude") && !(known ? marked : body).Any(Unseen().IsMatch) && !body.Any(l => More().IsMatch(l));
+        var confirms = seen && (marked.Count == 1 || cli != "claude" && marked.Count == 0 && body.Any(OnlyEnter().IsMatch)) && !body.Any(l => Permission().IsMatch(l) || (cli == "claude" ? Delicate() : Secret()).IsMatch(l)) && !body.Any(l => new ChoiceOption(l, "", false).Marked().Lasts);
+        if (cli != "claude") confirms &= (Safe(text) || body.Any(OnlyEnter().IsMatch)) && !Dialog().IsMatch(text) && !ToDo().IsMatch(text);
         List<ChoiceOption> options = [new("Enter", "", !confirms), new("↑", "", false), new("↓", "", false), new("→", "", false), new(Texts.T("Space", "Espaço"), "", !confirms)];
         return new(text, options, true, 0, Texts.T("leave it", "sair"), PrintOf("keys\n" + text)) { Kind = ChoiceKind.Keys };
+    }
+
+    /// <summary>Without the box around it, and with each address in one piece, so that it can be opened from the phone.</summary>
+    private static List<string> Joined(List<string> body)
+    {
+        var all = new List<string>();
+        var width = 0; // of the address that goes on in the next line
+        foreach (var l in body.Select(l => l.TrimStart() is ['│' or '┃', ..] and var b ? b[1..].TrimEnd('│', ' ') : l).Where(l => l.Trim() is not (['┌' or '╭' or '└' or '╰', .., '─' or '┐' or '╮' or '┘' or '╯'])))
+        {
+            var (bare, goes) = (l.Trim(), false);
+            if (width > 0 && bare.Length > 0 && !bare.Contains(' ')) (all[^1], goes) = (all[^1] + bare, true);
+            else all.Add(l);
+            var from = l.LastIndexOf("https://", StringComparison.Ordinal);
+            width = goes ? l.Length >= width - 3 ? width : 0 : from >= 0 && !l[from..].Contains(' ') && l.Length > 50 ? l.Length : 0;
+        }
+        return all;
     }
 
     /// <summary>
@@ -200,6 +234,7 @@ public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Option
     /// </summary>
     public static bool Answer(Func<string> screen, Action<bool> arrow, Action enter, Action escape, string print, int option, int pause = 200, string cli = "claude", Action<string>? key = null)
     {
+        if (cli != "claude" && Keys(screen(), cli)?.Print != print) return key is not null && AnswerOther(cli, screen, key, print, option, pause);
         if (ServerForm.Read(screen()) is { } form && form.Print == print && option > 0) return key is not null && ServerForm.Answer(screen, key, print, option, pause);
         // Whether what was cut was shown is known by who asked.
         if (Keys(screen(), cli, true) is { } raw && raw.Print == print)
