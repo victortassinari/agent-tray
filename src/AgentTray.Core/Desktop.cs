@@ -115,17 +115,23 @@ public abstract class Desktop
     /// A program that a CLI started some time after itself and that still runs, or null. What starts along with it are its own helpers. A number of a process is
     /// used again later, so only one that is younger than its parent is its child.
     /// </summary>
-    internal static string? StartedLater(int pid, DateTime started, Dictionary<int, ProcInfo> all, Func<int, ProcDetails?> details)
+    /// <param name="ready">When the CLI says that it began. One that stops at a question before that starts its helpers only after the answer.</param>
+    internal static string? StartedLater(int pid, DateTime started, Dictionary<int, ProcInfo> all, Func<int, ProcDetails?> details, DateTime? ready = null)
     {
+        bool Own(ProcInfo c, int parent) => c.Parent == parent && c.Pid != parent && !c.Exe.StartsWith("conhost", StringComparison.OrdinalIgnoreCase);
+        var minute = TimeSpan.FromMinutes(1);
+        // With a helper of the first minute it began as always, and what came later is work.
+        var (from, until) = (started, started + minute);
+        if (ready > until && !all.Values.Any(c => Own(c, pid) && details(c.Pid) is { } d && d.Started >= started && d.Started <= until)) (from, until) = (ready.Value.AddSeconds(-5), ready.Value + minute);
         var next = new Queue<(int Pid, DateTime Started)>([(pid, started)]);
         var seen = new HashSet<int> { pid };
         while (next.TryDequeue(out var p))
-            foreach (var c in all.Values.Where(c => c.Parent == p.Pid && c.Pid != p.Pid && !c.Exe.StartsWith("conhost", StringComparison.OrdinalIgnoreCase)))
+            foreach (var c in all.Values.Where(c => Own(c, p.Pid)))
             {
                 if (!seen.Add(c.Pid)) continue;
                 if (details(c.Pid) is not { } d) return c.Exe; // it cannot be told, so it counts
                 if (d.Started < p.Started) continue;
-                if (d.Started - started > TimeSpan.FromMinutes(1)) return c.Exe;
+                if (d.Started < from || d.Started > until) return c.Exe;
                 next.Enqueue((c.Pid, d.Started));
             }
         return null;

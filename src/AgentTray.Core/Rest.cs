@@ -110,7 +110,7 @@ public sealed partial class Hub
         return false;
     }
 
-    private static string? Later(LiveSession l) => Desktop.StartedLater(l.Pid, l.Started.ToUniversalTime(), Desktop.Current.Processes(), p => Desktop.Current.Details(p) is { } d ? d with { Started = d.Started.ToUniversalTime() } : null);
+    private static string? Later(LiveSession l) => Desktop.StartedLater(l.Pid, l.Started.ToUniversalTime(), Desktop.Current.Processes(), p => Desktop.Current.Details(p) is { } d ? d with { Started = d.Started.ToUniversalTime() } : null, l.ReadyAt > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(l.ReadyAt).UtcDateTime : null);
 
     /// <summary>Whether nobody waits for what is asked there.</summary>
     private bool Forgotten(string file, DateTime started)

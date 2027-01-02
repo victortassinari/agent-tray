@@ -131,6 +131,22 @@ public sealed class RestTests : IDisposable
         Assert.Equal("ping.exe", Later());
     }
 
+    [Fact]
+    public void Helpers_that_waited_for_the_answer_of_its_first_question_are_its_own()
+    {
+        var t = new DateTime(2026, 12, 30, 10, 0, 0, DateTimeKind.Utc);
+        var ready = t.AddMinutes(54);
+        var all = new[] { new ProcInfo(1, 0, "claude.exe"), new(2, 1, "cmd.exe"), new(3, 2, "node.exe"), new(9, 1, "conhost.exe") }.ToDictionary(p => p.Pid);
+        var started = new Dictionary<int, DateTime> { [2] = ready.AddSeconds(-1), [3] = ready.AddSeconds(9), [9] = t };
+        string? Later(DateTime? at) => Desktop.StartedLater(1, t, all, p => started.TryGetValue(p, out var s) ? new([], "", null, s) : null, at);
+        Assert.Null(Later(ready));
+        Assert.Equal("cmd.exe", Later(null));
+        all[5] = new(5, 1, "server.exe");
+        foreach (var at in new[] { ready.AddMinutes(2), ready.AddMinutes(-2) }) { started[5] = at; Assert.Equal("server.exe", Later(ready)); }
+        started[5] = t.AddSeconds(3); // it began as always, so the others came with the work
+        Assert.Equal("cmd.exe", Later(ready));
+    }
+
     // ---------------------------------------------------------------- what is left to do
 
     private static string Use(string id, string name, string input, DateTime at) => $$"""{"type":"assistant","timestamp":"{{at.ToUniversalTime():o}}","message":{"content":[{"type":"tool_use","id":"{{id}}","name":"{{name}}","input":{{input}} } ] } }""";
