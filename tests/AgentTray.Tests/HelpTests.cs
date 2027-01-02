@@ -47,6 +47,7 @@ public sealed class HelpTests : IDisposable
 
     [Theory]
     [InlineData("schedule --help", true), InlineData("walls -h", true), InlineData("web allow --help", true), InlineData("send a1b2c3 what does this do --help", false), InlineData("ask shop run it with --help", false), InlineData("list", false)]
+    [InlineData("schedule shop 30m --help", true), InlineData("schedule --remove x1 --help", true), InlineData("close a1b2c3 -h", true), InlineData("web revoke all -h", true), InlineData("send a1b2c3 --help", true), InlineData("quit --help", true)]
     public void A_text_with_help_in_it_is_still_a_text(string line, bool wanted) => Assert.Equal(wanted, Help.Wanted(line.Split(' ')));
 
     [Fact]
@@ -57,6 +58,9 @@ public sealed class HelpTests : IDisposable
         Assert.Equal(3, Skill.Install(_home).Count);
         string[] all = [At(".claude", "skills"), At(".agents", "skills"), At(".gemini", "config", "skills")];
         Assert.All(all, f => Assert.Equal(Skill.Text, File.ReadAllText(f)));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(all[2])!, ".installed-by-agent-tray"), "cut in the middle");
+        Skill.Refresh(_home);
+        Assert.DoesNotContain("changed", Skill.Where(_home)[2]);
         // One of an older version, as Agent Tray left it, and one that a person changed.
         File.WriteAllText(all[0], "older\n");
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(all[0])!, ".installed-by-agent-tray"), Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("older\n"u8)));

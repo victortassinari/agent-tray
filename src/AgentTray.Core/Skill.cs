@@ -37,7 +37,8 @@ public static class Skill
     public static List<string> Install(string? home = null) => [.. Places(home).Select(p =>
     {
         if (Now(p.Folder) is { } text && Digest(text) != Digest(Text) && !Ours(p.Folder)) return $"{p.Clis}: left as it is, because it was changed: {p.Folder}";
-        if (new DirectoryInfo(p.Folder).LinkTarget is null) Put(p.Folder);
+        if (new DirectoryInfo(p.Folder).LinkTarget is { } other) return $"{p.Clis}: left as it is, because it is a link to {other}";
+        Put(p.Folder);
         return $"{p.Clis}: {p.Folder}";
     })];
 
@@ -53,7 +54,12 @@ public static class Skill
     /// <summary>The ones that are there, and that nobody changed, become the ones of this version.</summary>
     public static void Refresh(string? home = null)
     {
-        foreach (var (_, folder) in Places(home)) if (Ours(folder) && Digest(Now(folder)!) != Digest(Text)) Put(folder);
+        foreach (var (_, folder) in Places(home))
+        {
+            if (Ours(folder) && Digest(Now(folder)!) != Digest(Text)) Put(folder);
+            // It ended between one file and the other.
+            else if (File.Exists(Path.Combine(folder, Marker)) && new DirectoryInfo(folder).LinkTarget is null && Now(folder) is { } text && Digest(text) == Digest(Text) && !Ours(folder)) Put(folder);
+        }
     }
 
     private static void Put(string folder)

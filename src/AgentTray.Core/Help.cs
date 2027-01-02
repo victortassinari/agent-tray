@@ -126,7 +126,7 @@ internal static partial class Help
             What it costs
               Each run begins by reading the instructions, skills and MCP servers of the CLI: from 28,000 to 65,000 tokens were measured for one of Haiku, even
               with nothing to say. Every 30 minutes, day and night, that is 1.3 to 3 million a day. From what saves more to what saves less:
-              1. --check: a script (.ps1, .py, .js, .sh) looks first. When it ends with 0, no model is woken and nothing is spent. With any other code, the model
+              1. --check: a script (.ps1, .py, .js; .sh on macOS and Linux) looks first. When it ends with 0, no model is woken and nothing is spent. With any other code, the model
                  wakes and reads what the script wrote. Only the owner, or an agent with full permission, gives one.
               2. Less often, and only in the hours and days that matter.
               3. --model with a small one, as haiku. See: atray models
@@ -255,7 +255,8 @@ internal static partial class Help
     }
 
     /// <summary>Whether it is the help of a command that is wanted, and not a text with these words in it.</summary>
-    public static bool Wanted(string[] args) => args.Length > 1 && (args[1] is "--help" or "-h" || args[^1] is "--help" && args[0] is not ("ask" or "send" or "reply" or "question" or "schedule" or "new-agent" or "edit-agent" or "edit" or "open"));
+    public static bool Wanted(string[] args) => args.Length > 1 && (args[1] is "--help" or "-h"
+        || args[^1] is "--help" or "-h" && (args.Length == 3 || args[0] is not ("ask" or "send" or "reply" or "question")));
 
     [GeneratedRegex(@"^ {2}atray (?<name>[a-z-]+)(?: \| (?<name>[a-z-]+))*(?= |$)")]
     private static partial Regex Begins();
