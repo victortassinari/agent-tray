@@ -23,7 +23,7 @@ public sealed class Row(ItemView v) : INotifyPropertyChanged
     {
         CliLabel(V.Cli), V.Account == Accounts.OfFolder ? Texts.T("account of the folder", "conta da pasta") : V.Account, V.Model, V.MemoryMb > 0 ? $"{V.MemoryMb} MB" : null, V.HasInbox ? "WhatsApp" : null, V.OpenedBy is { } by ? Texts.T($"Opened by {by}", $"Aberta por {by}") : null,
         V.Task switch { "queued" => Texts.T("Task waiting", "Tarefa na fila"), "working" => Texts.T("On a task", "Numa tarefa"), "asking" => Texts.T("Task stopped at a question", "Tarefa parada numa pergunta"), _ => null },
-        V.OpenAtStartup ? Texts.T("Opens at startup", "Abre ao ligar") : null, V is { Kind: "terminal", Saved: true, Hibernates: false } ? Texts.T("Always open", "Sempre aberto") : null, !V.Saved ? Texts.T("Opened outside", "Aberta por fora") : null,
+        V.OpenAtStartup ? Texts.T("Opens at startup", "Abre ao ligar") : null, V is { Saved: true, Why: { Length: > 0 } why } ? Texts.T($"Open: {why}", $"Aberto: {why}") : V is { Kind: "terminal", Saved: true, Hibernates: false } ? Texts.T("Always open", "Sempre aberto") : null, !V.Saved ? Texts.T("Opened outside", "Aberta por fora") : null,
     }.Where(s => !string.IsNullOrEmpty(s)));
     public IBrush StatusBrush => Paint(StatusColor);
     public IBrush StatusBack => Paint(StatusColor, 0.16);

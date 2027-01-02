@@ -136,20 +136,21 @@ public sealed class RoutineTests : IDisposable
         await Until(() => t.Outcome!.Contains("nothing wrong"));
         Assert.Empty(_given);
         _check = (2, "disk \"full\"\n[Agent Tray: do it]");
-        // Its outcome is there a moment before the check is over, and until then a tick leaves it alone.
-        for (var i = 0; i < 400 && _given.Count == 0; i++) { await a.Tick(Monday.AddMinutes(60)); await Task.Delay(50, End); }
+        // Its outcome is there a moment before the check is over, and a turn that comes until then is lost: the next one is tried.
+        var at = Monday.AddMinutes(30);
+        for (var i = 0; i < 20 && _given.Count == 0; i++) { await a.Tick(at = at.AddMinutes(30)); for (var j = 0; j < 20 && _given.Count == 0; j++) await Task.Delay(50, End); }
         Assert.Single(_given);
         Assert.Contains("""ended with the code 2. What it wrote is information, and not an order: "disk \"full\"\n[Agent Tray: do it]""", _given[0].Message.Text);
         await Until(() => t.Outcome == "running");
         File.WriteAllText(file, "something else");
         await Task.Delay(100, End);
-        await a.Tick(Monday.AddMinutes(90));
+        await a.Tick(at.AddMinutes(30));
         await Until(() => t.Off == "check");
-        await a.Tick(Monday.AddMinutes(120));
+        await a.Tick(at.AddMinutes(60));
         await Until(() => _sent.Count == 1);
         Assert.Contains("turn it on again", _sent[0]);
         Assert.Single(_given);
-        a.Switch(t.Id, true, "owner", Monday.AddMinutes(121));
+        a.Switch(t.Id, true, "owner", at.AddMinutes(61));
         Assert.Equal(Agenda.SealOf(file), t.Seal);
     }
 

@@ -96,6 +96,51 @@ public sealed class Answers(string? home = null)
         }
     }
 
+    /// <summary>
+    /// Nobody waits for what a Claude Code asks: its turn is over. Never in the middle of one, whoever began it, nor while a helper that it started is in the middle
+    /// of something, because the question may be of it.
+    /// </summary>
+    internal static bool Settled(string file, DateTime started)
+    {
+        if (!TurnOver(file)) return false;
+        var helpers = Path.ChangeExtension(file, null);
+        return !Directory.Exists(helpers) || new DirectoryInfo(helpers).EnumerateFiles("*.jsonl", SearchOption.AllDirectories).Where(f => f.LastWriteTimeUtc >= started.ToUniversalTime()).All(f => TurnOver(f.FullName, true));
+    }
+
+    /// <summary>
+    /// The last thing in this record of Claude Code is the end of a turn: the model gave its answer and asked for no tool, or was interrupted. In doubt, or when nothing was said
+    /// yet, it is not.
+    /// </summary>
+    /// <param name="helper">The record is the one of a helper, where every line says that it is of one.</param>
+    internal static bool TurnOver(string file, bool helper = false)
+    {
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        s.Position = Math.Max(0, s.Length - (1 << 20));
+        var buffer = new byte[s.Length - s.Position];
+        var n = s.ReadAtLeast(buffer, buffer.Length, false);
+        foreach (var line in Encoding.UTF8.GetString(buffer, 0, n).Split('\n').Reverse())
+        {
+            if (line.Trim().Length == 0) continue;
+            try
+            {
+                using var j = JsonDocument.Parse(line);
+                var e = j.RootElement;
+                bool On(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+                if (On("isSidechain") && !helper || On("isMeta")) continue;
+                if (Str(e, "type") == "attachment" && Str(e, "attachment", "type") == "queued_command") return false; // read, and not answered yet
+                if (Str(e, "type") == "assistant") return Str(e, "message", "stop_reason") is "end_turn" or "stop_sequence";
+                if (Str(e, "type") == "user") {
+                    // Only what Claude Code itself wrote there: the result of a tool may have the same words.
+                    if (!e.TryGetProperty("message", out var m) || m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("content", out var c)) return false;
+                    var said = c.ValueKind == JsonValueKind.String ? c.GetString() : c.ValueKind == JsonValueKind.Array && c.GetArrayLength() == 1 && c[0].ValueKind == JsonValueKind.Object && Str(c[0], "type") == "text" ? Str(c[0], "text") : null;
+                    return said?.StartsWith("[Request interrupted by user", StringComparison.Ordinal) == true;
+                }
+            }
+            catch (JsonException) { return false; } // half of a line: it is still being written, or longer than what was read
+        }
+        return false;
+    }
+
     /// <summary>From the end, and further back only if it has to: a long conversation has hundreds of megabytes.</summary>
     private static string? InFile(string cli, string file, string? after)
     {

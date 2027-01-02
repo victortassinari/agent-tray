@@ -40,6 +40,17 @@ public sealed class WindowTests
         Clis = ["claude", "codex", "opencode", "grok"], Accounts = ["work", "personal"], CodexAccounts = ["work", "studio"], Hosts = ["build-server"],
     };
 
+    [Fact]
+    public Task Says_why_each_terminal_is_open() => On("light", "pt", async (w, s) =>
+    {
+        foreach (var (id, why) in new[] { ("a1b2c3", "espera uma resposta sua"), ("d4e5f6", "sem uso, fecha em 12 min") }) s.Items.Single(i => i.Id == id).Why = why;
+        foreach (var row in w.GetVisualDescendants().OfType<Control>().Select(c => c.DataContext).OfType<Row>().Distinct()) row.Update(row.V);
+        await Settle();
+        Shot(w, "why-light-pt");
+        Assert.Contains(w.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("Aberto: sem uso, fecha em 12 min") == true);
+        Assert.Contains(w.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("Aberto: espera uma resposta sua") == true);
+    });
+
     private static async Task On(string theme, string language, Func<MainWindow, StateView, Task> test, double width = 1240, double height = 780) => await Session.Dispatch(async () =>
     {
         var state = State(theme, language);

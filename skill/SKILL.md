@@ -19,7 +19,10 @@ Then **end your turn**: you are woken with the answer. `atray wait <id>` is only
 
 - `atray ask <agent> "..."` is for an agent, that has its own folder and memory. `send` is for a terminal.
 - Say what to do, where, how to check it, and how short the answer must be: you pay to read it.
-- Close what you opened when it is over: `atray close <id>`.
+- **Close what you opened, in the same turn in which you have what you needed**: a terminal with `atray close <id>` (its conversation is kept, and `atray send` opens it again), your
+  browser with `atray browser <you> --close`, the one of Playwright with `browser_close`, and in the Chrome of the owner only the tabs that you opened. Never close a tab or
+  window that was already there. Before you end your turn, `atray list --why` shows what is still open.
+- Something has to stay open? Say so in your answer, and why.
 - "There is no agent called..." may mean that the owner set you apart from it. Do not look for another way: ask the owner.
 
 ## What repeats

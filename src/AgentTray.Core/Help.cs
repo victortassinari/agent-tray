@@ -32,7 +32,7 @@ internal static partial class Help
                                                    --current gives this name to the one that Codex already uses
 
     Terminals
-      atray list                                   agents and terminals, with their status
+      atray list [--why]                           agents and terminals, with their status; --why: only what is open, and why
       atray open [folder] [--cli C, or the same as the agent that opens it | --cli shell, without an agent] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
                  [--account <of claude-swap, or of Codex>] [--host <SSH name; the folder is there>]

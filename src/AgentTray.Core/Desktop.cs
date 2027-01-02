@@ -21,6 +21,8 @@ public abstract class Desktop
 
     public abstract bool IsWindow(nint h);
     public abstract bool IsWindowVisible(nint h);
+    /// <summary>The person has it in front of them. When it cannot be known, it is so.</summary>
+    public virtual bool InFront(nint h) => true;
     public abstract void Show(nint h);
     public abstract void Hide(nint h);
     /// <summary>Asks the window to close, as its close button does.</summary>
@@ -146,6 +148,7 @@ public sealed class WindowsDesktop : Desktop
     public override long BootTime() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
     public override bool IsWindow(nint h) => Native.IsWindow(h);
     public override bool IsWindowVisible(nint h) => Native.IsWindowVisible(h);
+    public override bool InFront(nint h) => Native.InFront() == h;
     public override void Show(nint h) => Native.Show(h);
     public override void Hide(nint h) => Native.Hide(h);
     public override void Close(nint h) => Native.Close(h);

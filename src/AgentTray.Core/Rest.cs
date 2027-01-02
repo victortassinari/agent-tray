@@ -35,12 +35,30 @@ public sealed partial class Hub
     private (string? Why, string Print) Needed(string id, LiveSession l)
     {
         if (_terminals.Find(id) is not (var w and not 0)) return ("it has no window of its own", "");
-        if (Desktop.Current.IsWindowVisible(w)) return ("its window is open", "");
-        if (l.SessionId is not { } session) return ("its conversation is not known", "");
+        SavedSession? saved;
+        lock (_lock) saved = _saved.FirstOrDefault(s => s.Id == id);
+        // Who opened it is not a person, so nobody left that window there to come back to it.
+        var opened = saved?.OpenedBy is not null;
+        var visible = Desktop.Current.IsWindowVisible(w);
+        if (visible && !opened) return ("its window is open", "");
+        if (visible && Desktop.Current.InFront(w)) return ("its window is in front", "");
+        // Before its first question is over, the program does not say which conversation it is in.
+        if ((l.SessionId ?? (opened ? saved!.SessionId : null)) is not { } session) return ("its conversation is not known", "");
         string print;
         if (l.Cli == "claude")
         {
-            if (!l.Ready || l.Status != "idle") return ("it is not free", "");
+            if (_answers.FileOf("claude", session, l.ConfigFolder) is { } record && visible && LastSpoke.In(record) != true) return ("its window is open", ""); // the person spoke at it
+            if (l.Status == "waiting" && opened)
+            {
+                // A question in the middle of a turn is part of the work. One that came after it, or before any, has nobody waiting for its answer.
+                var task = _deliveries.Tasks().GetValueOrDefault(id)?.State;
+                if (task is "queued" or "working" or "asking" || _answers.FileOf("claude", session, l.ConfigFolder) is not { } last) return ("it waits for you", "");
+                if (!Forgotten(last, l.Started)) return ("it waits for you", "");
+                if (_pledges.Of(l, out var known) is { } left) return (left, "");
+                if (!known && l.SessionId is not null) return ("its record cannot be read", "");
+                return Later(l) is { } runs ? ($"{runs} still runs in it", "") : (null, $"{session}|waiting|{l.StatusAt}|{Pledges.Touched(last).Ticks}");
+            }
+            if (!l.Ready || l.Status != "idle") return (l.Status == "waiting" ? "it waits for you" : "it is not free", "");
             if (l.Background) return ("something runs in the background", "");
             if (_answers.FileOf("claude", session, l.ConfigFolder) is not { } file) return ("its conversation is not on disk", "");
             if (_pledges.Of(l, out var readable) is { } pledge) return (pledge, "");
@@ -49,6 +67,7 @@ public sealed partial class Hub
         }
         else
         {
+            if (visible) return ("its window is open", "");
             var (status, background, screen) = _terminals.OnScreen(l);
             if (status != "idle") return ("it is not free", "");
             if (background) return ("something runs in the background", "");
@@ -59,20 +78,22 @@ public sealed partial class Hub
             if (l.Cli is "qwen" or "grok" && _answers.FileOf(l.Cli, session, null) is null) return ("its conversation is not on disk", "");
             print = $"{session}|{screen}";
         }
-        if (Desktop.StartedLater(l.Pid, l.Started.ToUniversalTime(), Desktop.Current.Processes(), p => Desktop.Current.Details(p) is { } d ? d with { Started = d.Started.ToUniversalTime() } : null) is { } program) return ($"{program} still runs in it", "");
+        if (Later(l) is { } program) return ($"{program} still runs in it", "");
         if (Desktop.Current.Caret(w, l.Pid) is not var (column, above, line)) return ("its cursor cannot be read", "");
         return ScreenState.Empty(l.Cli, column, above, line) ? (null, print) : ("there is something typed and not sent", "");
     }
 
     private async Task<bool> Sleep(string id, LiveSession l)
     {
+        string? asked;
         SavedSession? s;
         lock (_lock)
         {
             if (_closing || (s = _saved.FirstOrDefault(x => x.Id == id)) is null || _terminals.Find(id) is not (var w and not 0)) return false;
             // On disk before it closes: from here on, this is all that is known of its conversation.
-            (s.SessionId, s.Asleep) = (l.SessionId, true);
+            (s.SessionId, s.Asleep) = (l.SessionId ?? s.SessionId, true);
             SaveSaved();
+            asked = _approvals.Asking(l);
             Desktop.Current.Close(w);
         }
         for (var i = 0; i < 40; i++)
@@ -81,11 +102,55 @@ public sealed partial class Hub
             lock (_lock) _live = _terminals.Scan();
             if (_live.Any(x => x.TrayId == id)) continue;
             lock (_lock) _open.Sessions.RemoveAll(o => o.Id == id); // it does not come back by itself after a restart
+            if (asked is not null) _ = Task.Run(() => Lapsed(asked, s.Name));
             Changed?.Invoke();
             return true;
         }
         lock (_lock) { s.Asleep = false; SaveSaved(); }
         return false;
+    }
+
+    private static string? Later(LiveSession l) => Desktop.StartedLater(l.Pid, l.Started.ToUniversalTime(), Desktop.Current.Processes(), p => Desktop.Current.Details(p) is { } d ? d with { Started = d.Started.ToUniversalTime() } : null);
+
+    /// <summary>Whether nobody waits for what is asked there.</summary>
+    private bool Forgotten(string file, DateTime started)
+    {
+        try { return AgentTray.Core.Answers.Settled(file, started); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _store.LogOnce("the end of a turn", e); return false; }
+    }
+
+    private async Task Lapsed(string asked, string name)
+    {
+        try { await Inform(Texts.T($"The question *{asked}* expired. The work of *{name}* was over, so its terminal was closed. No option was chosen, and the conversation is kept.", $"A pergunta *{asked}* expirou. O trabalho de *{name}* já tinha acabado, então o terminal foi fechado. Nenhuma opção foi escolhida, e a conversa está guardada.")); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { _store.Log($"an expired question: {e.Message}"); }
+    }
+
+    private volatile List<string> _left = [];
+    private volatile HashSet<string> _shown = [];
+    private readonly Dictionary<(int, DateTime), DateTime> _alone = []; // since when nobody uses each one
+
+    /// <summary>Closes the browsers that the tools of the agents left open. Those of the person are not looked at.</summary>
+    private void Sweep()
+    {
+        var all = Desktop.Current.Processes();
+        var orphans = Leftovers.Orphans(all, Desktop.Current.Details, DateTime.UtcNow);
+        foreach (var gone in _alone.Keys.Except(orphans.Select(o => (o.Pid, o.Started))).ToList()) _alone.Remove(gone);
+        foreach (var o in orphans)
+        {
+            // Another program may have gone on with it, or the person may be looking at it.
+            var (titles, front) = Desktop.Current.BrowserUse(o.Argument);
+            if (titles.Length > 0 && front || Browsers.Driven(o.Port) || !_alone.TryGetValue((o.Pid, o.Started), out var since)) { _alone[(o.Pid, o.Started)] = DateTime.UtcNow; continue; }
+            if (DateTime.UtcNow - since >= Leftovers.Quiet && Leftovers.End(o.Pid, o.Started)) _store.Log($"browser {o.Pid} was left behind by a tool that ended: closed");
+        }
+        var after = TimeSpan.FromMinutes(_settings.HibernateAfter);
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".real-browser", "profiles");
+        List<string> left = [];
+        foreach (var (profile, port, pid, started) in Leftovers.Driven(all, Desktop.Current.Details, folder))
+        {
+            _browsers.Rest($"{profile}|{pid}|{started.Ticks}", $"--user-data-dir={profile}", port, after);
+            left.Add(Texts.T($"Chrome of real-browser ({Path.GetFileName(profile)})", $"Chrome do real-browser ({Path.GetFileName(profile)})") + (after > TimeSpan.Zero ? Texts.T($": closes after {(int)after.TotalMinutes} min without use", $": fecha após {(int)after.TotalMinutes} min sem uso") : ""));
+        }
+        _left = left;
     }
 
     private void Reveal(string id) { string? own; lock (_lock) own = _saved.FirstOrDefault(s => s.Id == id) is { } s ? LiveOf(s)?.TrayId : null; _terminals.Reveal(own ?? id); }
@@ -113,13 +178,15 @@ public sealed partial class Hub
                 lock (_seen) foreach (var gone in _seen.Keys.Where(p => !live.Any(l => l.Pid == p)).ToList()) _seen.Remove(gone);
                 _nextSeen = DateTime.UtcNow.AddSeconds(9);
             }
-            foreach (var (key, b) in BrowsersOf())
+            var browsers = BrowsersOf();
+            _shown = [.. browsers.Keys.Where(_browsers.IsOpen)];
+            foreach (var (key, b) in browsers)
             {
                 bool busy;
                 lock (_lock) busy = _agents.GetValueOrDefault(key)?.Working == true;
                 await _browsers.Rest(key, b, busy, TimeSpan.FromMinutes(_settings.HibernateAfter));
             }
-            if (DateTime.UtcNow >= _nextRest) { await _hibernation.Round(); _nextRest = DateTime.UtcNow.AddMinutes(1); }
+            if (DateTime.UtcNow >= _nextRest) { _nextRest = DateTime.UtcNow.AddMinutes(1); await _hibernation.Round(); Sweep(); }
         }
         catch (Exception e) { _store.Log($"survey: {e.Message}"); }
         finally { Volatile.Write(ref _seeing, 0); }

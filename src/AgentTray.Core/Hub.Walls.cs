@@ -289,9 +289,9 @@ public sealed partial class Hub
         lock (_lock) openers = _saved.DistinctBy(s => s.Id).ToDictionary(s => s.Id, s => s.OpenedBy);
         if (a.State is { } v)
         {
-            (v.Settings, v.InboxProblem) = (Seen(by), "");
+            (v.Settings, v.InboxProblem, v.Browsers) = (Seen(by), "", []);
             v.Items = [.. v.Items.Where(i => May(Of(i), Access.See))];
-            foreach (var i in v.Items.Where(i => !May(Of(i), Access.Watch))) (i.Detail, i.Task, i.Since, i.Used, i.Queued, i.MemoryMb, i.Flags, i.Omitted, i.OpenedBy) = ("", null, null, null, 0, 0, null, null, null);
+            foreach (var i in v.Items.Where(i => !May(Of(i), Access.Watch))) (i.Detail, i.Task, i.Since, i.Used, i.Queued, i.MemoryMb, i.Flags, i.Omitted, i.OpenedBy, i.Why) = ("", null, null, null, 0, 0, null, null, null, null);
             foreach (var i in v.Items.Where(i => i.OpenedBy is not null)) if (openers.GetValueOrDefault(i.Id) is { } opener && !May(opener, Access.See)) i.OpenedBy = null;
             static string Of(ItemView i) => (i.Kind == "agent" ? Walls.Agent : Walls.Terminal) + i.Id;
         }
