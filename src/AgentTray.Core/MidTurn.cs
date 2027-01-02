@@ -77,7 +77,7 @@ internal static partial class MidTurn
         // Below the box there is only the footer; a question takes the place of the box, and is all there.
         var lines = screen.Split('\n').Where(l => l.Trim().Length > 0).ToList();
         // The footer of Antigravity says "esc to cancel" when it works too, and with a long text the box is taller than what is read of the others.
-        if (cli == "agy") return lines.TakeLast(3).Any(l => l.Contains("Navigate") || Choice().IsMatch(l)) || !lines.TakeLast(4).Any(Rule().IsMatch);
+        if (cli == "agy") return lines.TakeLast(3).Any(l => l.Contains("Navigate", StringComparison.OrdinalIgnoreCase) || Choice().IsMatch(l)) || !lines.TakeLast(4).Any(Rule().IsMatch);
         return ScreenQuestion.Read(screen) is not null || lines[(lines.FindLastIndex(Rule().IsMatch) + 1)..].Any(l => Asks().IsMatch(l) || Choice().IsMatch(l));
     }
 

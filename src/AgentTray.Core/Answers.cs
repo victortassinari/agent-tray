@@ -62,6 +62,22 @@ public sealed class Answers(string? home = null)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
     }
 
+    /// <summary>What opencode has running in a conversation: what waits for a permission is there before it asks.</summary>
+    internal List<PendingCall> Running(string session)
+    {
+        var all = new List<PendingCall>();
+        if (!session.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') || !File.Exists(OpenCodeFile)) return all;
+        foreach (var row in Sqlite.Read(OpenCodeFile, $"select data from session_part where session_id = '{session}' and type = 'tool' order by time_created desc limit 40") ?? [])
+            try
+            {
+                using var j = JsonDocument.Parse(row[0]);
+                if (j.RootElement.TryGetProperty("state", out var state) && Str(state, "status") == "running" && state.TryGetProperty("input", out var input) && Str(j.RootElement, "id") is { } id)
+                    all.Add(new(Str(j.RootElement, "name") ?? "", input.Clone(), id));
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { }
+        return all;
+    }
+
     internal string? FileOf(string cli, string session, string? configFolder)
     {
         // One folder for each project, and in it the conversation.

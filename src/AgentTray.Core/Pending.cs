@@ -85,6 +85,123 @@ internal static partial class Pending
         return Only(all.Where(p => p.Tool is "Bash" or "PowerShell" && Bare(p.Say("command")) is var c && (from >= 0 ? c == shown : shown.Length >= 20 && c.EndsWith(shown))));
     }
 
+    /// <summary>The same for Codex and Qwen Code, that write what they ask to do in the record of the conversation before they ask.</summary>
+    internal static List<PendingCall> Read(string cli, string file)
+    {
+        if (cli == "claude") return Read(file);
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        s.Position = Math.Max(0, s.Length - Most);
+        using var reader = new StreamReader(s, Encoding.UTF8);
+        var open = new Dictionary<string, PendingCall>();
+        static string? Str(JsonElement e, string n) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Length < 2 || line[0] != '{') continue;
+            try
+            {
+                using var j = JsonDocument.Parse(line);
+                var e = j.RootElement;
+                if (cli == "codex")
+                {
+                    if (Str(e, "type") is "turn_context") { open.Clear(); continue; } // another turn: what was cut is over
+                    if (Str(e, "type") != "response_item" || !e.TryGetProperty("payload", out var p) || Str(p, "call_id") is not { } id || Str(p, "type") is not { } kind) continue;
+                    if (kind.EndsWith("_output")) open.Remove(id);
+                    else if (p.TryGetProperty("input", out var i) || p.TryGetProperty("arguments", out i)) open[id] = new(Str(p, "name") ?? kind, i.Clone(), id);
+                }
+                else if (cli == "qwen" && e.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.Object && m.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                {
+                    if (Str(e, "provenance") == "real_user") open.Clear();
+                    foreach (var part in parts.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object))
+                        if (part.TryGetProperty("functionCall", out var call) && Str(call, "id") is { } id) open[id] = new(Str(call, "name") ?? "", call.TryGetProperty("args", out var args) ? args.Clone() : default, id);
+                        else if (part.TryGetProperty("functionResponse", out var back) && Str(back, "id") is { } done) open.Remove(done);
+                }
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException) { /* cut in the middle, or not a text */ }
+        }
+        return [.. open.Values];
+    }
+
+    [GeneratedRegex(@"^\s*\d+\s*[+]?\s?")] private static partial Regex LineNumber();
+    [GeneratedRegex(@"\*\*\* (?:Add|Update|Delete) File: ([^\n\\]+)")] private static partial Regex Patched();
+
+    /// <summary>
+    /// All of what Codex or Qwen Code asks to do when the screen cut it: the only thing that waits, when each line that is seen is in it. Null when that is not certain.
+    /// </summary>
+    internal static (string Text, string Id)? Whole(string cli, string screen, IReadOnlyList<PendingCall> all)
+    {
+        if (cli == "opencode") return OfOpenCode(screen, all);
+        if (all is not [var one]) return null;
+        var lines = screen.Split('\n').Select(l => l.Trim()).ToList();
+        string text;
+        List<string> seen;
+        if (cli == "codex")
+        {
+            var raw = one.Input.ValueKind == JsonValueKind.String ? one.Input.GetString()! : one.Input.GetRawText();
+            if (Patched().Matches(raw).Any(m => Secrets.IsFile(m.Groups[1].Value.Trim()))) return null;
+            var at = lines.FindLastIndex(l => l.StartsWith("Would you like to ") || l.StartsWith("Do you want to ") || l.StartsWith("Allow "));
+            if (at < 0) return null;
+            var command = lines.FindIndex(at, l => l.StartsWith("$ "));
+            var to = lines.FindIndex(at, l => l.StartsWith("Destination:"));
+            if (command >= 0) seen = [lines[command][2..], .. lines.Skip(command + 1).TakeWhile(l => l.Length > 0 && !l.StartsWith("[…"))];
+            else if (to >= 0)
+            {
+                // Only the change of a file is that, and of this file.
+                var path = string.Concat(lines.Skip(to).TakeWhile(l => l.Length > 0))[12..].Trim().Replace('\\', '/');
+                var files = Patched().Matches(raw).Select(m => m.Groups[1].Value.Trim().Replace('\\', '/').TrimStart('.').TrimStart('/')).Where(f => f.Length > 0).ToList();
+                if (!raw.Contains("*** Begin Patch") || files.Count == 0 || !files.Any(f => path == f || path.EndsWith("/" + f) || path == "/" + f)) return null;
+                seen = [files[0]];
+            }
+            else return null;
+            text = $"{Secrets.Unmarked(one.Tool)}\n{Secrets.Unmarked(raw)}";
+        }
+        else
+        {
+            var at = lines.FindLastIndex(l => l.StartsWith("? ") && !l.StartsWith("? AskUser"));
+            var end = at < 0 ? -1 : lines.FindIndex(at, l => l.StartsWith("› "));
+            var hidden = at < 0 ? -1 : lines.FindIndex(at, l => l.Contains("lines hidden"));
+            if (end < 0) return null;
+            // After the lines comes a question, in the language of the person.
+            var body = lines[((hidden < 0 ? at : hidden) + 1)..end].SkipWhile(l => l.Length == 0).ToList();
+            var gap = body.FindLastIndex(l => l.EndsWith('?'));
+            seen = [.. body[..Math.Max(0, gap)].Where(l => l.Length > 0).Select(l => LineNumber().Replace(l, ""))];
+            var keeps = one.Say("file_path") is { Length: > 0 } file && Secrets.IsFile(file);
+            text = Questions.Describe(keeps ? "Write" : one.Tool, one.Input);
+            if (keeps) return null;
+        }
+        var whole = Letters(text);
+        return seen.Any(l => Letters(l).Length > 0) && seen.All(l => whole.Contains(Letters(l))) ? (text, one.Id) : null;
+    }
+
+    [GeneratedRegex(@"^\s*\d+\s+[+-]\s(.*)$")] private static partial Regex Changed();
+
+    /// <summary>opencode shows how the command begins, or which file and how the change begins. An assistant that it started has its own record: then none, or more than one, is like it.</summary>
+    private static (string Text, string Id)? OfOpenCode(string screen, IReadOnlyList<PendingCall> all)
+    {
+        var lines = screen.Split('\n').Where(l => l.TrimStart().StartsWith('┃')).Select(l => l.TrimStart()[1..].TrimEnd('▀', '█', '▄', ' ', '\r')).ToList();
+        var at = lines.FindLastIndex(l => l.Trim() == "△ Permission required");
+        var end = at < 0 ? -1 : lines.FindIndex(at, l => l.TrimStart().StartsWith("Allow once "));
+        if (end < 0) return null;
+        var body = lines[(at + 1)..end];
+        var from = body.FindIndex(l => l.TrimStart().StartsWith("$ "));
+        var like = new List<PendingCall>();
+        if (from >= 0)
+        {
+            var begins = string.Concat(body[from..].Select((l, i) => i == 0 ? l.TrimStart()[2..] : l).Select(Letters));
+            like = [.. all.Where(c => c.Tool is "shell" or "bash" && begins.Length > 0 && c.Say("command") is { } command && Letters(command).StartsWith(begins))];
+        }
+        else if (body.Find(l => l.TrimStart().StartsWith("→ Edit ")) is { } title)
+        {
+            var name = title.Trim()[7..].Replace('\\', '/');
+            name = name[(name.LastIndexOf('/') + 1)..];
+            var seen = body.Select(l => Changed().Match(l)).Where(m => m.Success).Select(m => Letters(m.Groups[1].Value)).ToList();
+            like = [.. all.Where(c => c.Tool is "edit" or "write" && (c.Say("filePath") is { Length: > 0 } f ? f : c.Say("path")) is { Length: > 0 } path && path.Replace('\\', '/') is var p && (p == name || p.EndsWith("/" + name)) && !Secrets.IsFile(p)
+                && seen.Any(l => l.Length > 0) && Letters(Questions.Describe("x", c.Input)) is var whole
+                    // A change may begin in the middle of a line, and the screen shows all of the line.
+                    && (seen.All(whole.Contains) || c.Say("newString") is { } put && Letters(put) is { Length: > 0 } letters && string.Concat(seen).Contains(letters)))];
+        }
+        return like is [var one] ? (Questions.Describe(one.Tool, one.Input), one.Id) : null;
+    }
+
     private static string Letters(string text) => string.Concat(text.Where(char.IsLetterOrDigit));
 
     /// <summary>What a list asks, in full, and which call it is: every question with every option, or the plan. What is on the screen has to be in it.</summary>

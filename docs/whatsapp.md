@@ -178,11 +178,19 @@ What asks:
 - **What an MCP server asks before it does something**, as whether an e-mail may go: it arrives with all of what would be done, taken from the record of the conversation
   when the screen cuts it, and with **Accept** and **Decline** as numbers. If there is something to choose, as "just this once", there is one Accept for each. One that is
   not only for this time stays for the computer. As everywhere here, only `owner` answers, and never with a forwarded message.
-- **Any other screen of Claude Code that waits for a key**: it arrives as it is, and each number presses one key (Enter, the arrows, Space). After each one the screen
-  comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the trust in a folder or a sign in:
+- **Any other screen that waits for a key**: it arrives as it is, and each number presses one key (Enter, the arrows, Space). After each one the screen
+  comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the trust in a folder or a sign in of Claude Code:
   then only the arrows and Esc work from there.
-- **Codex and Qwen Code terminals**, when they ask to run a command that fits the screen. For anything else they ask, from here you can only leave it.
-- **opencode, Grok and Antigravity terminals** only warn, with what the screen shows: it is not certain there which button is marked, or that nothing was cut.
+- **Codex, Qwen Code, opencode, Grok and Antigravity terminals**: the trust in a folder, the permissions, the questions of the model and how to sign in arrive with their options
+  numbered, and each answer presses the keys of that program, after reading the screen again.
+  - Where **more than one** may be chosen, send all the numbers together (`kfm7 1 3`), or write your answer. A form with several pages sends one after the other.
+  - What the screen cuts is opened with the key of the program for that, or taken from the record of the conversation (Codex, Qwen Code and opencode). If it is still not whole, from here you can
+    only refuse it or write what to do instead.
+  - Grok does not show what it would write in a file, not even on the computer: the message says so, and you decide.
+  - A list about doing something that is not known here can only be refused from the phone.
+  - **To sign in**, you choose how from the phone and get the address, and the code when there is one. On a phone choose the way with a code ("Device Code"): the other ones end in a page
+    of the computer itself. A password or a key is never typed from here.
+  - A screen that is not known, and that did not change for a minute, arrives as it is, with the keys as numbers.
 - **Terminals on another computer**, when all of it fits the screen.
 - **Claude Code agents** with permission `safe` or `auto`. Without this, whatever needs approval is refused at once; with it, the agent waits for you for up to 30
   minutes, within its own time limit. What the `auto` reviewer blocks by itself stays blocked. An agent that is only talking (`read`, or a customer service agent)

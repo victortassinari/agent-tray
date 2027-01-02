@@ -271,6 +271,7 @@ public sealed class ApprovalTests : IDisposable
         await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.False(asked.IsCompleted);
         Assert.Equal(1, a.Count);
+        for (var i = 0; authority is not null && i < 300 && !Last.Text.Contains("Only the owner"); i++) await Task.Delay(10, TestContext.Current.CancellationToken);
         if (authority is null) Assert.Equal(1, Said); else Assert.Contains("Only the owner", Last.Text);
     }
 
