@@ -158,8 +158,12 @@ public sealed class CodexAccountTests : IDisposable
             }
             async Task<string> Ask(Agent a)
             {
-                a.Ask(new() { Id = "1", Text = "who are you?", Reply = true, At = DateTimeOffset.Now });
-                for (var i = 0; i < 1500 && (a.Queued > 0 || a.Working); i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+                // The answer is written a moment after the queue is empty, and the ones from before a restart are there already.
+                int Answers() => a.Activity.Count(x => x.Kind is "out" or "error");
+                var had = Answers();
+                a.Ask(new() { Id = $"m{had}", Text = "who are you?", Reply = true, At = DateTimeOffset.Now });
+                for (var i = 0; i < 1500 && Answers() == had; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+                Assert.Equal(had + 1, Answers());
                 return a.Activity.Last(x => x.Kind is "out" or "error").Text;
             }
             var folders = new[] { "work", "home" }.Select(x => Agent.Create(_home, new() { Name = "Agent " + x, Cli = "codex", Permission = Permissions.Full, Account = x })).ToList();
