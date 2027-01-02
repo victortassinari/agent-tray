@@ -56,14 +56,14 @@ public sealed partial class Hub
                 if (!Forgotten(last, l.Started)) return ("it waits for you", "");
                 if (_pledges.Of(l, out var known) is { } left) return (left, "");
                 if (!known && l.SessionId is not null) return ("its record cannot be read", "");
-                return Later(l) is { } runs ? ($"{runs} still runs in it", "") : (null, $"{session}|waiting|{l.StatusAt}|{Pledges.Touched(last).Ticks}");
+                return Later(l) is { } runs ? ($"{runs} still runs in it", "") : (null, $"{session}|waiting|{l.StatusAt}|{Pledges.Newest(last)}");
             }
             if (!l.Ready || l.Status != "idle") return (l.Status == "waiting" ? "it waits for you" : "it is not free", "");
             if (l.Background) return ("something runs in the background", "");
             if (_answers.FileOf("claude", session, l.ConfigFolder) is not { } file) return ("its conversation is not on disk", "");
             if (_pledges.Of(l, out var readable) is { } pledge) return (pledge, "");
             if (!readable) return ("its record cannot be read", "");
-            print = $"{session}|{l.StatusAt}|{Pledges.Touched(file).Ticks}";
+            print = $"{session}|{l.StatusAt}|{Pledges.Newest(file)}";
         }
         else
         {
