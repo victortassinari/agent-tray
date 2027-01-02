@@ -12,6 +12,8 @@ public sealed class WebDevice
     public string Hash { get; set; } = "";
     public DateTimeOffset Created { get; set; }
     public DateTimeOffset Seen { get; set; }
+    /// <summary>It came by a way of SSH that lasts as long as its window, and will not come back.</summary>
+    public bool Passing { get; set; }
 }
 
 public sealed class WebView
@@ -31,9 +33,9 @@ public sealed class WebView
 internal sealed class WebAccess(Store store)
 {
     private const string Letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    internal static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(10), DeviceLasts = TimeSpan.FromDays(30);
+    internal static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(10), DeviceLasts = TimeSpan.FromDays(30), PassingLasts = TimeSpan.FromHours(12);
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, DateTimeOffset> _codes = [];
+    private readonly Dictionary<string, (DateTimeOffset Until, bool Passing)> _codes = [];
     private List<WebDevice>? _devices;
     internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
@@ -44,14 +46,14 @@ internal sealed class WebAccess(Store store)
     private void Save() => Store.Write(File, All, FileJson.Default.ListWebDevice);
 
     /// <summary>A hundred bits: it cannot be guessed in the minutes that it lasts.</summary>
-    internal string NewCode()
+    internal string NewCode(bool passing = false)
     {
         var code = RandomNumberGenerator.GetString(Letters, 20);
         lock (_lock)
         {
-            foreach (var old in _codes.Where(c => c.Value <= Now()).Select(c => c.Key).ToList()) _codes.Remove(old);
+            foreach (var old in _codes.Where(c => c.Value.Until <= Now()).Select(c => c.Key).ToList()) _codes.Remove(old);
             if (_codes.Count >= 50) _codes.Clear();
-            _codes[Hash(code)] = Now() + CodeLasts;
+            _codes[Hash(code)] = (Now() + CodeLasts, passing);
         }
         return string.Join('-', code.Chunk(5).Select(c => new string(c)));
     }
@@ -62,14 +64,17 @@ internal sealed class WebAccess(Store store)
         code = new(code.ToUpperInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
         lock (_lock)
         {
-            if (!_codes.Remove(Hash(code), out var until) || until <= Now()) return null;
+            if (!_codes.Remove(Hash(code), out var given) || given.Until <= Now()) return null;
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             name = new(name.Where(c => !char.IsControl(c)).Take(60).ToArray());
-            All.Add(new() { Id = Store.NewId(), Name = name.Length > 0 ? name : "browser", Hash = Hash(key), Created = Now(), Seen = Now() });
+            All.RemoveAll(Over);
+            All.Add(new() { Passing = given.Passing, Id = Store.NewId(), Name = name.Length > 0 ? name : "browser", Hash = Hash(key), Created = Now(), Seen = Now() });
             Save();
             return key;
         }
     }
+
+    private bool Over(WebDevice d) => Now() - d.Seen > (d.Passing ? PassingLasts : DeviceLasts);
 
     internal bool Check(string key)
     {
@@ -79,7 +84,7 @@ internal sealed class WebAccess(Store store)
         {
             if (All.FirstOrDefault(d => d.Hash == hash) is not { } device) return false;
             var idle = Now() - device.Seen;
-            if (idle > DeviceLasts) { All.Remove(device); Save(); return false; }
+            if (Over(device)) { All.Remove(device); Save(); return false; }
             if (idle > TimeSpan.FromMinutes(10)) { device.Seen = Now(); Save(); }
             return true;
         }
@@ -91,7 +96,8 @@ internal sealed class WebAccess(Store store)
         lock (_lock)
         {
             var hash = Hash(which);
-            if (which == "all") _codes.Clear();
+            // A browser that is taken away may have asked for codes before.
+            _codes.Clear();
             var n = All.RemoveAll(d => which == "all" || d.Id == which || d.Hash == hash);
             if (n > 0) Save();
             return n;
@@ -101,7 +107,7 @@ internal sealed class WebAccess(Store store)
     /// <summary>Without the digests, that nobody has to see.</summary>
     internal List<WebDevice> Devices()
     {
-        lock (_lock) return [.. All.Where(d => Now() - d.Seen <= DeviceLasts).OrderByDescending(d => d.Seen).Select(d => new WebDevice { Id = d.Id, Name = d.Name, Created = d.Created, Seen = d.Seen })];
+        lock (_lock) return [.. All.Where(d => !Over(d)).OrderByDescending(d => d.Seen).Select(d => new WebDevice { Id = d.Id, Name = d.Name, Created = d.Created, Seen = d.Seen })];
     }
 }
 
@@ -113,11 +119,12 @@ internal sealed class WebProgram(Store store) : IDisposable
     private bool _wanted;
 
     internal int Port { get; private set; }
+    internal int Pid { get; private set; }
     internal bool Running => _process is { HasExited: false };
 
     private static string Exe => Path.Combine(AppContext.BaseDirectory, "AgentTray.Web" + (OperatingSystem.IsWindows() ? ".exe" : ""));
 
-    internal async Task Start(int port)
+    internal async Task Start(int port, bool only = false)
     {
         await _one.WaitAsync();
         try
@@ -125,8 +132,9 @@ internal sealed class WebProgram(Store store) : IDisposable
             _wanted = true;
             if (Running) return;
             if (!File.Exists(Exe)) throw new InvalidOperationException($"The program of the web panel is not here: {Exe}");
-            var start = new ProcessStartInfo(Exe, ["--port", port.ToString()]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, WorkingDirectory = AppContext.BaseDirectory };
+            var start = new ProcessStartInfo(Exe, ["--port", port.ToString(), .. only ? (string[])["--only"] : []]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, WorkingDirectory = AppContext.BaseDirectory };
             var p = Process.Start(start)!;
+            Pid = p.Id;
             string? said = null;
             try { said = await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)); } catch (TimeoutException) { }
             if (said?.Split(' ') is not ["listening", var at] || !int.TryParse(at, out var its))
@@ -136,27 +144,27 @@ internal sealed class WebProgram(Store store) : IDisposable
                 throw new InvalidOperationException(said is { Length: > 0 } ? said : "The web panel did not start.");
             }
             (_process, Port) = (p, its);
-            _ = Task.Run(() => Watch(p, its));
+            _ = Task.Run(() => Watch(p, its, only));
             store.Log($"web panel on 127.0.0.1:{its}");
         }
         finally { _one.Release(); }
     }
 
-    private async Task Watch(Process p, int port)
+    private async Task Watch(Process p, int port, bool only)
     {
         try { while (await p.StandardOutput.ReadLineAsync() is not null) { } } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
         try { await p.WaitForExitAsync(); } catch (InvalidOperationException) { return; }
         if (!_wanted || _process != p) return;
         store.Log("web panel: ended by itself, and starts again");
         await Task.Delay(3000);
-        try { if (_wanted) await Start(port); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { store.Log($"web panel: {e.Message}"); }
+        try { if (_wanted) await Start(port, only); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { store.Log($"web panel: {e.Message}"); }
     }
 
     internal void Stop()
     {
         _wanted = false;
         if (_process is not { } p) return;
-        _process = null;
+        (_process, Pid) = (null, 0);
         try { p.StandardInput.Close(); if (!p.WaitForExit(2000)) p.Kill(true); } catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
         p.Dispose();
     }

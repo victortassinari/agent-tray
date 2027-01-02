@@ -20,7 +20,7 @@ public sealed partial class Hub
         switch (r.Command)
         {
             case "web": return new() { Web = Panel() };
-            case "web-start": await _panel.Start(_settings.WebPort); return new() { Web = Panel(_web.NewCode()) };
+            case "web-start": await _panel.Start(_settings.WebPort, Fixed); return new() { Web = Panel(_web.NewCode(r.Flag)) };
             case "web-code": return new() { Web = Panel(_web.NewCode()) };
             case "web-login":
                 if (_web.Login(r.Text ?? "", r.Id ?? "") is { } key) { _store.Log($"web panel: a browser signed in ({Agent.Short(r.Id ?? "", 60)})"); return new() { Text = key }; }
@@ -32,11 +32,17 @@ public sealed partial class Hub
         }
     }
 
+    /// <summary>Who always comes by the same port, as a proxy does, cannot be sent to another program that took it: then it is better not to start.</summary>
+    private bool Fixed => _settings.WebPanel || _settings.WebHosts.Count > 0;
+
+    /// <summary>What opens the computer whole. It is not given to a process that is already gone, as one that an agent leaves behind to hide who it is.</summary>
+    internal static bool Opens(string command) => command is "view" or "web" or "courier" || command.StartsWith("web-") || command.StartsWith("courier-");
+
     /// <summary>After the settings changed, or at the start.</summary>
     private void FollowPanel()
     {
         if (!_settings.WebPanel) { if (_panel.Running) _panel.Stop(); return; }
-        _ = Task.Run(async () => { try { await _panel.Start(_settings.WebPort); } catch (Exception e) { _store.LogOnce("web panel", e); } });
+        _ = Task.Run(async () => { try { await _panel.Start(_settings.WebPort, Fixed); } catch (Exception e) { _store.LogOnce("web panel", e); } });
     }
 
     /// <summary>The name that a proxy gives to this computer: letters, numbers, dots and hyphens.</summary>

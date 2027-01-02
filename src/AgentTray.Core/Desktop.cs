@@ -75,8 +75,23 @@ public abstract class Desktop
     /// <summary>Opens an address in the browser that the person uses.</summary>
     public static void Browse(string address)
     {
+        string? page = null;
+        // Outside Windows everybody in the computer sees the arguments of every program. A code goes in a page that only this person reads, in a place where a browser in a box gets to.
+        if (!OperatingSystem.IsWindows() && address.Contains('#'))
+            try
+            {
+                page = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"agent-tray-{Guid.NewGuid():N}.html");
+                using (var f = new FileStream(page, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
+                    f.Write(System.Text.Encoding.UTF8.GetBytes($"<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta http-equiv=refresh content=\"0;url={System.Net.WebUtility.HtmlEncode(address)}\"><title>Agent Tray</title>"));
+                address = page;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; /* the address is on the screen */ }
         try { Process.Start(OperatingSystem.IsWindows() ? new ProcessStartInfo(address) { UseShellExecute = true } : new ProcessStartInfo(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "xdg-open", [address]) { RedirectStandardOutput = true, RedirectStandardError = true })?.Dispose(); }
         catch (System.ComponentModel.Win32Exception) { /* the address is on the screen */ }
+        if (page is null) return;
+        // Who called may be about to end: a program of the system takes the page away when the browser has read it.
+        try { Process.Start(new ProcessStartInfo("/bin/sh", ["-c", "sleep 20; rm -f \"$1\"", "sh", page]) { RedirectStandardOutput = true, RedirectStandardError = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { File.Delete(page); }
     }
     /// <summary>A terminal starts without a window, which comes with <see cref="Show"/>.</summary>
     public virtual bool OpensHidden => false;

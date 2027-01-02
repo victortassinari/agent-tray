@@ -14,3 +14,4 @@ foreach ($p in 'AgentTray', 'AgentTray.Cli', 'AgentTray.Window') {
 dotnet publish (Join-Path $root 'src\AgentTray.Web') -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -m:2 -v:q --nologo -o $Output
 if ($LASTEXITCODE) { throw 'AgentTray.Web did not build.' }
 Copy-Item (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD-PARTY-LICENSES.md') $Output
+Remove-Item (Join-Path $Output '*.pdb')

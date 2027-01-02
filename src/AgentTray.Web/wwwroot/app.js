@@ -68,13 +68,14 @@ function enter(problem) {
 function start() { fill(app, h('div.login', h('div.spin'))); follow(); }
 
 async function begin() {
-  const code = /^#code=([\w-]+)/.exec(location.hash)?.[1];
+  const [, way, code, at = ''] = /^#(code|way)=([\w-]+)(?:&at=(\/[\w\/.%-]*))?$/.exec(location.hash) || [];
   // Out of the address at once: it is not for the history.
-  if (code) history.replaceState(null, '', '/#/');
-  if (key()) { try { await ask('web'); start(); return; } catch (e) { if (key()) { start(); return; } } }
+  if (code) history.replaceState(null, '', '/#' + (at || '/'));
+  if (key() && way !== 'way') { try { await ask('web'); start(); return; } catch (e) { if (key()) { start(); return; } } }
   if (!code) { enter(); return; }
-  try { await login(code); start(); } catch (e) { enter(e.message); }
+  try { await login(code, way === 'way'); start(); } catch (e) { enter(e.message); }
 }
+events.addEventListener('fell', () => { page?.leave?.(); main = null; fill(app, h('div.login', h('div.card', h('h1', T('The way to this computer ended', 'O caminho até este computador terminou')), h('p.quiet', T('What is running there goes on. Connect again in Agent Tray, or with atray connect.', 'O que está rodando lá continua. Conecte de novo no Agent Tray, ou com atray connect.'))))); });
 addEventListener('unhandledrejection', e => { if (e.reason?.message) toast(e.reason.message); });
 theme();
 speak('system');

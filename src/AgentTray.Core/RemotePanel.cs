@@ -22,10 +22,12 @@ public sealed class RemotePanel : IDisposable
     public string Host { get; }
     public Task Ended => _tunnel.WaitForExitAsync();
 
-    private RemotePanel(string host, Process tunnel, int port, string code) => (Host, _tunnel, Address, Entrance) = (host, tunnel, $"http://127.0.0.1:{port}/", Link(port, code));
+    private RemotePanel(string host, Process tunnel, int port, string code) => (Host, _tunnel, Address, Entrance) = (host, tunnel, $"http://127.0.0.1:{port}/", Passing(port, code));
 
     /// <summary>What comes after # stays in the browser: it goes to no server and to no record.</summary>
     public static string Link(int port, string? code) => $"http://127.0.0.1:{port}/{(code is null ? "" : "#code=" + code)}";
+    /// <summary>The port of this way in will be of anybody when it ends. The page keeps the key only while it is open, and forgets it when the way falls.</summary>
+    private static string Passing(int port, string code) => $"http://127.0.0.1:{port}/#way={code}";
 
     private static string Checked(string host) => Remote.Valid(host) ? host : throw new ArgumentException($"This computer name is not valid: {host}");
 
@@ -62,7 +64,7 @@ public sealed class RemotePanel : IDisposable
 
     public static async Task<RemotePanel> Open(string host, bool asks = false)
     {
-        var (code, output, error) = await Run(asks, host, "command -v atray >/dev/null || exit 97; atray start >/dev/null 2>&1; exec atray web --json --no-open");
+        var (code, output, error) = await Run(asks, host, "command -v atray >/dev/null || exit 97; atray start >/dev/null 2>&1; exec atray web --json --no-open --passing");
         if (code == 97) throw new RemoteNotReady(Texts.T($"Agent Tray is not installed in {host}.", $"O Agent Tray não está instalado em {host}."));
         if (code == 255) throw new RemoteNotReady(Texts.T($"SSH did not get into {host}.", $"O SSH não conseguiu entrar em {host}.") + (error.Trim() is { Length: > 0 } why ? "\n" + Agent.Short(why, 400) : ""));
         Response? r = null;
@@ -70,28 +72,25 @@ public sealed class RemotePanel : IDisposable
         try { r = output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{')) is { } line ? JsonSerializer.Deserialize(line, WireJson.Default.Response) : null; } catch (JsonException) { }
         if (r is not { Ok: true, Web: { Port: > 0 and < 65536, Code: { } entrance } })
             throw new RemoteNotReady(Texts.T($"Agent Tray in {host} did not open its panel. It may be an older version.", $"O Agent Tray de {host} não abriu o painel. Pode ser uma versão antiga.") + "\n" + Agent.Short((r?.Error ?? error).Trim(), 400));
-        var port = Free(host);
-        var s = Ssh(asks, "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-L", $"127.0.0.1:{port}:127.0.0.1:{r.Web.Port}", Checked(host));
-        s.RedirectStandardError = !asks;
+        // Another person of this computer may take the port before ssh does. ssh takes it first and only then runs something there, or ends: so this word, that nobody else knows, says that it is ours.
+        var (port, word) = (Free(), Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)));
+        var s = Ssh(asks, "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-L", $"127.0.0.1:{port}:127.0.0.1:{r.Web.Port}", Checked(host), $"sh -c 'echo {word}; exec cat >/dev/null'");
+        (s.RedirectStandardInput, s.RedirectStandardOutput, s.RedirectStandardError) = (true, true, !asks);
         var tunnel = Process.Start(s)!;
         var said = asks ? Task.FromResult("") : tunnel.StandardError.ReadToEndAsync();
-        for (var i = 0; i < (asks ? 1200 : 120); i++)
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(asks ? 300 : 40));
+        try
         {
-            if (tunnel.HasExited) { var how = await said; tunnel.Dispose(); throw new RemoteNotReady(Texts.T($"The way to {host} did not open.", $"O caminho até {host} não abriu.") + "\n" + Agent.Short(how.Trim(), 400)); }
-            try { using var c = new TcpClient(); await c.ConnectAsync(IPAddress.Loopback, port); return new(host, tunnel, port, entrance); }
-            catch (SocketException) { await Task.Delay(250); }
+            while (await tunnel.StandardOutput.ReadLineAsync(limit.Token) is { } line)
+                if (line.Trim() == word) { _ = tunnel.StandardOutput.ReadToEndAsync(CancellationToken.None); return new(host, tunnel, port, entrance); }
         }
+        catch (Exception e) when (e is OperationCanceledException or IOException) { }
         End(tunnel);
-        throw new RemoteNotReady(Texts.T($"The way to {host} did not open.", $"O caminho até {host} não abriu."));
+        throw new RemoteNotReady(Texts.T($"The way to {host} did not open.", $"O caminho até {host} não abriu.") + "\n" + Agent.Short((await said).Trim(), 400));
     }
 
-    /// <summary>The same for the same computer whenever it can be: the browser keeps what it knows of an address by its port, and so it does not have to sign in each time.</summary>
-    private static int Free(string host)
-    {
-        foreach (var port in (int[])[20000 + BitConverter.ToUInt16(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(host))) % 20000, 0])
-            try { using var l = new TcpListener(IPAddress.Loopback, port) { ExclusiveAddressUse = true }; l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; } catch (SocketException) { }
-        throw new InvalidOperationException("No port is free.");
-    }
+    /// <summary>Another one each time: a port that is known beforehand can be waited for.</summary>
+    private static int Free() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }
 
     private static void End(Process p) { try { if (!p.HasExited) p.Kill(true); } catch (InvalidOperationException) { } p.Dispose(); }
     public void Dispose() => End(_tunnel);

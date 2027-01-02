@@ -41,7 +41,7 @@ else
     elif command -v zypper >/dev/null; then $sudo zypper -n install ${missing/icu/libicu}
     else echo "Missing:$missing. Install it with your package manager, and run this again."; exit 1; fi
   fi
-  tar -xzf "$from" -C "$work/new"
+  tar --no-same-owner --no-same-permissions -xzf "$from" -C "$work/new"
   new=$work/new/agent-tray; place=${XDG_DATA_HOME:-$HOME/.local/share}/agent-tray-app; bin=$place
 fi
 [ -x "$bin/atray" ] && "$bin/atray" quit >/dev/null 2>&1 && sleep 2 || true

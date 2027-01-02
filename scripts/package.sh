@@ -10,7 +10,7 @@ for p in Unix Cli Web Window; do
 done
 cp "$root/LICENSE" "$root/THIRD-PARTY-LICENSES.md" "$bin/" 2>/dev/null || true
 if [ -z "$app" ]; then
-  tar -C "$work" -czf "$out/$name.tar.gz" agent-tray
+  tar --owner=0 --group=0 --numeric-owner -C "$work" -czf "$out/$name.tar.gz" agent-tray
   echo "$out/$name.tar.gz"; exit
 fi
 mkdir -p "$app/Contents/Resources"

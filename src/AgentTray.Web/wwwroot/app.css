@@ -140,7 +140,7 @@ pre.out { margin: 0; padding: 16px; border-radius: 12px; background: var(--tint)
   main { height: auto; min-height: 0; } .page { padding: 16px 16px 32px; } .meters { grid-template-columns: 1fr 1fr; } .meters > div { padding: 12px 16px; border: 0 !important; } .item { padding: 10px 4px 10px 14px; gap: 12px; } .two { grid-template-columns: 1fr; }
   .set { flex-wrap: wrap; gap: 10px 16px; padding: 14px 16px; } .set select, .set input:not([type=checkbox]) { width: 100%; } .set > .grow { flex-basis: 60%; }
   .term, .chat { padding: 8px; gap: 6px; } .panes { grid-template: 1fr / 1fr !important; } .pane:not(.on) { display: none; } .pane { border-radius: 12px; } .pane > .screen { padding: 6px 2px 4px 6px; } .keys { display: flex; } .pane .wide { display: none; } .talk { padding: 16px 12px; }
-  .meters .big, .meters b { font-size: 18px; } .top > h1.grow { flex-basis: 100%; } .chat .head2 > .grow { min-width: 0; } .chat .head2 .tag, .chat .head2 .line { font-size: 0; gap: 0; padding-inline: 10px; }
+  .meters .v { font-size: 18px; line-height: 26px; } .top > h1.grow:not(:last-child) { flex-basis: 100%; } .top > h1.grow:nth-last-child(2) { flex-basis: 0; } .chat .head2 { flex-wrap: nowrap; } .chat .head2 > .grow { min-width: 0; } .chat .head2 .tag { display: none; }
   .typing .rail { display: none; } .hide-s { display: none; } th, td { padding: 10px 12px; } #toasts { bottom: 96px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } .spin { animation: turn 1.6s linear infinite !important; } }

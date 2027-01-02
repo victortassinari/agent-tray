@@ -91,6 +91,37 @@ public sealed class WebTests : IAsyncLifetime
         Assert.False(_access.Check(key));
     }
 
+    [Fact]
+    public void A_browser_that_came_by_a_way_that_ends_is_forgotten_the_same_day()
+    {
+        var key = _access.Login(_access.NewCode(passing: true), "window")!;
+        _now += TimeSpan.FromHours(11);
+        Assert.True(_access.Check(key));
+        _now += TimeSpan.FromHours(13);
+        Assert.Empty(_access.Devices());
+        Assert.False(_access.Check(key));
+    }
+
+    [Fact]
+    public void A_browser_that_is_taken_away_does_not_come_back_with_a_code_that_it_asked_for_before()
+    {
+        _access.Login(_access.NewCode(), "one");
+        var kept = _access.NewCode();
+        Assert.Equal(1, _access.Revoke(_access.Devices()[0].Id));
+        Assert.Null(_access.Login(kept, "again"));
+    }
+
+    [Fact]
+    public async Task What_does_not_look_like_a_code_or_a_key_does_not_get_to_the_resident()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post("/api/login", new() { Text = "1234" })).Code);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post("/api/do", new() { Command = "state" }, new string('!', 43))).Code);
+        lock (_asked) Assert.Empty(_asked);
+    }
+
+    [Theory, InlineData("view", true), InlineData("web-code", true), InlineData("courier-terminal", true), InlineData("state", false), InlineData("ask", false)]
+    public void What_opens_the_computer_needs_to_know_who_asks(string command, bool needs) => Assert.Equal(needs, Hub.Opens(command));
+
     [Theory]
     [InlineData(null, 401), InlineData("", 401), InlineData("a-key-that-was-never-given-to-anybody", 401)]
     public async Task Nothing_is_done_without_a_key(string? key, int code)

@@ -18,7 +18,7 @@ for (var last = port + 9; ; port++)
     catch (Exception e) when (e is IOException or SocketException)
     {
         await app.DisposeAsync();
-        if (port < last && port < 65535) continue;
+        if (!args.Contains("--only") && port < last && port < 65535) continue;
         Console.WriteLine(Texts.T("The port is in use by another program. Choose another one: atray web port <number>", "A porta está em uso por outro programa. Escolha outra: atray web port <número>"));
         return 1;
     }

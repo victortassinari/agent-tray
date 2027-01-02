@@ -17,6 +17,7 @@ What to know before using it:
 - What a terminal answers goes to the agent that gave it the task, and may carry instructions from a page or file that it read.
 - With approvals by message on, whoever controls your WhatsApp or Telegram can approve what your agents ask for. Hiding secrets in the requests goes by their
   usual shapes, and can miss one. A request with a hidden part, or that did not arrive whole, cannot be approved by message.
+- Whoever gets into the [web panel](docs/web-panel.md#how-it-is-protected) does what you do, `root` included. It listens only on the computer itself: reach it by SSH or a private network, and never publish it.
 - Browser profiles, conversations and history are stored on your disk without extra encryption.
 - A browser with a control port can be used by any program on the computer while it is open.
 - The programs are not signed.

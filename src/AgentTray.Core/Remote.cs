@@ -22,8 +22,8 @@ public static partial class Remote
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
-    /// <summary>The one of Windows first: the one that comes with Git may be ahead in PATH, and it does not use the keys of the Windows agent.</summary>
-    internal static string? Ssh => Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe") is var own && OperatingSystem.IsWindows() && File.Exists(own) ? own : Programs.Find("ssh");
+    /// <summary>The one of Windows first: the one that comes with Git may be ahead in PATH, and it does not use the keys of the Windows agent. AGENT_TRAY_SSH is for who uses another.</summary>
+    internal static string? Ssh => Environment.GetEnvironmentVariable("AGENT_TRAY_SSH") is { Length: > 0 } other ? other : Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe") is var own && OperatingSystem.IsWindows() && File.Exists(own) ? own : Programs.Find("ssh");
 
     private static string FileOf(Store store, string id, string extension) => store.PathOf("remote", $"{id}.{extension}");
 

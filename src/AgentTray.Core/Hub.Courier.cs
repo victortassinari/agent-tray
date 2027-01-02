@@ -25,7 +25,7 @@ internal static class CourierFiles
     private static void Write(string file, JsonObject what)
     {
         var mode = OperatingSystem.IsWindows() ? default : File.Exists(file) ? File.GetUnixFileMode(file) : UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        Store.WriteText(file, what.ToJsonString(Written) + "\n");
+        Store.WriteText(file, what.ToJsonString(Written) + "\n", mode);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(file, mode);
     }
 
@@ -169,7 +169,7 @@ public sealed partial class Courier
     internal async Task Turn(bool on)
     {
         if (!on) return;
-        File.Delete(Path.Combine(CourierFiles.Data, "stopped-by-owner"));
+        if (Directory.Exists(CourierFiles.Data)) File.Delete(Path.Combine(CourierFiles.Data, "stopped-by-owner"));
         // Any question to it makes its client start it, in the way that is right for each system.
         var r = await Run(Client("--agent", "Agent Tray", "--project", "start", "listen", "--once", "--timeout", "1"), TimeSpan.FromMinutes(1));
         if (r.Code is not (0 or 1)) throw new InvalidOperationException(Agent.Short(r.Error + r.Output, 300));

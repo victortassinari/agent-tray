@@ -13,6 +13,7 @@ Linux, or the one in `AGENT_TRAY_HOME`.
 | `messages/` | the whole text of the messages that were too long to be typed in a terminal, as `atray message <id>` prints it. They are deleted with their messages: the last hundred that are over stay |
 | `open.json` | what is open now, to bring back after a restart |
 | `agents/<id>/` | queue, conversations and history of each agent, including the text of the messages, and in `granted.json` [what you granted to it](creating-agents.md#what-you-granted) |
+| `web.json` | the browsers that signed in to the [web panel](web-panel.md): names, dates and the digests of their keys |
 | `known-agents.json` | the agents that did not have to [wait for your yes](creating-agents.md#a-folder-made-by-hand) |
 | `*.json.bak` | the version before, used by itself when a power cut breaks a file |
 | `browsers/` | browser profiles, with their logins |
@@ -188,6 +189,8 @@ typed.
 
 ## Another computer
 
+To see and control the whole Agent Tray of another computer, see [the web panel](web-panel.md). This is about one terminal.
+
 In New terminal, choose or type a computer: a name from your `~/.ssh/config`, or `user@address`. The folder and the CLI are the ones on that computer.
 It needs a key: Agent Tray never asks for, nor keeps, a password. After a restart it tries for a few minutes, in case the network or a VPN is still
 starting, and the terminals of this computer do not wait for that. An SSH terminal opened outside Agent Tray is not recognized.
@@ -198,7 +201,7 @@ starting, and the terminals of this computer do not wait for that. An SSH termin
 - **macOS.** Each terminal is a window of Terminal, driven by AppleScript. If you said no to the permission, turn it on in System Settings, Privacy &
   Security, Automation.
 - **Linux.** Each terminal lives in a private tmux, and the window is only a view of it. Without a screen, `atray attach <id>` shows it where you are,
-  and Ctrl+] leaves it running. GNOME needs the AppIndicator extension to show the icon. At login it starts from `~/.config/autostart`; on a server, from
+  and Ctrl+] leaves it running; the [web panel](web-panel.md) shows them all. GNOME needs the AppIndicator extension to show the icon. At login it starts from `~/.config/autostart`; on a server, from
   a systemd user service.
 
 ## How it is built
@@ -209,6 +212,7 @@ starting, and the terminals of this computer do not wait for that. An SSH termin
 | `src/AgentTray` | what stays running on Windows: icon and menu, on plain Win32 |
 | `src/AgentTray.Unix` | the same for macOS and Linux |
 | `src/AgentTray.Window` | the window, with [Avalonia](https://avaloniaui.net) |
+| `src/AgentTray.Web` | the [web panel](web-panel.md), with ASP.NET Core |
 | `src/AgentTray.Cli` | `atray` |
 
-The programs talk through a local pipe that only your user can open. Agent Tray itself makes no network connection.
+The programs talk through a local pipe that only your user can open. Agent Tray itself makes no connection to the network. The web panel, when it is on, listens only on the computer itself.

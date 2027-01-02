@@ -1,6 +1,6 @@
 """Live test on macOS and Linux: opens real terminals, hides and shows them, pretends that the computer restarted and checks that each terminal
 comes back to its own conversation. Usage: smoke.py <folder with the programs> <folder for the results>"""
-import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time
+import json, os, urllib.error, urllib.request, pathlib, shutil, signal, subprocess, sys, tempfile, time
 
 app, out = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 mac = sys.platform == "darwin"
@@ -50,6 +50,35 @@ def running():
 def conversations():
     r = json.loads((home / "open.json").read_text()) if (home / "open.json").exists() else {"sessions": []}
     return {s["name"]: s.get("sessionId") for s in r["sessions"]}
+
+
+def panel():
+    """The web panel of the package: it opens only with its code, and only for its own page."""
+    web = atray("web", "--no-open")["web"]
+    at = f"http://127.0.0.1:{web['port']}"
+
+    def post(path, body, key=None, origin=at):
+        q = urllib.request.Request(at + path, json.dumps(body).encode(), {"Content-Type": "application/json", "Origin": origin, **({"Authorization": f"Bearer {key}"} if key else {})})
+        try:
+            with urllib.request.urlopen(q, timeout=20) as a:
+                return a.status, json.loads(a.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    with urllib.request.urlopen(at, timeout=20) as a:
+        assert "/boot.js" in a.read().decode()
+    assert post("/api/do", {"command": "state"})[0] == 401
+    key = post("/api/login", {"command": "", "text": web["code"], "id": "smoke"})[1]["text"]
+    assert post("/api/login", {"command": "", "text": web["code"]})[0] == 401, "a code is good once"
+    assert post("/api/do", {"command": "state"}, key, "http://evil.example")[0] == 403
+    assert len(post("/api/do", {"command": "state"}, key)[1]["state"]["items"]) >= 2
+    if not mac:
+        listening = subprocess.run(["ss", "-ltnH", f"sport = :{web['port']}"], capture_output=True, text=True).stdout
+        assert "127.0.0.1" in listening and "0.0.0.0:" + str(web["port"]) not in listening and "[::]" not in listening.split()[3], listening
+        shell = atray("open", str(shop), "--name", "plain", "--cli", "shell")["id"]
+        until("a plain shell opens", lambda: shell in terminals())
+        atray("close", shell)
+    atray("web", "revoke", "all")
+    until("who was taken away does not come back", lambda: post("/api/do", {"command": "state"}, key)[0] == 401, 20)
 
 
 try:
@@ -108,6 +137,7 @@ try:
         assert any(f"--resume {conversation}" in a for a in back.values()), f"{name} did not come back to its conversation"
     time.sleep(4)
     picture("4 back")
+    panel()
     for i in ids.values():
         atray("close", i)
     try:

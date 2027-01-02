@@ -78,7 +78,12 @@ public sealed class RemoteWindow : Avalonia.Controls.Window
     {
         if (_page is null || _address != panel.Address)
         {
-            if (_page is not null) _all.Children.Remove(_page);
+            var at = "";
+            if (_page is not null)
+            {
+                try { at = _page.Source?.Fragment is ['#', '/', ..] f ? "&at=" + f[1..] : ""; } catch (InvalidOperationException) { }
+                _all.Children.Remove(_page);
+            }
             _address = panel.Address;
             try
             {
@@ -88,7 +93,7 @@ public sealed class RemoteWindow : Avalonia.Controls.Window
                 _page.NavigationStarted += (_, e) => { if (e.Request is { } to && !Inside(to)) { e.Cancel = true; Outside(to); } };
                 _page.NewWindowRequested += (_, e) => { e.Handled = true; if (e.Request is { } to) Outside(to); };
                 _all.Children.Add(_page);
-                _page.Source = new(panel.Entrance);
+                _page.Source = new(panel.Entrance + at);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {

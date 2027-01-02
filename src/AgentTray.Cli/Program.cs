@@ -446,7 +446,7 @@ try
         case "web" when args.Contains("--help"): Console.WriteLine(help[help.IndexOf("    The web panel", StringComparison.Ordinal)..help.IndexOf("    Groups", StringComparison.Ordinal)]); return 0;
         case "web":
         {
-            Known(1, "--no-open");
+            Known(1, "--no-open", "--passing");
             async Task<int> Set(Action<Settings> change) { var s = (await State()).Settings; change(s); return Print(await Ask(new() { Command = "settings", Settings = s })); }
             switch (args.ElementAtOrDefault(1))
             {
@@ -464,9 +464,9 @@ try
                         if (r.Web.Devices.Count == 0) Console.WriteLine("No browser signed in.");
                     });
                 }
-                case null or "--no-open":
+                case null or "--no-open" or "--passing":
                 {
-                    var r = await Ask(new() { Command = "web-start" });
+                    var r = await Ask(new() { Command = "web-start", Flag = args.Contains("--passing") });
                     var link = RemotePanel.Link(r.Web!.Port, r.Web.Code);
                     return Print(r, () =>
                     {

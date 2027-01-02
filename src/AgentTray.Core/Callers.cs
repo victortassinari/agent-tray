@@ -19,6 +19,8 @@ public sealed partial class Hub
     {
         // The window and the menu ask for this all the time, and it gives nothing away.
         if (r.Command is "state" or "recent" or "models" or "quotas" or "conversations") return null;
+        // The panel passes on what the person asks there, and who started Agent Tray is above it.
+        if (pid > 0 && pid == _panel.Pid) return null;
         var found = new List<Caller>();
         lock (_lock)
         {

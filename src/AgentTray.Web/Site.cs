@@ -28,7 +28,7 @@ internal static class Site
         {
             o.AddServerHeader = false;
             o.Limits.MaxRequestBodySize = MostBody;
-            o.Limits.MaxConcurrentUpgradedConnections = 200;
+            o.Limits.MaxConcurrentUpgradedConnections = 500;
             o.Listen(IPAddress.Loopback, port);
         });
         var app = builder.Build();
@@ -48,6 +48,7 @@ internal static class Site
         {
             if (!Same(c.Request)) { c.Response.StatusCode = 403; return; }
             if (path is not ("/ws" or "/ws/terminal")) { c.Response.StatusCode = 404; return; }
+            if (!door.Waits()) { c.Response.StatusCode = 503; return; }
             using var socket = await c.WebSockets.AcceptWebSocketAsync();
             using var over = CancellationTokenSource.CreateLinkedTokenSource(end, c.RequestAborted);
             try { if (path == "/ws") await live.Serve(socket, door, over.Token); else await TerminalSocket.Serve(socket, door, ask, over.Token); }
@@ -63,6 +64,8 @@ internal static class Site
             switch (path)
             {
                 case "/api/login":
+                    // What does not even look like a code does not get to the resident.
+                    if (r.Text is not { Length: >= 20 and <= 40 }) { await Say(c, 401, Texts.T("This code is not valid.", "Este código não vale.")); return; }
                     // The name is only to tell one browser from another in the list.
                     var given = await ask(new() { Command = "web-login", Text = r.Text, Id = r.Id });
                     await Say(c, given.Ok ? 200 : 401, given);
@@ -170,7 +173,7 @@ internal sealed class Door(Func<Request, Task<Response>> ask)
 
     internal async Task<bool> Opens(string key)
     {
-        if (key.Length is < 20 or > 200) return false;
+        if (key.Length != 43 || !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return false;
         var print = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         lock (_lock) if (_good.TryGetValue(print, out var at) && DateTime.UtcNow - at < Lasts) return true;
         var good = (await ask(new() { Command = "web-check", Text = key })).Ok;
@@ -181,6 +184,11 @@ internal sealed class Door(Func<Request, Task<Response>> ask)
         }
         return good;
     }
+
+    private int _waiting;
+    /// <summary>Sockets that did not say yet who they are have a place of their own, so that they do not take the one of who did.</summary>
+    internal bool Waits() { if (Interlocked.Increment(ref _waiting) <= 64) return true; Interlocked.Decrement(ref _waiting); return false; }
+    internal void Said() => Interlocked.Decrement(ref _waiting);
 
     internal void Forget() { lock (_lock) _good.Clear(); }
 }
@@ -204,14 +212,20 @@ internal static class Sockets
     /// <summary>The first message says who it is. Nothing is said, nor opened, before that.</summary>
     internal static async Task<(string Key, JsonElement Hello)?> Hello(WebSocket s, Door door, CancellationToken end)
     {
+        try { if (await First(s, door, end) is { } first) return first; } finally { door.Said(); }
+        await s.CloseAsync((WebSocketCloseStatus)4401, "sign in", CancellationToken.None);
+        return null;
+    }
+
+    private static async Task<(string Key, JsonElement Hello)?> First(WebSocket s, Door door, CancellationToken end)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(end);
-        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        limit.CancelAfter(TimeSpan.FromSeconds(5));
         if (await Next(s, new byte[4096], limit.Token) is { Type: WebSocketMessageType.Text } m)
         {
             using var j = JsonDocument.Parse(m.Bytes);
             if (j.RootElement.ValueKind == JsonValueKind.Object && j.RootElement.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String && k.GetString() is { } key && await door.Opens(key)) return (key, j.RootElement.Clone());
         }
-        await s.CloseAsync((WebSocketCloseStatus)4401, "sign in", CancellationToken.None);
         return null;
     }
 
