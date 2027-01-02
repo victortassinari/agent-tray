@@ -245,7 +245,8 @@ public sealed class RoutineTests : IDisposable
         Assert.Equal(("terminal:aaaaa1", "terminal:aaaaa1", null), (t.Agent, t.By, t.Conversation)); // it answers none: the owner hears it
         Assert.Contains("plain shell", (await hub.Handle(Make("aaaaa3", null))).Error);
         Assert.Contains("opened by an agent", (await hub.Handle(Make("aaaaa2", null, x => x.Model = "haiku"))).Error);
-        Assert.Contains("does not say that it has", (await hub.Handle(Make("aaaaa1", null, x => x.Model = "tiny"))).Error);
+        // Without the CLI here there is no list to compare with, and the name is taken as it came.
+        if (Programs.Find("claude") is not null) Assert.Contains("does not say that it has", (await hub.Handle(Make("aaaaa1", null, x => x.Model = "tiny"))).Error);
         Assert.Contains("hyphen", (await hub.Handle(Make("aaaaa1", null, x => x.Effort = "--yes"))).Error);
         Assert.Null((await hub.Handle(Make("terminal:aaaaa1", null, x => x.Model = "haiku"))).Error);
         Assert.Contains("aaaaa1", hub.OrderSchedule("").Length > 0 ? string.Join(' ', (await hub.Handle(new() { Command = "scheduled" })).Scheduled!.Select(x => x.Agent)) : "");
