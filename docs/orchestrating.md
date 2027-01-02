@@ -11,7 +11,7 @@ atray wait a1b2c3                                                      # or end 
 
 | | |
 | --- | --- |
-| `atray send <id> <text>` | a task; `-` reads it from standard input. Prints the id of the task |
+| `atray send <id> [--name "..."] <text>` | a task; `-` reads it from standard input. Prints the id of the task. `--name` changes the name of the terminal to the one of this task |
 | `atray wait <task or terminal> [--timeout 90]` | waits, in seconds, and prints the last answer. Exit code 3: not finished, or stopped at a question |
 | `atray result <task or terminal>` | the last answer, without waiting |
 | `atray peek <id>` | what its screen shows |
@@ -105,5 +105,7 @@ With `atray` you can hand work to other CLIs, each one in its own terminal, that
 - A CLI that you or a script of yours runs directly (`opencode run`, `codex exec`, `claude -p`) may wait forever for its input: close it (`< /dev/null`, or
   `stdio: ["ignore", "pipe", "pipe"]` in Node), and give it a time limit that ends its children too.
 - Two terminals in the same folder must not change the same files.
+- The name of a terminal says what it does now: the owner sees it in the list and in each question that it asks. For another task in the same one, change the name together:
+  `atray send <id> --name "Cart tests" "the task"`. When the subject is another, close it and open a new one: the old conversation only costs tokens.
 - Close what you opened when it is no longer needed: `atray close <id>`. Do not send tasks to, nor close, terminals that you did not open, unless asked.
 ```

@@ -237,7 +237,7 @@ public sealed class AnswerOrderTests : IDisposable
         screen = Copy;
         await a.Watch([Stopped(1, 6)]);
         Assert.Contains("second and last step", _said[1].Text);
-        Assert.Contains("*2* goes back", _said[1].Text);
+        Assert.Contains("*2*. Goes back", _said[1].Text);
     }
 
     [Fact]

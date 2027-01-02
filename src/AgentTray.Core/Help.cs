@@ -36,7 +36,9 @@ internal static partial class Help
       atray open [folder] [--cli C, or the same as the agent that opens it | --cli shell, without an agent] [--name "My project"] [--group Work] [--model opus]
                  [--permission safe|auto|full] [--resume <conversation>] [--hidden | --visible] [--startup] [--keep-open]
                  [--account <of claude-swap, or of Codex>] [--host <SSH name; the folder is there>]
-      atray send <id> <text>                       types a task there when it is free, and prints the id of the task (- reads it from standard input)
+      atray send <id> [--name "Task of now"] <text>
+                                                   types a task there when it is free, and prints the id of the task (- reads it from standard input)
+                                                   --name: for another task in the same terminal, so that its name says what it does now
       atray wait <task or terminal> [--timeout 90] waits, in seconds, for it to end, and prints its last answer
       atray question <text>                        run inside a terminal: asks the owner by message, and the answer is typed there (- reads it from standard input)
       atray result <task or terminal>              the last answer, without waiting
@@ -45,7 +47,7 @@ internal static partial class Help
       atray show | hide | close <id>               the id is in `list`
       atray stop <id>                              ends what it is doing now, as Esc does; it stays open
       atray attach <id>                            sees it in this terminal (Linux; Ctrl+] leaves it running)
-      atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off] [--hibernate on|off]
+      atray edit <id> [--name N] [--group G] [--model M] [--permission P] [--startup on|off] [--hibernate on|off]   (me: the terminal where you are)
       atray forget <id>                            takes it out of the list
 
     An agent, or a CLI in a terminal, can lead others with this: `open` in the same folder, `send`, and end its turn. It is woken when the task ends or

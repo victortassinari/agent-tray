@@ -4,10 +4,19 @@ namespace AgentTray.Core;
 
 /// <summary>
 /// What a question is, in plain words, for who answers it from the phone: what it asks, what each answer does, which one is advised, and the risk. It comes from rules, never from a model,
-/// and says so when it does not know. It is always beside the words of the program, never in their place, and repeats nothing of what an agent wrote but the name of a program or of a file.
+/// and says so when it does not know. It goes in the place of the words of the program, which the owner sees when they ask for them; where it knows nothing, those words are there at once.
+/// Of what an agent wrote it repeats only the names of programs, files and places.
 /// </summary>
 internal static partial class Explain
 {
+    /// <param name="Options">One line for each answer, with its number. Null when the words of who asks say it better.</param>
+    /// <param name="Known">False: the words of the program have to be there too, because these are not enough to decide.</param>
+    internal sealed record Meaning(string Asks, string? Options, string Advice, string Risk, bool Known = true)
+    {
+        public override string ToString() => (Asks.Length == 0 ? "" : Texts.T($"*It asks:* {Asks}\n", $"*O que pede:* {Asks}\n")) + (Options is null ? "" : Options + "\n")
+            + Texts.T($"*Advice:* {Advice}", $"*Recomendo:* {Advice}") + (Risk.Length == 0 ? "" : Texts.T($"\n*Risk:* {Risk}", $"\n*Risco:* {Risk}"));
+    }
+
     /// <summary>From what does less to what does more: the worst part of a command is the one that counts.</summary>
     private enum Risk { Reads, Runs, Changes, Goes, Destroys, Unknown }
 
@@ -152,20 +161,34 @@ internal static partial class Explain
             // In another folder git follows the settings of that one, and they may run programs.
             away |= key is "cd" or "set-location";
             if (away && name == "git" && its == Risk.Reads) its = Risk.Runs;
+            if (named && one == Deletes && Named(rest.Where(w => !options.Contains(w)).Select(w => Place().IsMatch(w) ? w : "")) is { } which) said += ": " + which;
+            if (named && one == Anything) said += $" ({Named(rest.Where(w => !options.Contains(w)).Take(1).Select(w => Place().IsMatch(w) ? w : "").Prepend(key))})";
+            if (named && one == Downloads && Named(rest.Where(w => w.Contains("://")).Select(w => Uri.TryCreate(w, UriKind.Absolute, out var u) && Host().IsMatch(u.Host) ? u.Host : "").Distinct()) is { } where) said += $" ({where})";
             if (!does.Contains(said)) does.Add(said);
             if (its > risk) risk = its;
         }
         if (writes) { does.Add(Texts.T("writes in a file", "grava num arquivo")); if (risk < Risk.Changes) risk = Risk.Changes; }
         if (broken && text.Split('\n').Any(l => l.Length >= 60)) { strange.Add(Texts.T("a long line that the screen broke", "uma linha longa que a tela quebrou")); inside = true; }
         var some = does.Count == 0 ? "" : string.Join("; ", does.Take(4)) + (does.Count > 4 ? Texts.T($"; and {does.Count - 4} more things", $"; e mais {does.Count - 4} coisas") : "");
+        if (some.Length > 0) some = Texts.T("It ", "Ele ") + some;
         if (strange.Count > 0 || inside)
         {
             var not = strange.Count > 0 ? Texts.T($"I do not know what {string.Join(", ", strange.Distinct().Take(3))} does", $"não sei dizer o que {string.Join(", ", strange.Distinct().Take(3))} faz")
                 : Texts.T("it is written in a way that may have other commands inside, and I cannot explain it", "está escrito de um jeito que pode ter outros comandos dentro, e não sei explicar");
-            (some, risk) = (some.Length == 0 ? not : $"{some}; {not}", risk == Risk.Destroys ? risk : Risk.Unknown);
+            (some, risk) = (some.Length == 0 ? char.ToUpperInvariant(not[0]) + not[1..] : $"{some}; {not}", risk == Risk.Destroys ? risk : Risk.Unknown);
         }
         return (some, risk, admin);
     }
+
+    /// <summary>The first names, and how many more there are. One that cannot be shown counts as one more.</summary>
+    private static string? Named(IEnumerable<string> names)
+    {
+        var all = names.ToList();
+        var good = all.Where(n => n.Length > 0).Take(3).ToList();
+        return good.Count == 0 ? null : string.Join(", ", good.Select(n => $"`{n}`")) + (all.Count > good.Count ? Texts.T($" and {all.Count - good.Count} more", $" e mais {all.Count - good.Count}") : "");
+    }
+    [GeneratedRegex(@"^[\w .@()+~/\\:*-]{1,60}$", RegexOptions.ECMAScript)] private static partial Regex Place();
+    [GeneratedRegex(@"^[a-zA-Z0-9.-]{1,60}$")] private static partial Regex Host();
 
     /// <summary>What the code of the project itself is run with. A path to another place, a setting or another file would make it run something else.</summary>
     [GeneratedRegex(@"^(?:-[qvs]|-m:\d+|-v:\w+|-j\d*|--|--(?:nologo|no-build|no-restore|release|filter|verbose|quiet|silent)|(?!-|\+|/|~|[A-Za-z]:[/\\]|\.\.(?:/|$))(?!.*(?://|/\.\./))[^=\\]*)$")] private static partial Regex Usual();
@@ -220,6 +243,7 @@ internal static partial class Explain
     [GeneratedRegex(@"^[\w .@()+-]{1,60}$")] private static partial Regex FileName();
     [GeneratedRegex(@"^(?:file_path|notebook_path): (.+)$|Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) (.+?)\??$", RegexOptions.Multiline)] private static partial Regex File();
     [GeneratedRegex(@"^(?:Write|Edit|MultiEdit|NotebookEdit|(?:Create|Overwrite|Edit|Write)(?: \w+)? (?:file|notebook))\n|Would you like to make the following edits|Apply this change\?|^\s*→ (?:Edit|Write) |^\? (?:Edit|WriteFile) |Do you want to (?:create|overwrite|make this edit to|make these edits to|edit|insert) ", RegexOptions.Multiline)] private static partial Regex Edits();
+    [GeneratedRegex(@"^url: https?://([a-zA-Z0-9.-]{1,60})(?=[/:?#\s]|$)", RegexOptions.Multiline)] private static partial Regex Site();
     [GeneratedRegex(@"^(?:Read|Grep|Glob|LS|NotebookRead|Read file|Search)\n")] private static partial Regex Reads();
     [GeneratedRegex(@"^(?:WebFetch|WebSearch|Fetch|Web Search)\n")] private static partial Regex Web();
     [GeneratedRegex(@"^mcp__(?<server>[\w-]+?)__(?<tool>[\w-]+)|MCP server “(?<server>[\w .-]+)” requests|^(?<server>[\w .-]+) - (?<tool>[\w-]+)\s?\(.*\(MCP\)", RegexOptions.Multiline)] private static partial Regex Server();
@@ -228,27 +252,23 @@ internal static partial class Explain
     [GeneratedRegex(@"(?:^|_|-)(?:delete|remove|drop|destroy|purge|trash|cancel|revoke)(?:_|-|$)|^(?:delete|remove)[A-Z]")] private static partial Regex Removes();
     [GeneratedRegex(@"(?:^|_|-)(?:send|reply|forward|publish|post|share|invite)(?:_|-|$)|^(?:send|reply|publish)[A-Z]")] private static partial Regex Speaks();
 
-    private static string Lines(string asks, string? options, string advice, string risk) => Texts.T("💡 *In plain words* (made by rules, not by a model)", "💡 *Em palavras simples* (por regras, sem modelo)")
-        + Texts.T($"\n*It asks:* {asks}", $"\n*O que pede:* {asks}") + (options is null ? "" : Texts.T($"\n*Answers:* {options}", $"\n*Respostas:* {options}"))
-        + Texts.T($"\n*Advice:* {advice}", $"\n*Recomendo:* {advice}") + Texts.T($"\n*Risk:* {risk}", $"\n*Risco:* {risk}");
-
     /// <summary>What is asked, the advice and the risk of something that an agent wants to do. Null when it is not known.</summary>
-    private static (string Asks, string Advice, string Risk)? Act(string text, bool list = false)
+    private static Meaning? Act(string text, bool list = false)
     {
         text = text.Replace("\r\n", "\n").Replace(Secrets.Broken.ToString(), "").Trim();
         var yes = Texts.T("approve, only for this time.", "aprovar, só esta vez.");
         var asked = Texts.T("approve only if it is what you asked for.", "aprovar só se for o que você pediu.");
         var unsure = Texts.T("if in doubt, deny, and ask the agent to explain it.", "na dúvida, negue e peça ao agente para explicar.");
-        (string, string, string)? Of(string asks, string advice, string risk) => Approvals.Careful(text) is null ? (asks, advice, risk)
-            : (asks, Texts.T("deny, if you did not ask to change the rules or the permissions of an agent.", "negar, se você não pediu para mudar regras ou permissões de um agente."), Texts.T("high: from then on an agent may be able to do more, or follow other rules.", "alto: dali em diante um agente pode passar a fazer mais, ou a seguir outras regras."));
+        Meaning Of(string asks, string advice, string risk) => Approvals.Careful(text) is null ? new(asks, null, advice, risk)
+            : new(asks, null, Texts.T("deny, if you did not ask to change the rules or the permissions of an agent.", "negar, se você não pediu para mudar regras ou permissões de um agente."), Texts.T("high: from then on an agent may be able to do more, or follow other rules.", "alto: dali em diante um agente pode passar a fazer mais, ou a seguir outras regras."));
         if (CommandIn(text, list) is var (command, broken) && Command(command, broken) is var (does, risk, admin))
         {
-            var asks = Texts.T("to run a command on the computer. ", "rodar um comando no computador. ") + (admin ? Texts.T("As administrator. ", "Como administrador. ") : "") + Texts.T("It ", "Ele ") + does + ".";
+            var asks = Texts.T("to run a command on the computer. ", "rodar um comando no computador. ") + (admin ? Texts.T("As administrator. ", "Como administrador. ") : "") + does + ".";
             if (admin && risk < Risk.Destroys) return Of(asks, asked, Texts.T("high: as administrator it may change anything in the system.", "alto: como administrador, pode mudar qualquer coisa no sistema."));
-            if (broken && risk <= Risk.Runs) return (asks, asked, Texts.T("it seems low, but I read it from the screen, that breaks and joins lines. Check it above.", "parece baixo, mas eu li da tela, que quebra e junta linhas. Confira acima."));
+            if (broken && risk <= Risk.Runs) return new(asks, null, asked, Texts.T("it seems low, but I read it from the screen, that breaks and joins lines. To be sure, ask for the original.", "parece baixo, mas eu li da tela, que quebra e junta linhas. Para ter certeza, peça o original."));
             return risk switch
             {
-                Risk.Reads => (asks, yes, Texts.T("low: it only looks, but the agent reads what it finds.", "baixo: só olha, mas o agente lê o que encontrar.")),
+                Risk.Reads => new(asks, null, yes, Texts.T("low: it only looks, but the agent reads what it finds.", "baixo: só olha, mas o agente lê o que encontrar.")),
                 Risk.Runs => Of(asks, Texts.T("approve, if the project is yours or you trust it.", "aprovar, se o projeto é seu ou de confiança."), Texts.T("medium: it does what the code of the project says.", "médio: faz o que o código do projeto mandar.")),
                 Risk.Changes => Of(asks, asked, Texts.T("medium: it changes files of the computer.", "médio: muda arquivos do computador.")),
                 Risk.Goes => Of(asks, asked, Texts.T("medium to high: it talks to the outside. What is sent or published may not be undone, and what comes may not be trusted.", "médio a alto: fala com o lado de fora. O que é enviado ou publicado pode não ter volta, e o que chega pode não ser confiável.")),
@@ -263,40 +283,48 @@ internal static partial class Explain
         if (Server().Match(top) is { Success: true } s)
         {
             var (server, tool) = (Agent.Short(Secrets.Hide(Approvals.Clean(s.Groups["server"].Value)), 40), s.Groups["tool"].Success ? s.Groups["tool"].Value : "");
-            if (!named) server = Texts.T("of the text above", "do texto acima");
+            if (!named) server = Texts.T("that the original names", "que o original cita");
             var asks = tool.Length > 0 && named ? Texts.T($"to use the tool `{Agent.Short(tool, 50)}` of the service *{server}*.", $"usar a ferramenta `{Agent.Short(tool, 50)}` do serviço *{server}*.") : Texts.T($"the service *{server}* wants your yes for what is written above.", $"o serviço *{server}* quer o seu sim para o que está escrito acima.");
             if (Removes().IsMatch(tool)) return Of(asks, Texts.T("deny, unless you asked exactly for this.", "negar, a menos que você tenha pedido exatamente isso."), Texts.T("high: by its name, it deletes or cancels something.", "alto: pelo nome, apaga ou cancela algo."));
             if (Speaks().IsMatch(tool)) return Of(asks, asked, Texts.T("high: by its name, it sends or publishes something, and that may not be undone.", "alto: pelo nome, envia ou publica algo, e isso pode não ter volta."));
+            if (tool.Length == 0) return Of(asks, asked, Texts.T("I cannot tell what it does there.", "não sei dizer o que ele faz lá.")) with { Known = false };
             if (Consults().IsMatch(tool) && !Acts().IsMatch(tool)) return Of(asks, yes, Texts.T("low, if it does what its name says: it only looks things up there.", "baixo, se fizer o que o nome diz: só consulta coisas lá."));
             return Of(asks, asked, Texts.T("I cannot tell if it only looks or also changes something there.", "não sei dizer se ela só consulta ou também muda algo lá."));
         }
-        if (Web().IsMatch(text)) return Of(Texts.T("to search or open a page of the internet.", "pesquisar ou abrir uma página da internet."), yes, Texts.T("low: the address and the search go out, and a page may have false instructions.", "baixo: o endereço e a busca saem daqui, e uma página pode ter instruções falsas."));
+        if (Web().IsMatch(text)) return Of(named && Site().Match(text) is { Success: true } site ? Texts.T($"to open a page of `{site.Groups[1].Value}`, on the internet.", $"abrir uma página de `{site.Groups[1].Value}`, na internet.") : Texts.T("to search or open a page of the internet.", "pesquisar ou abrir uma página da internet."), yes, Texts.T("low: the address and the search go out, and a page may have false instructions.", "baixo: o endereço e a busca saem daqui, e uma página pode ter instruções falsas."));
         return null;
 
-        (string, string, string)? Changing()
+        Meaning Changing()
         {
             var file = File().Matches(text) is { Count: 1 } all && all[0] is var f ? (f.Groups[1].Success ? f.Groups[1].Value : f.Groups[2].Value).Trim().Replace('\\', '/').Split('/')[^1] : "";
             file = named && FileName().IsMatch(file) ? Texts.T($"the file `{file}`", $"o arquivo `{file}`") : Texts.T("a file", "um arquivo");
-            return Of(Texts.T($"to create or change {file}, as shown above.", $"criar ou mudar {file}, como aparece acima."), asked, Texts.T("medium: the content of before is replaced. With git, it can be undone.", "médio: o conteúdo de antes é trocado. Com git, dá para desfazer."));
+            return Of(Texts.T($"to create or change {file}.", $"criar ou mudar {file}."), asked, Texts.T("medium: the content of before is replaced. With git, it can be undone.", "médio: o conteúdo de antes é trocado. Com git, dá para desfazer."));
         }
     }
 
     /// <summary>A permission, answered with yes or no.</summary>
-    /// <param name="lasting">How many yeses there are that are not only for this time.</param>
-    internal static string Permission(string text, bool canAllow, int lasting = 0, bool trust = false, bool own = false)
+    /// <param name="reach">The yeses that are not only for this time, in the words of the program: they say how far each one goes.</param>
+    /// <param name="folder">The one that a question of trust is about.</param>
+    internal static Meaning Permission(string text, bool canAllow, IReadOnlyList<string>? reach = null, bool trust = false, bool own = false, string? folder = null)
     {
-        var options = (canAllow ? Texts.T("*approve* does it once; ", "*aprovar* faz uma vez; ") : "") + Texts.T("*deny* does not do it, and the agent goes on or stops there", "*negar* não faz, e o agente segue sem isso ou para ali")
-            + (canAllow && lasting > 0 ? Texts.T("; *always* does it, and does not ask again for what is written beside it", "; *sempre* faz, e não pergunta de novo para o que está escrito ao lado dele") : "") + ".";
-        var (asks, advice, risk) = trust ? Trusting() : own ? (Texts.T("Agent Tray itself wants your yes for what is written above, about what an agent may do.", "o próprio Agent Tray quer o seu sim para o que está escrito acima, sobre o que um agente pode fazer."),
-                Texts.T("approve only if you know that agent, and want it to do that.", "aprovar só se você conhece esse agente e quer que ele faça isso."), Texts.T("it is worth from now on, until you change it.", "vale daqui em diante, até você mudar."))
-            : Act(text) ?? (Texts.T("I do not know this kind of request. What is known is only what is written above.", "não conheço este tipo de pedido. O que se sabe é só o que está escrito acima."),
-                Texts.T("if in doubt, deny, and ask the agent to explain it.", "na dúvida, negue e peça ao agente para explicar."), Texts.T("I cannot tell.", "não sei dizer."));
-        if (!canAllow) advice = Texts.T("see it on the computer before you say yes.", "ver no computador antes de dizer sim.");
-        else if (lasting > 0) advice += Texts.T(" Leave *always* for what you see every day.", " Deixe o *sempre* para o que você vê todo dia.");
-        return Lines(asks, options, advice, risk);
+        var lasting = canAllow ? reach ?? [] : [];
+        var no = Texts.T("*Deny*: does not do it, and the agent goes on without it or stops.", "*Negar*: não faz, e o agente segue sem isso ou para.");
+        var options = !canAllow ? null : string.Join('\n', [Texts.T("*1*. *Approve*: does it, only this time.", "*1*. *Aprovar*: faz, só desta vez."),
+            .. lasting.Select((r, i) => $"*{i + 2}*. {Texts.T("*Always*: does it, and does not ask again for this", "*Sempre*: faz, e não pergunta de novo para isto")}: “{Worded(r)}”"), $"*{lasting.Count + 2}*. {no}"]);
+        var said = trust ? Trusting(folder) : own ? new(Texts.T("Agent Tray itself wants your yes for what is written above, about what an agent may do.", "o próprio Agent Tray quer o seu sim para o que está escrito acima, sobre o que um agente pode fazer."), null,
+                Texts.T("approve only if you know that agent, and want it to do that.", "aprovar só se você conhece esse agente e quer que ele faça isso."), Texts.T("it is worth from now on, until you change it.", "vale daqui em diante, até você mudar."), false)
+            : Act(text) ?? new(Texts.T("I do not know this kind of request. What is known is only what is written above.", "não conheço este tipo de pedido. O que se sabe é só o que está escrito acima."), null,
+                Texts.T("if in doubt, deny, and ask the agent to explain it.", "na dúvida, negue e peça ao agente para explicar."), Texts.T("I cannot tell.", "não sei dizer."), false);
+        var advice = !canAllow ? Texts.T("see it on the computer before you say yes.", "ver no computador antes de dizer sim.")
+            : said.Advice + (lasting.Count > 0 ? Texts.T(" Leave *always* for what you see every day.", " Deixe o *sempre* para o que você vê todo dia.") : "");
+        return said with { Options = options, Advice = advice };
     }
 
-    private static (string, string, string) Trusting() => (Texts.T("if you trust the files of that folder. With a yes, the program works there and follows the settings and rules that are in it.", "se você confia nos arquivos daquela pasta. Com o sim, o programa trabalha ali e segue as configurações e regras que estão nela."),
+    /// <summary>Words of a program, for a line of ours.</summary>
+    private static string Worded(string text, int max = 300) => Agent.Short(Approvals.Apart(Secrets.Hide(Approvals.Clean(text))).ReplaceLineEndings(" "), max);
+
+    private static Meaning Trusting(string? folder) => new((string.IsNullOrWhiteSpace(folder) ? Texts.T("if you trust the files of that folder.", "se você confia nos arquivos daquela pasta.") : Texts.T($"if you trust the files of the folder `{Worded(folder, 150)}`.", $"se você confia nos arquivos da pasta `{Worded(folder, 150)}`."))
+            + Texts.T(" With a yes, the program works there and follows the settings and rules that are in it.", " Com o sim, o programa trabalha ali e segue as configurações e regras que estão nela."), null,
         Texts.T("yes if the folder is yours; no if it was downloaded or is of someone you do not know.", "sim se a pasta é sua; não se foi baixada ou é de alguém que você não conhece."),
         Texts.T("a folder of others may have settings that run commands.", "uma pasta de terceiros pode ter configurações que rodam comandos."));
 
@@ -308,6 +336,7 @@ internal static partial class Explain
     [GeneratedRegex(@"\bNew MCP servers? found\b|\bUse this MCP server\b", RegexOptions.IgnoreCase)] private static partial Regex NewServer();
     [GeneratedRegex(@"\bsign[ -]?in\b|\blog ?in\b|\blogin method\b|\bhow you want to use\b|\bauthenticat", RegexOptions.IgnoreCase)] private static partial Regex SignIn();
     [GeneratedRegex(@"\bcolou?r scheme\b|\btext style\b|\btheme\b", RegexOptions.IgnoreCase)] private static partial Regex Theme();
+    [GeneratedRegex(@"^(?:Esc: )?(?:cancel|dismiss|close|exit|leave it|sair|skip|interrupt)$", RegexOptions.IgnoreCase)] private static partial Regex Leaving();
     [GeneratedRegex(@"\bbypass", RegexOptions.IgnoreCase)] private static partial Regex Bypass();
     [GeneratedRegex(@"\bPermission required\b|\bRequesting permission\b|\bWould you like to\b|\bDo you want to\b|\bAllow execution\b|\bApply this change\b", RegexOptions.IgnoreCase)] private static partial Regex Asking();
     [GeneratedRegex(@"\((?:Recommended|Recomendad[oa])\)", RegexOptions.IgnoreCase)] private static partial Regex Recommended();
@@ -319,27 +348,29 @@ internal static partial class Explain
     [GeneratedRegex(@"^(?:Yes, allow external|Yes, I trust|Yes, proceed$|Use this MCP server$)", RegexOptions.IgnoreCase)] private static partial Regex Standing();
 
     /// <summary>What a known option does. Null when it is not known.</summary>
-    private static string? Does(ChoiceOption o, bool trust) => o.Label is var l && o.Hides ? null
-        : l.StartsWith("Never", StringComparison.OrdinalIgnoreCase) ? Texts.T("refuses now and always", "recusa agora e sempre")
-        : l.StartsWith("Back", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Voltar") ? Texts.T("decides nothing and goes back", "não decide nada e volta")
-        : l.StartsWith("Tell Claude") ? Texts.T("asks for a change, without approving", "pede mudança, sem aprovar")
-        : Refuses().IsMatch(l) ? Texts.T("refuses", "recusa")
-        : l.Contains("auto mode", StringComparison.OrdinalIgnoreCase) || l.Contains("auto-accept", StringComparison.OrdinalIgnoreCase) ? Texts.T("accepts, and then it works without asking you most things", "aceita, e daí ele trabalha sem perguntar a maioria das coisas")
-        : l.Contains("manually approve", StringComparison.OrdinalIgnoreCase) ? Texts.T("accepts, and it still asks you at each change", "aceita, e ele ainda pergunta a cada mudança")
-        : o.About.Length > 0 && l.Contains("lways") && !o.Lasts ? Texts.T("shows what an \"always\" would cover", "mostra o que um \"sempre\" cobriria")
-        : o.Lasts ? Texts.T("accepts, and does not ask again for what it says", "aceita, e não pergunta de novo para o que ela diz")
-        : Standing().IsMatch(l) && (trust || l != "Yes, proceed") ? Texts.T("accepts", "aceita")
-        : Once().IsMatch(l) ? Texts.T("accepts this time", "aceita desta vez") : null;
+    internal static string? Does(ChoiceOption o, bool trust) => o.Label is var l && o.Hides ? null
+        : l.StartsWith("Never", StringComparison.OrdinalIgnoreCase) ? Texts.T("Refuses now and always", "Recusa agora e sempre")
+        : l.StartsWith("Back", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Voltar") ? Texts.T("Decides nothing and goes back", "Não decide nada e volta")
+        : l.StartsWith("Tell Claude") ? Texts.T("Asks for a change, without approving", "Pede mudança, sem aprovar")
+        : Refuses().IsMatch(l) ? Texts.T("Refuses", "Recusa")
+        : l.Contains("auto mode", StringComparison.OrdinalIgnoreCase) || l.Contains("auto-accept", StringComparison.OrdinalIgnoreCase) ? Texts.T("Accepts, and then it works without asking you most things", "Aceita, e daí ele trabalha sem perguntar a maioria das coisas")
+        : l.Contains("manually approve", StringComparison.OrdinalIgnoreCase) ? Texts.T("Accepts, and it still asks you at each change", "Aceita, e ele ainda pergunta a cada mudança")
+        : o.About.Length > 0 && l.Contains("lways") && !o.Lasts ? Texts.T("Shows what an \"always\" would cover", "Mostra o que um \"sempre\" cobriria")
+        // How far it goes is in the words of the program, and nobody says yes to that without reading it.
+        : o.Lasts ? Texts.T($"Accepts, and does not ask again for what this says: “{Worded(l)}”", $"Aceita, e não pergunta de novo para o que isto diz: “{Worded(l)}”")
+        : Standing().IsMatch(l) && (trust || l != "Yes, proceed") ? Texts.T("Accepts", "Aceita")
+        : Once().IsMatch(l) ? Texts.T("Accepts, only this time", "Aceita, só desta vez") : null;
 
     /// <summary>A question with a list.</summary>
-    internal static string Choice(ScreenChoice c, bool words, string? esc)
+    /// <param name="words">It may also be answered in words.</param>
+    /// <param name="esc">What leaves it without choosing, and what the program says that it does. Null when nothing does.</param>
+    /// <param name="folder">The one that a question of trust is about.</param>
+    internal static Meaning Choice(ScreenChoice c, bool words, string? esc, string? folder = null)
     {
-        string? Options(bool all = true)
-        {
-            var known = c.Options.Select((o, i) => (o, i)).Where(x => !x.o.Types).Select(x => (x.i, Does: Does(x.o, c.Trust))).ToList();
-            if (known.Count == 0 || known.All(k => k.Does is null)) return null;
-            return string.Join("; ", known.Take(8).Select(k => $"*{k.i + 1}* {k.Does ?? Texts.T("I do not know, read it above", "não sei, leia acima")}")) + (esc is null ? "" : Texts.T("; *0* leaves it", "; *0* sai sem escolher")) + ".";
-        }
+        // What is not known is in the words of the program, marked as such.
+        string Options(Func<ChoiceOption, string?>? does = null) => string.Join('\n', c.Options.Select((o, i) => $"*{i + 1}*. {(does is null ? Does(o, c.Trust) : does(o)) ?? $"“{Worded(o.Label, 120)}”"}"
+                + (o.Types && words ? Texts.T(" (write it)", " (escreva)") : o.Hides || o.Types ? Texts.T(" (only on the computer)", " (só no computador)") : "")))
+            + (esc is null ? "" : Texts.T("\n*0*. Leaves it without choosing", "\n*0*. Sai sem escolher") + (Leaving().IsMatch(esc) ? "" : $" (“{Worded(esc, 80)}”)"));
         int At(Func<ChoiceOption, bool> which) => c.Options.FindIndex(o => which(o)) + 1;
         var number = At(o => Once().IsMatch(o.Label) && !o.Lasts && !o.Hides);
         var text = c.Text.Replace(Secrets.Broken.ToString(), "");
@@ -350,62 +381,63 @@ internal static partial class Explain
         var top = start.Split('\n')[0];
         // A yes and a no are not ways to sign in, nor colors.
         var answers = c.Options.Any(o => Refuses().IsMatch(o.Label) || Once().IsMatch(o.Label));
-        string Doing((string Asks, string Advice, string Risk) it)
+        Meaning Doing(Meaning it)
         {
-            var (asks, advice, risk) = it;
+            var (asks, _, advice, risk, known) = it;
             if (c.Blind) risk = Texts.T("high: not even the program shows what would be written.", "alto: nem o programa mostra o que seria escrito.");
-            return Lines(asks, Options(), !c.Whole ? Texts.T("see it on the computer: not all of it is here.", "ver no computador: nem tudo está aqui.") : advice + (number > 0 ? Texts.T($" The yes of only this time is *{number}*.", $" O sim de só esta vez é o *{number}*.") : ""), risk);
+            return new(asks, Options(), !c.Whole ? Texts.T("see it on the computer: not all of it is here.", "ver no computador: nem tudo está aqui.") : advice + (number > 0 ? Texts.T($" The yes of only this time is *{number}*.", $" O sim de só esta vez é o *{number}*.") : ""), risk, known);
         }
-        if (c.Trust) return Lines(Trusting().Item1, Options(), Trusting().Item2, Trusting().Item3);
-        if (c.Kind == ChoiceKind.Plan) return Lines(Texts.T("the agent made a plan and wants your yes to begin. Nothing of it was done yet.", "o agente fez um plano e quer o seu sim para começar. Nada dele foi feito ainda."), Options(),
-            (At(o => o.Label.Contains("manually approve", StringComparison.OrdinalIgnoreCase)) is > 0 and var calm ? Texts.T($"read the plan; if it is good, *{calm}*. ", $"ler o plano; se estiver bom, *{calm}*. ") : Texts.T("read the plan before you accept. ", "ler o plano antes de aceitar. ")) + (words ? Texts.T("To change it, write what to change.", "Para mudar, escreva o que mudar.") : ""),
+        if (c.Trust) return Trusting(folder) with { Options = Options() };
+        if (c.Kind == ChoiceKind.Plan) return new(Texts.T("the agent made a plan and wants your yes to begin. Nothing of it was done yet.", "o agente fez um plano e quer o seu sim para começar. Nada dele foi feito ainda."), Options(),
+            (At(o => o.Label.Contains("manually approve", StringComparison.OrdinalIgnoreCase)) is > 0 and var calm ? Texts.T($"ask for the original to read all of it; if it is good, *{calm}*.", $"pedir o original para ler o plano inteiro; se estiver bom, *{calm}*.") : Texts.T("ask for the original, and read all of it before you accept.", "pedir o original e ler o plano inteiro antes de aceitar.")) + (words ? Texts.T(" To change it, write what to change.", " Para mudar, escreva o que mudar.") : ""),
             Texts.T("medium: after the yes it changes files as the plan says.", "médio: depois do sim, ele muda arquivos como o plano diz."));
         if (c.Kind == ChoiceKind.Ask)
         {
             var best = At(o => Recommended().IsMatch(o.Label));
-            return Lines(Texts.T("the agent wants you to decide something before it goes on. It is a question of its own, and the options are in its words.", "o agente quer que você decida algo antes de continuar. A pergunta é dele, e as opções estão nas palavras dele."), null,
-                best > 0 ? Texts.T($"I do not know the subject; the agent recommends *{best}*.", $"não conheço o assunto; o agente recomenda a *{best}*.") : Texts.T("I do not know which is best: the agent did not say.", "não sei qual é a melhor: o agente não disse.") + (words ? Texts.T(" You may write a question to it instead.", " Você pode escrever uma pergunta a ele no lugar.") : ""),
-                Texts.T("answering runs nothing by itself, but the agent works by what you choose.", "responder não roda nada por si, mas o agente trabalha pelo que você escolher."));
+            // The question and the options are words of the agent, which is told to write them for the owner: only the advice is missing.
+            return new("", null, best > 0 ? Texts.T($"*{best}*, as the agent says. I do not know the subject.", $"*{best}*, como diz o agente. Não conheço o assunto.") : Texts.T("the agent did not say which is best, and I do not know.", "o agente não disse qual é a melhor, e eu não sei.") + (words ? Texts.T(" You may write a question to it instead.", " Você pode escrever uma pergunta a ele no lugar.") : ""), "", false);
         }
         // What is to be done comes first: around it an agent may have written anything.
         if (c.Kind != ChoiceKind.Keys && CommandIn(text, true) is not null && Act(text, true) is { } run) return Doing(run);
-        if (Bypass().IsMatch(start)) return Lines(Texts.T("to let an agent work without asking you anything.", "deixar um agente trabalhar sem perguntar nada a você."), Options(), Texts.T("no, unless it is a computer only for this.", "não, a menos que seja um computador só para isso."), Texts.T("high: it may do anything that you can, without a question.", "alto: ele pode fazer tudo o que você pode, sem perguntar."));
+        if (Bypass().IsMatch(start)) return new(Texts.T("to let an agent work without asking you anything.", "deixar um agente trabalhar sem perguntar nada a você."), Options(), Texts.T("no, unless it is a computer only for this.", "não, a menos que seja um computador só para isso."), Texts.T("high: it may do anything that you can, without a question.", "alto: ele pode fazer tudo o que você pode, sem perguntar."));
         if (c.Kind != ChoiceKind.Keys || Held().IsMatch(start))
         {
-            if (Held().IsMatch(text) && !Asking().IsMatch(start)) return Lines(Texts.T("another Claude session of yours, or an agent, sent a message to this one, and Claude Code held it until you say.", "outra sessão do Claude, ou um agente, mandou uma mensagem para esta, e o Claude Code a segurou até você dizer."),
-                string.Join("; ", c.Options.Select((o, i) => $"*{i + 1}* " + (o.Lasts || o.Label.Contains("always", StringComparison.OrdinalIgnoreCase) ? Texts.T("delivers it, and the next ones without asking", "entrega, e as próximas sem perguntar") : o.Label.Contains("deliver", StringComparison.OrdinalIgnoreCase) || o.Label.StartsWith("Yes") || o.Label.StartsWith("Allow") || o.Label.StartsWith("Approve") ? Texts.T("delivers this one", "entrega só esta")
-                    : Refuses().IsMatch(o.Label) ? Texts.T("throws it away, and tells who sent it", "descarta, e avisa quem mandou") : Texts.T("I do not know, read it above", "não sei, leia acima")))) + ".",
-                Texts.T("deliver this one, if you know who sent it and the text makes sense.", "entregar só esta, se você conhece quem mandou e o texto faz sentido."), Texts.T("medium: this session may act on what the message says. It is not an order of yours.", "médio: esta sessão pode agir pelo que a mensagem diz. Ela não é uma ordem sua."));
-            if (OtherAccount().IsMatch(top) && At(o => o.Label == "Exit Claude Code") > 0) return Lines(Texts.T("this conversation began in another account of Claude than the one that is signed in now. It only goes on after you choose.", "esta conversa começou em outra conta do Claude, e não na que está ligada agora. Ela só continua depois que você escolher.") + Way(c),
-                string.Join("; ", c.Options.Select((o, i) => $"*{i + 1}* " + (o.Label.StartsWith("Exit") ? Texts.T("closes this session", "fecha esta sessão") : o.Label.StartsWith("Change login") ? Texts.T("changes the account, and asks for a sign in", "troca a conta, e pede login")
-                    : o.Label.StartsWith("Copy to") ? Texts.T("goes on in the account of now, and one more question comes to confirm", "continua na conta de agora, e vem mais uma pergunta para confirmar") : o.Label.Contains("don't ask again") ? Texts.T("goes on, and never asks this again", "continua, e nunca mais pergunta isso")
-                    : Texts.T("I do not know, read it above", "não sei, leia acima")))) + ".",
+            if (Held().IsMatch(text) && !Asking().IsMatch(start)) return new(Texts.T("another Claude session of yours, or an agent, sent a message to this one, and Claude Code held it until you say.", "outra sessão do Claude, ou um agente, mandou uma mensagem para esta, e o Claude Code a segurou até você dizer."),
+                Options(o => o.Lasts || o.Label.Contains("always", StringComparison.OrdinalIgnoreCase) ? Texts.T("Delivers it, and the next ones without asking", "Entrega, e as próximas sem perguntar") : o.Label.Contains("deliver", StringComparison.OrdinalIgnoreCase) || o.Label.StartsWith("Yes") || o.Label.StartsWith("Allow") || o.Label.StartsWith("Approve") ? Texts.T("Delivers only this one", "Entrega só esta")
+                    : Refuses().IsMatch(o.Label) ? Texts.T("Throws it away, and tells who sent it", "Descarta, e avisa quem mandou") : null),
+                Texts.T("deliver only this one, if you know who sent it. The message is in the original.", "entregar só esta, se você conhece quem mandou. A mensagem está no original."), Texts.T("medium: this session may act on what the message says. It is not an order of yours.", "médio: esta sessão pode agir pelo que a mensagem diz. Ela não é uma ordem sua."), Held().IsMatch(start));
+            if (OtherAccount().IsMatch(top) && At(o => o.Label == "Exit Claude Code") > 0) return new(Texts.T("this conversation began in another account of Claude than the one that is signed in now. It only goes on after you choose.", "esta conversa começou em outra conta do Claude, e não na que está ligada agora. Ela só continua depois que você escolher.") + Way(c),
+                Options(o => o.Label.StartsWith("Exit") ? Texts.T("Closes this session", "Fecha esta sessão") : o.Label.StartsWith("Change login") ? Texts.T("Changes the account, and asks for a sign in", "Troca a conta, e pede login")
+                    : o.Label.StartsWith("Copy to") ? Texts.T("Goes on in the account of now, and one more question comes to confirm", "Continua na conta de agora, e vem mais uma pergunta para confirmar") : o.Label.Contains("don't ask again") ? Texts.T("Goes on, and never asks this again", "Continua, e nunca mais pergunta isso")
+                    : null),
                 (At(o => o.Label.StartsWith("Copy to")) is > 0 and var copy ? Texts.T($"*{copy}*, if both accounts are yours.", $"*{copy}*, se as duas contas são suas.") : Texts.T("if in doubt, see it on the computer.", "na dúvida, veja no computador.")),
                 Texts.T("low between accounts of yours. In one of other people, they may come to see the conversation.", "baixo entre contas suas. Numa conta de outras pessoas, elas podem passar a ver a conversa."));
-            if (CopySession().IsMatch(top) && At(o => o.Label == "Go Back") > 0) return Lines(Texts.T("the second and last step of going on with this conversation in another account: to confirm the copy.", "o segundo e último passo para continuar esta conversa em outra conta: confirmar a cópia.") + Way(c),
-                string.Join("; ", c.Options.Select((o, i) => $"*{i + 1}* " + (o.Label == "Continue" ? Texts.T("copies it, and the session goes on", "copia, e a sessão continua") : o.Label == "Go Back" ? Texts.T("goes back to the question before this one, which comes again", "volta para a pergunta anterior, que chega de novo") : Texts.T("I do not know, read it above", "não sei, leia acima")))) + ".",
+            if (CopySession().IsMatch(top) && At(o => o.Label == "Go Back") > 0) return new(Texts.T("the second and last step of going on with this conversation in another account: to confirm the copy.", "o segundo e último passo para continuar esta conversa em outra conta: confirmar a cópia.") + Way(c),
+                Options(o => o.Label == "Continue" ? Texts.T("Copies it, and the session goes on", "Copia, e a sessão continua") : o.Label == "Go Back" ? Texts.T("Goes back to the question before this one, which comes again", "Volta para a pergunta anterior, que chega de novo") : null),
                 At(o => o.Label == "Continue") is > 0 and var on ? Texts.T($"*{on}*, if the account is yours.", $"*{on}*, se a conta é sua.") : Texts.T("if in doubt, see it on the computer.", "na dúvida, veja no computador."),
                 Texts.T("low in an account of yours: the history, and the files that were read in it, go along.", "baixo numa conta sua: o histórico, e os arquivos lidos nele, vão junto."));
-            if (Imports().IsMatch(top)) return Lines(Texts.T("to read instructions that are in files outside the folder of the project.", "ler instruções que estão em arquivos fora da pasta do projeto."), Options(), Texts.T("yes if the files listed above are yours; no if the project is of others.", "sim se os arquivos listados acima são seus; não se o projeto é de terceiros."), Texts.T("medium: the agent follows what those files say.", "médio: o agente segue o que esses arquivos dizem."));
-            if (NewServer().IsMatch(top)) return Lines(Texts.T("the project brings a server of tools (MCP), and the program wants to know if it may turn it on.", "o projeto traz um servidor de ferramentas (MCP), e o programa quer saber se pode ligá-lo."), Options(), Texts.T("use only this one, if you know it; if not, go on without it.", "usar só este, se você o conhece; se não, continuar sem ele."), Texts.T("medium to high: a server of tools runs programs on this computer.", "médio a alto: um servidor de ferramentas roda programas neste computador."));
+            if (Imports().IsMatch(top)) return new(Texts.T("to read instructions that are in files outside the folder of the project.", "ler instruções que estão em arquivos fora da pasta do projeto."), Options(), Texts.T("yes if the files that the original lists are yours; no if the project is of others.", "sim se os arquivos que o original lista são seus; não se o projeto é de terceiros."), Texts.T("medium: the agent follows what those files say.", "médio: o agente segue o que esses arquivos dizem."));
+            if (NewServer().IsMatch(top)) return new(Texts.T("the project brings a server of tools (MCP), and the program wants to know if it may turn it on.", "o projeto traz um servidor de ferramentas (MCP), e o programa quer saber se pode ligá-lo."), Options(), Texts.T("use only this one, if you know it; if not, go on without it.", "usar só este, se você o conhece; se não, continuar sem ele."), Texts.T("medium to high: a server of tools runs programs on this computer.", "médio a alto: um servidor de ferramentas roda programas neste computador."));
             if ((Asking().IsMatch(text) || Server().IsMatch(text)) && Act(text, true) is { } what) return Doing(what);
-            if (c.Previews) return Lines(Texts.T("to confirm an \"always\": what is listed above would not be asked again in this project.", "confirmar um \"sempre\": o que está listado acima não seria mais perguntado neste projeto."), Options(), Texts.T("only if the list is short and you see it every day; if not, go back and allow once.", "só se a lista é curta e você vê isso todo dia; se não, volte e permita uma vez."), Texts.T("medium: an * means any ending, also one that you did not see.", "médio: um * quer dizer qualquer final, também um que você não viu."));
-            if (!answers && SignIn().IsMatch(start)) return Lines(Texts.T("how this program signs in to its account. It cannot work without that.", "como este programa entra na conta dele. Sem isso ele não trabalha."), null,
+            if (c.Previews) return new(Texts.T("to confirm an \"always\": what is listed above would not be asked again in this project.", "confirmar um \"sempre\": o que está listado acima não seria mais perguntado neste projeto."), Options(), Texts.T("only if the list is short and you see it every day; if not, go back and allow once.", "só se a lista é curta e você vê isso todo dia; se não, volte e permita uma vez."), Texts.T("medium: an * means any ending, also one that you did not see.", "médio: um * quer dizer qualquer final, também um que você não viu."), false);
+            if (!answers && SignIn().IsMatch(start)) return new(Texts.T("how this program signs in to its account. It cannot work without that.", "como este programa entra na conta dele. Sem isso ele não trabalha."), Options(),
                 At(o => o.Label.Contains("device code", StringComparison.OrdinalIgnoreCase)) is > 0 and var device ? Texts.T($"from the phone, *{device}*: it gives an address and a code. The other ways end in a page of the computer.", $"pelo celular, *{device}*: dá um endereço e um código. Os outros jeitos terminam numa página do computador.") : Texts.T("the account that you already use with this program. An API key is charged apart, by use.", "a conta que você já usa com este programa. Uma chave de API é cobrada à parte, por uso."),
                 Texts.T("low, if you were expecting it. Never sign in from an address that you did not ask for.", "baixo, se você esperava por isso. Nunca entre por um endereço que você não pediu."));
-            if (!answers && Theme().IsMatch(start)) return Lines(Texts.T("the colors of the program.", "as cores do programa."), null, Texts.T("any one: it changes only how it looks.", "qualquer uma: só muda a aparência."), Texts.T("none.", "nenhum."));
+            if (!answers && Theme().IsMatch(start)) return new(Texts.T("the colors of the program.", "as cores do programa."), Options(), Texts.T("any one: it changes only how it looks.", "qualquer uma: só muda a aparência."), Texts.T("none.", "nenhum."));
         }
         if (c.Kind == ChoiceKind.Keys)
         {
-            var what = Act(text) is var (a, d, r) && Server().IsMatch(text) ? (a, d, r) : SignIn().IsMatch(start) ? (Texts.T("it seems to be part of a sign in to an account.", "parece ser parte da entrada numa conta."), Texts.T("go on only if you were expecting it.", "siga só se você esperava por isso."), Texts.T("low, if it was you who began it.", "baixo, se foi você que começou."))
-                : (Texts.T("I do not know this screen. It waits for a key.", "não conheço esta tela. Ela espera uma tecla."), Texts.T("if in doubt, Esc, or see it on the computer.", "na dúvida, Esc, ou veja no computador."), Texts.T("I cannot tell.", "não sei dizer."));
-            return Lines(what.Item1, Texts.T("each number presses a key: the arrows only move, *Enter* confirms what is marked, *Esc* leaves.", "cada número aperta uma tecla: as setas só andam, *Enter* confirma o que está marcado, *Esc* sai."), what.Item2, what.Item3);
+            var keys = Texts.T("Each number presses a key: the arrows only move, *Enter* confirms what is marked, *Esc* leaves.", "Cada número aperta uma tecla: as setas só andam, *Enter* confirma o que está marcado, *Esc* sai.");
+            // What the keys walk on has to be seen.
+            return (Server().IsMatch(text) ? Act(text) : null) is { } act ? act with { Options = keys, Known = false }
+                : SignIn().IsMatch(start) ? new(Texts.T("it seems to be part of a sign in to an account.", "parece ser parte da entrada numa conta."), keys, Texts.T("go on only if you were expecting it.", "siga só se você esperava por isso."), Texts.T("low, if it was you who began it.", "baixo, se foi você que começou."), false)
+                : new(Texts.T("I do not know this screen. It waits for a key.", "não conheço esta tela. Ela espera uma tecla."), keys, Texts.T("if in doubt, Esc, or see it on the computer.", "na dúvida, Esc, ou veja no computador."), Texts.T("I cannot tell.", "não sei dizer."), false);
         }
-        return Lines(Texts.T("I do not know this question. What is known is only what is written above.", "não conheço esta pergunta. O que se sabe é só o que está escrito acima."), Options(), Texts.T("if in doubt, refuse it or leave it, and see it on the computer.", "na dúvida, recuse ou saia, e veja no computador."), Texts.T("I cannot tell.", "não sei dizer."));
+        return new(Texts.T("I do not know this question. What is known is only what is written above.", "não conheço esta pergunta. O que se sabe é só o que está escrito acima."), null, Texts.T("if in doubt, refuse it or leave it, and see it on the computer.", "na dúvida, recuse ou saia, e veja no computador."), Texts.T("I cannot tell.", "não sei dizer."), false);
     }
 
     /// <summary>One that cannot be answered from far.</summary>
-    internal static string Screen() => Lines(Texts.T("I do not know this screen, and could not read it well enough to let you answer from here.", "não conheço esta tela, e não consegui ler bem o bastante para você responder daqui."), null, Texts.T("see it on the computer, or in the web panel.", "ver no computador, ou no painel web."), Texts.T("I cannot tell. Until then, that terminal waits.", "não sei dizer. Até lá, esse terminal fica esperando."));
+    internal static string Screen() => new Meaning(Texts.T("I do not know this screen, and could not read it well enough to let you answer from here.", "não conheço esta tela, e não consegui ler bem o bastante para você responder daqui."), null, Texts.T("see it on the computer, or in the web panel.", "ver no computador, ou no painel web."), Texts.T("I cannot tell. Until then, that terminal waits.", "não sei dizer. Até lá, esse terminal fica esperando.")).ToString();
 
     [GeneratedRegex(@"\[sudo\]|\bsudo\b|\(current\) UNIX", RegexOptions.IgnoreCase)] private static partial Regex Sudo();
     [GeneratedRegex(@"passphrase|frase secreta", RegexOptions.IgnoreCase)] private static partial Regex OfKey();
@@ -422,6 +454,6 @@ internal static partial class Explain
             : Key().IsMatch(label) ? (Texts.T("a key of access to a service.", "uma chave de acesso a um serviço."), Texts.T("medium: the use is charged to who owns the key, and the program may keep it.", "médio: o uso é cobrado de quem é dono da chave, e o programa pode guardá-la."))
             : Code().IsMatch(label) ? (Texts.T("a code, as the one that a page shows at the end of a sign in.", "um código, como o que uma página mostra no fim de uma entrada."), Texts.T("high if it was not you who began: a code opens an account.", "alto se não foi você que começou: um código abre uma conta."))
             : (Texts.T("a password. I do not know of what.", "uma senha. Não sei de quê."), Texts.T("I cannot tell: any program can write these words on the screen.", "não sei dizer: qualquer programa pode escrever essas palavras na tela."));
-        return Lines(asks, null, Texts.T("answer only if it was you, or something you asked for, that began it.", "responder só se foi você, ou algo que você pediu, que começou isso."), risk);
+        return new Meaning(asks, null, Texts.T("answer only if it was you, or something you asked for, that began it.", "responder só se foi você, ou algo que você pediu, que começou isso."), risk).ToString();
     }
 }

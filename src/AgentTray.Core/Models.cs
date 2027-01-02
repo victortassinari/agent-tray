@@ -471,6 +471,7 @@ public sealed class Response
 [JsonSerializable(typeof(List<SaidNotice>))]
 [JsonSerializable(typeof(List<WrittenQuestion>))]
 [JsonSerializable(typeof(List<ToldQuestion>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(Dictionary<string, UsageMark>))]
 [JsonSerializable(typeof(List<WebDevice>))]
 public sealed partial class FileJson : JsonSerializerContext;

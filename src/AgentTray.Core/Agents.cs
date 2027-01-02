@@ -1209,6 +1209,8 @@ public sealed class Agent
         - A CLI that you or a script of yours runs directly (`opencode run`, `codex exec`, `claude -p`) may wait forever for its input: close it (`< /dev/null`, or
           `stdio: ["ignore", "pipe", "pipe"]` in Node), and give it a time limit that ends its children too.
         - Two terminals in the same folder must not change the same files.
+        - The name of a terminal says what it does now: the owner sees it in the list and in each question that it asks. For another task in the same one, change the name together:
+          `atray send <id> --name "Cart tests" "the task"`. When the subject is another, close it and open a new one: the old conversation only costs tokens.
         - Close what you opened when it is no longer needed: `atray close <id>`. Do not send tasks to, nor close, terminals that you did not open, unless asked.
 
         """;

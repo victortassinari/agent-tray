@@ -250,7 +250,7 @@ public sealed class ApprovalTests : IDisposable
         var a = Make();
         var asked = a.Ask("Helper", "Bash\ncommand: git push", CancellationToken.None);
         var id = await Request();
-        Assert.Contains("git push", Last.Text);
+        Assert.Contains("sends the commits to the server", Last.Text);
         Assert.True(a.Take(Message(text.Replace("@", id), quotes: quotes is null ? null : "request " + id)));
         Assert.Equal(yes ? null : "The owner said no.", await asked);
         await Until(() => Said == 2);
@@ -385,17 +385,17 @@ public sealed class ApprovalTests : IDisposable
     public async Task What_hides_nothing_can_still_be_approved()
     {
         var a = Make();
-        var asked = a.Ask("Helper", "Bash\ncommand: echo (hidden) " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")), CancellationToken.None);
+        var asked = a.Ask("Helper", "Frob\ninput: echo (hidden) " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")), CancellationToken.None);
         var id = await Request(3);
-        Assert.Contains($"Answer *approve {id}*", Last.Text);
+        Assert.Contains($"or answer *approve {id}*", Last.Text);
         Assert.Single(_said, s => s.Text.Contains("*approve")); // only the last part says how
         a.Take(Message("approve " + id));
         Assert.Null(await asked);
         Assert.Equal(0, a.Count);
     }
 
-    /// <summary>What fills three messages.</summary>
-    private static readonly string Long = "Bash\ncommand: " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")) + "last";
+    /// <summary>What fills three messages, and is not known, so it is shown.</summary>
+    private static readonly string Long = "Frob\ninput: " + string.Concat(Enumerable.Range(0, 300).Select(i => $"word{i} ")) + "last";
 
     [Theory, InlineData(false), InlineData(true)]
     public async Task A_yes_to_the_first_part_approves_nothing(bool quotes)
@@ -415,7 +415,7 @@ public sealed class ApprovalTests : IDisposable
         await Until(() => Said == 4);
         var id = Last.Project.Split(' ')[^1];
         Assert.NotEqual(first, id);
-        Assert.Contains($"Answer *approve {id}*", Last.Text);
+        Assert.Contains($"or answer *approve {id}*", Last.Text);
         Assert.DoesNotContain(id, string.Concat(_said.Take(3).Select(s => s.Text)));
         // Written before the last part and heard only now, or written now by whoever stopped at the first one: there is no clock in this.
         a.Take(Yes());
@@ -472,7 +472,7 @@ public sealed class ApprovalTests : IDisposable
     {
         var pressed = new List<bool>();
         _courier = text => !text.Contains("(2/") ? Task.FromResult(Handover.Sent) : falls ? throw new InvalidOperationException("off") : Task.FromResult(Handover.Later);
-        var a = Make(_ => Command(string.Join("\n ", Enumerable.Range(0, 60).Select(i => $"echo this is the line number {i} of a long one"))), press: (_, _, yes) => { pressed.Add(yes); return true; });
+        var a = Make(_ => Command(string.Join("\n ", Enumerable.Range(0, 60).Select(i => $"echo this is the line number {i} of a long one"))).Replace("Bash command", "Frobnicate"), press: (_, _, yes) => { pressed.Add(yes); return true; });
         await a.Watch([Terminal()]);
         var id = await Request(3);
         Assert.Contains($"Not all of it went out, so from here it can only be denied: *deny {id}*", Last.Text);
@@ -553,7 +553,7 @@ public sealed class ApprovalTests : IDisposable
     {
         var a = Make();
         using var end = new CancellationTokenSource();
-        var asked = a.Ask("Helper", "Bash\ncommand: " + command, end.Token);
+        var asked = a.Ask("Helper", "Frob\ninput: " + command, end.Token);
         await Request();
         Assert.Contains(shown, Last.Text);
         Assert.Equal(2, Last.Text.Split("```").Length - 1); // only its own two
@@ -583,7 +583,7 @@ public sealed class ApprovalTests : IDisposable
         using var end = new CancellationTokenSource();
         var asked = a.Ask("Helper", "Bash\ncommand: ls", end.Token, "ana (execute),\nconversation team");
         await Request();
-        Assert.StartsWith("✋ *Helper* needs your approval:\nAsked by: ana (execute), conversation team\n```", Last.Text);
+        Assert.StartsWith("✋ *Helper* needs your approval:\nAsked by: ana (execute), conversation team\n*It asks:*", Last.Text);
         end.Cancel();
         await asked;
     }
@@ -593,11 +593,104 @@ public sealed class ApprovalTests : IDisposable
     {
         var a = Make();
         using var end = new CancellationTokenSource();
-        var asked = a.Ask("Hel\u200B\U000E0041per", "Bash\ncommand: echo a\U000E0041b\uE123c 😀", end.Token);
+        var asked = a.Ask("Hel\u200B\U000E0041per", "Frob\ninput: echo a\U000E0041b\uE123c 😀", end.Token);
         await Request();
         Assert.Contains("*Hel··per*", Last.Text);
         Assert.Contains("echo a·b·c 😀", Last.Text);
         end.Cancel();
+        await asked;
+    }
+
+    // ---------------------------------------------------------------- the words of the program
+
+    [Theory, InlineData("original @", false), InlineData("@ original", false), InlineData("Original", true), InlineData("ver o texto original", true), InlineData("show the original text", true)]
+    public async Task The_words_of_the_program_come_only_when_they_are_asked_for(string words, bool quote)
+    {
+        var a = Make();
+        var asked = a.Ask("Helper", "Bash\ncommand: git push origin main && echo all-done", CancellationToken.None);
+        var id = await Request();
+        Assert.DoesNotContain("all-done", Last.Text);
+        Assert.Contains("*original " + id + "*", Last.Text);
+        Assert.True(a.Take(Message(words.Replace("@", id), "execute", quotes: quote ? "request " + id : null)));
+        await Until(() => Said == 2);
+        Assert.Contains("Only the owner", Last.Text);
+        Assert.True(a.Take(Message(words.Replace("@", id), quotes: quote ? "request " + id : null)));
+        await Until(() => Said == 3);
+        Assert.Contains("git push origin main && echo all-done", Last.Text);
+        Assert.False(asked.IsCompleted);
+        Assert.True(a.Take(Message("2", quotes: Last.Project))); // the one that has the text is quoted as the question is
+        Assert.Equal("The owner said no.", await asked);
+        await Until(() => Said == 4);
+        a.Take(Message("original " + id));
+        await Until(() => Said == 5);
+        Assert.Contains("no longer open", Last.Text);
+    }
+
+    [Fact]
+    public async Task The_words_of_the_program_do_not_go_where_others_may_be()
+    {
+        List<string> elsewhere = [];
+        var a = new Approvals(_store) { Where = () => new() { Account = "phone", Conversation = "home" }, Send = (project, to, text, _) => { lock (_said) _said.Add((project, to, text)); return Task.FromResult(Handover.Sent); }, Reply = (_, text) => { elsewhere.Add(text); return Task.CompletedTask; } };
+        using var end = new CancellationTokenSource();
+        var asked = a.Ask("Helper", "Bash\ncommand: git push origin main", end.Token);
+        var id = await Request();
+        Assert.True(a.Take(Message("original " + id, conversation: "team")));
+        await Until(() => elsewhere.Count == 1);
+        Assert.DoesNotContain("git push", elsewhere[0]);
+        Assert.Equal(1, Said);
+        end.Cancel();
+        await asked;
+    }
+
+    [Fact]
+    public async Task What_turns_out_not_to_be_shown_has_no_yes()
+    {
+        var a = Make(takes: t => !t.Contains("origin"  + " main"));
+        var asked = a.Ask("Helper", "Bash\ncommand: git push origin main", CancellationToken.None);
+        var id = await Request();
+        a.Take(Message("original " + id));
+        await Until(() => Said == 2);
+        Assert.Contains("cannot be shown here", Last.Text);
+        a.Take(Message("1", quotes: "request " + id));
+        a.Take(Message("approve " + id));
+        await Until(() => Said == 4);
+        Assert.False(asked.IsCompleted);
+        a.Take(Message("deny " + id));
+        Assert.Equal("The owner said no.", await asked);
+    }
+
+    [Theory, InlineData("1", true), InlineData("2", false)]
+    public async Task A_permission_is_answered_by_its_number(string number, bool yes)
+    {
+        var a = Make();
+        var asked = a.Ask("Helper", "Bash\ncommand: git push", CancellationToken.None);
+        var id = await Request();
+        a.Take(Message(id + " 7"));
+        await Until(() => Said == 2);
+        Assert.Contains($"*{id} 1*, *{id} 2*", Last.Text);
+        Assert.False(asked.IsCompleted);
+        a.Take(Message(id + " " + number));
+        Assert.Equal(yes ? null : "The owner said no.", await asked);
+    }
+
+    [Fact]
+    public async Task It_speaks_the_language_of_the_conversation()
+    {
+        bool? pt = true;
+        var a = new Approvals(_store) { Speaks = () => pt, Where = () => new() { Account = "phone", Conversation = "home" }, Send = (project, to, text, _) => { lock (_said) _said.Add((project, to, text)); return Task.FromResult(Handover.Sent); } };
+        var asked = a.Ask("Helper", "Bash\ncommand: rm -rf build", CancellationToken.None);
+        var id = await Request();
+        Assert.Contains("*O que pede:* rodar um comando no computador. Ele apaga arquivos: `build`.\n*1*. *Aprovar*: faz, só desta vez.\n*2*. *Negar*", Last.Text);
+        a.Take(Message("1", quotes: Last.Project));
+        Assert.Null(await asked);
+        await Until(() => Said == 2);
+        Assert.Contains("Aprovado", Last.Text);
+        Assert.Equal("yes", Texts.T("yes", "sim")); // the rest of the program stays as it was
+        pt = false;
+        Texts.Use("pt");
+        try { asked = a.Ask("Helper", "Bash\ncommand: rm -rf build", CancellationToken.None); await Request(3); Assert.Contains("*It asks:* to run a command", Last.Text); }
+        finally { Texts.Use("en"); }
+        a.Take(Message("2", quotes: Last.Project));
         await asked;
     }
 
@@ -618,7 +711,7 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Theory]
-    [InlineData("always @", false, true), InlineData("sempre", true, true), InlineData("permitir sempre @", false, true), InlineData("Sempre permitir", true, true), InlineData("sempre 1 @", false, true), InlineData("sempre @ 1", false, true)]
+    [InlineData("always @", false, true), InlineData("sempre", true, true), InlineData("permitir sempre @", false, true), InlineData("Sempre permitir", true, true), InlineData("sempre 1 @", false, true), InlineData("sempre @ 1", false, true), InlineData("2", true, true), InlineData("@ 2", false, true), InlineData("1", true, null)]
     [InlineData("sempre 2 @", false, false), InlineData("approve @", false, null)]
     public async Task The_owner_may_say_always(string words, bool quote, bool? always)
     {
@@ -630,8 +723,7 @@ public sealed class ApprovalTests : IDisposable
         };
         await a.Watch([Terminal()]);
         var id = await Request();
-        Assert.Contains($@"*always {id}*: Yes, and don't ask again for mkdir aaa * and echo commands in C:\code", Last.Text);
-        Assert.Contains("not only for this time", Last.Text);
+        Assert.Contains(@"*2*. *Always*: does it, and does not ask again for this: “Yes, and don't ask again for mkdir aaa * and echo commands in C:\code”", Last.Text);
         words = words.Replace("@", id);
         var quotes = quote ? "request " + id : null;
         foreach (var who in new[] { "execute", "read", null })  a.Take(Message(words, who, quotes: quotes));

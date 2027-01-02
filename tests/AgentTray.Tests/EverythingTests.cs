@@ -201,9 +201,13 @@ public sealed class EverythingTests : IDisposable
         var command = string.Join(" &&\n", Enumerable.Range(1, 40).Select(i => $"python step.py --number {i}"));
         var a = Make(CutCommand("python step.py --number 39 &&", "python step.py --number 40"), Calls(("Bash", new { command })));
         await a.Watch([Stopped()]);
+        Assert.Single(_said);
+        var id = Id;
+        a.Take(Message("original " + id));
+        await Until(() => Last.Text.Contains("still waits"));
         var all = string.Concat(_said.Select(s => s.Text));
         Assert.All(Enumerable.Range(1, 40), i => Assert.Contains($"--number {i}", all));
-        a.Take(Message("approve " + Id));
+        a.Take(Message("approve " + id));
         await Until(() => _pressed.Count == 1);
         Assert.Empty(_files);
     }
@@ -225,8 +229,19 @@ public sealed class EverythingTests : IDisposable
         var a = Make("", file: there ? Handover.Sent : Handover.Later);
         var asked = a.Ask("Helper", Questions.Describe("Write", JsonSerializer.SerializeToElement(new { file_path = "/code/big.txt", content })), CancellationToken.None);
         await Until(() => _said.Count > 0);
+        Assert.Empty(_files); // what it means, and the file when it is asked for
+        a.Take(Message("original " + Id));
+        await Until(() => _said.Count > 1);
         Assert.Contains("line 900", _files[0]);
-        if (!there) { Assert.Contains("too long", await asked); return; } // it may not be there yet
+        if (!there) // it may not be there yet
+        {
+            Assert.Contains("cannot be shown here", Last.Text);
+            a.Take(Message("yes", quotes: "request " + Id));
+            await Until(() => Last.Text.Contains("cannot be approved"));
+            a.Take(Message("no", quotes: _said[0].Project));
+            Assert.NotNull(await asked);
+            return;
+        }
         Assert.Contains("is in the file above", Last.Text);
         a.Take(Message("yes", quotes: "request " + Id));
         Assert.Null(await asked);
@@ -273,8 +288,11 @@ public sealed class EverythingTests : IDisposable
     {
         var a = Make(LongPlan, Calls(("ExitPlanMode", new { plan = "# Plan\n" + string.Join('\n', Enumerable.Range(1, 50).Select(i => $"{i}. Step {i}")) })));
         await a.Watch([Stopped()]);
+        Assert.Contains("1. Step 1\n", Last.Text); // how it begins
+        Assert.Contains("*1*. Accepts, and then it works without asking you most things", Last.Text);
+        a.Take(Message("original " + Id));
+        await Until(() => Last.Text.Contains("still waits"));
         Assert.Contains("50. Step 50", string.Concat(_said.Select(s => s.Text)));
-        Assert.Contains("auto mode ⚠️ _it may count for more than this time_", Last.Text);
         var (id, n) = (Id, _said.Count);
         a.Take(Message(answer, quotes: "request " + id));
         await Until(() => _said.Count == n + 1);
@@ -285,9 +303,9 @@ public sealed class EverythingTests : IDisposable
     }
 
     [Fact]
-    public async Task A_part_of_a_plan_does_not_approve_it()
+    public async Task A_part_of_a_question_does_not_answer_it()
     {
-        var a = Make(LongPlan, Calls(("ExitPlanMode", new { plan = "# Plan\n" + string.Join('\n', Enumerable.Range(1, 150).Select(i => $"{i}. Step {i}")) })));
+        var a = Make(Several, Calls(("AskUserQuestion", new { questions = new object[] { new { question = "Which features?", multiSelect = true, options = new[] { new { label = "Alpha", description = "First" }, new { label = "Beta", description = "Second" } } }, new { question = "Which color?", multiSelect = false, options = Enumerable.Range(1, 120).Select(i => new { label = $"Color {i}", description = "Calm" }).ToArray() } } })));
         await a.Watch([Stopped()]);
         var (first, last, n) = (_said[0].Project, Id, _said.Count);
         Assert.True(n > 1);
@@ -296,7 +314,7 @@ public sealed class EverythingTests : IDisposable
         await Until(() => _said.Count == n + 1);
         Assert.Contains("only a part", Last.Text);
         Assert.Empty(_chosen);
-        a.Take(Message("2", quotes: "request " + last));
+        a.Take(Message("Beta", quotes: "request " + last));
         await Until(() => _chosen.Count == 1);
         Assert.Equal(0, a.Count);
     }
@@ -360,7 +378,7 @@ public sealed class EverythingTests : IDisposable
     {
         var a = Make(Codex());
         await a.Watch([Stopped("codex")]);
-        Assert.Contains("*1*. Yes, proceed (y)", Last.Text);
+        Assert.Contains("*1*. Accepts, only this time", Last.Text);
         a.Take(Message(Id + " 1"));
         await Until(() => _chosen.Count == 1);
         Assert.Equal([1], _chosen);
@@ -384,8 +402,8 @@ public sealed class EverythingTests : IDisposable
     {
         var a = Make(AgyTrust);
         await a.Watch([Stopped("agy")]);
-        Assert.Contains("Yes, I trust this folder", Last.Text);
-        Assert.Contains("\n/", Last.Text); // which folder, even when the screen cuts it
+        Assert.Contains("*1*. Accepts", Last.Text);
+        Assert.Contains("the files of the folder `/", Last.Text); // which folder, even when the screen cuts it
         var id = Id;
         Assert.True(a.Take(Message("1", "execute", quotes: "request " + id)));
         await Until(() => _said.Count == 2);

@@ -149,10 +149,10 @@ Choose one conversation where Agent Tray asks you, in **Conversations** or with:
 atray settings approvals phone home    # account, conversation; `atray settings approvals off` turns it off
 ```
 
-When something stops for an approval, a message arrives there with what it wants to do and a short name, like `kfm7`. For an agent it also says who is behind it: the
+When something stops for an approval, a message arrives there with [what it means, in plain words](#what-it-means-in-plain-words), and a short name, like `kfm7`. For an agent it also says who is behind it: the
 person and the conversation, the agent or terminal that asked, or someone at the computer.
 
-- Answer `approve kfm7` or `deny kfm7`, or quote the message with yes or no. Also in Portuguese: `aprovar`, `negar`, `sim`, `não`. A loose "yes", without the
+- Quote the message with the number of the answer, or with yes or no, or answer `approve kfm7`, `deny kfm7` or `kfm7 1`. Also in Portuguese: `aprovar`, `negar`, `sim`, `não`. A loose "yes", without the
   name and without quoting, approves nothing and goes to the agent of the conversation as any other message.
 - With the name written, it works from **any conversation** connected here, and the confirmation comes back there without saying what it was. Quoting only works in the
   conversation of the approvals.
@@ -160,10 +160,10 @@ person and the conversation, the agent or terminal that asked, or someone at the
   answer, and counts only for whom the courier recognizes as the owner. On WhatsApp, and with an older courier, the text is the same, without buttons.
 - **Only `owner` decides.** People with `execute` or `read` get a refusal, and the request goes on waiting. Voice messages do not count.
 - A name is good for one answer, to that request. It approves that one time: never "do not ask again".
-- A long request comes in several messages, and only the last one has the name that approves it. The others have another name, that is only good to deny: a yes to one of
+- A long request that cannot be explained comes in several messages, and only the last one has the name that approves it. The others have another name, that is only good to deny: a yes to one of
   them approves nothing, and you are told. Above 4000 characters it goes whole in a text file, right before the message that has the name. If a part, or the file, does not
   go out or waits for the end of the quiet hours, there is no yes to that request from the phone.
-- **Nothing is approved without all of it being shown.** When the screen cuts a command, a file or a plan, the whole of it comes from the record of the conversation. If it is
+- **Nothing is approved that you could not see whole.** The message has the explanation, and all of the text is there when you ask for the `original`. When the screen cuts a command, a file or a plan, the whole of it comes from the record of the conversation. If it is
   not certain which one it is, there is no yes. Quoting a part that is not the last one approves nothing.
 
 What asks:
@@ -172,10 +172,10 @@ What asks:
   Enter, Agent Tray reads the screen again: if the question changed or was already answered, nothing is pressed and you are told.
 - **Any other list of Claude Code**: whether to import files from outside the folder, a new MCP server, a choice, a plan. It arrives with its options numbered: answer
   `kfm7 2`, or quote it with the number; `0` leaves it, as Esc does. A yes or a no is not an answer there. An option that may count for more than this time ("don't ask
-  again", "all future", auto mode) has a ⚠️ beside it, and is chosen by its number as the others.
+  again", "all future", auto mode) says so, in the words of the program, and is chosen by its number as the others.
 - **Several questions, more than one answer, or an answer of your own**: write it, quoting the message or after the name (`kfm7 Alpha and Beta, in blue`). Agent Tray
   leaves the question on the screen and types your answer. The same for a plan: what you write is what to change in it, and does not approve it.
-- **What an MCP server asks before it does something**, as whether an e-mail may go: it arrives with all of what would be done, taken from the record of the conversation
+- **What an MCP server asks before it does something**, as whether an e-mail may go: it arrives explained, or with all of what would be done when that is not known, taken from the record of the conversation
   when the screen cuts it, and with **Accept** and **Decline** as numbers. If there is something to choose, as "just this once", there is one Accept for each. One that is
   not only for this time has a ⚠️ beside it. As everywhere here, only `owner` answers, and never with a forwarded message.
 - **A number alone, without quoting**, right after a question in the conversation of the approvals, is for that question. If it fits more than one that is open, nothing is done and you
@@ -240,22 +240,33 @@ as Claude Code makes them. Permissions, and the questions of Claude Code itself 
 
 ### What it means, in plain words
 
-Below the words of the program, which are always there, each question says what it asks, what each answer does, which one is advised, and the risk:
+A question does not come with what the program wrote on the screen. It comes with what that means, short, and with numbers to answer:
 
 ```text
-💡 In plain words (made by rules, not by a model)
-It asks: to run a command on the computer. It deletes files.
-Answers: approve does it once; deny does not do it, and the agent goes on or stops there.
-Advice: deny, unless you asked exactly for this.
-Risk: high: what is deleted, closed or overwritten may not come back.
+✋ *Shop* needs your approval:
+*It asks:* to run a command on the computer. It deletes files: `build`.
+*1*. *Approve*: does it, only this time.
+*2*. *Deny*: does not do it, and the agent goes on without it or stops.
+*Advice:* deny, unless you asked exactly for this.
+*Risk:* high: what is deleted, closed or overwritten may not come back.
+
+Quote this message with the number, or answer *approve kfm7* or *deny kfm7*.
+The text of the program: *original kfm7*.
 ```
 
-It comes from rules, so it spends no tokens and nothing leaves the computer for it. They know the usual commands, changes in files, tools of MCP servers, the trust in a folder, plans, the message
-of another session that Claude Code holds, how to sign in, and passwords. Of a command, the worst part counts. Only a command with every program and option known is said to only look.
-**What they do not know, they say that they do not know**, and then the advice is to refuse or to
-look at the computer. They do not know what you asked for, so read the original too: the advice is about the kind of request, and a name can lie about what a program does.
+- **In the language that you speak there**, Portuguese or English: the one of most of your last five messages in the conversation of the approvals that leave no doubt. Before the first one, it is the
+  language of the settings. Only the language is written down (`speech.json`), never the words. An answer with the name of a question does not count, because a button may have written it.
+- **The original only when you ask**: `original kfm7`, the button, or `original` quoting the question. Asking decides nothing, and the question goes on waiting. What looks like a password is hidden in it too.
+  If it turns out that the courier cannot show it, from there you can only refuse. The last 50 are kept, in memory: after Agent Tray restarts, only those of terminals that still wait.
+- It is the same for Claude Code, Codex, opencode, Grok, Qwen Code and Antigravity.
 
-A question that an agent writes has its own words and options. There it says only that, and which option the agent recommends. With `atray question`, the agent is told to explain it by itself.
+It comes from rules, and not from a model, so it spends no tokens and nothing leaves the computer for it. They know the usual commands, changes in files, tools of MCP servers, the trust in a folder, plans, the message
+of another session that Claude Code holds, how to sign in, and passwords. Of a command, the worst part counts. Only a command with every program and option known is said to only look.
+**Of what they do not know, they say that they do not know**, and then the advice is to refuse or to look at the computer. When they know nothing of a question, the text of the program comes at once, with no
+need to ask. They do not know what you asked for: the advice is about the kind of request, and a name can lie about what a program does. When in doubt, ask for the original.
+
+A question that an agent writes comes with its own words and options, which rules cannot put in other words, and of a plan you see how it begins. The agents are told to write them short, in the language that you
+use, with numbers, what happens in each option, and the one they recommend.
 
 ### A yes that lasts
 
@@ -263,11 +274,10 @@ When Claude Code offers more than a yes for this time ("Yes, and don't ask again
 which say how far it goes:
 
 ```text
-⚠️ It may also be a yes that is not only for this time:
-*always kfm7*: Yes, and don't ask again for git push commands in /home/me/shop
+*2*. *Always*: does it, and does not ask again for this: “Yes, and don't ask again for git push commands in /home/me/shop”
 ```
 
-Answer `always kfm7`, or quote the request with `always`; with two of them, `always 2 kfm7`. Only `owner` may, as everywhere here. It is not offered when the screen cuts what it says or a
+Answer with that number, `always kfm7`, or quote the request with `always`; with two of them, `always 2 kfm7`. Only `owner` may, as everywhere here. It is not offered when the screen cuts what it says or a
 part of the request is hidden. To undo one, see `/permissions` in that terminal: Claude Code keeps it in the settings of the project. An agent without a terminal has no such option, not even
 on the computer: what it may always do is in [its permissions](creating-agents.md).
 

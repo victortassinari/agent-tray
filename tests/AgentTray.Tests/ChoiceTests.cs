@@ -284,12 +284,12 @@ public sealed class ChoiceTests : IDisposable
         var a = Make(Imports(), o => { chosen.Add(o); return true; });
         await a.Watch([Stopped()]);
         var id = Last.Project.Split(' ')[^1];
-        Assert.Contains("*2*. Yes, allow external imports", Last.Text);
-        Assert.Contains("*0*. Esc: disable", Last.Text);
+        Assert.Contains("*2*. Accepts", Last.Text);
+        Assert.Contains("*0*. Leaves it without choosing (“Esc: disable", Last.Text);
         Assert.True(a.Take(Message(text.Replace("@", id), quotes: quotes is null ? null : "request " + id)));
         await Until(() => Said == 2);
         Assert.Equal([2], chosen);
-        Assert.Contains("✅ Shop: Yes, allow external imports", Last.Text);
+        Assert.Contains("✅ Shop: Accepts", Last.Text);
         Assert.True(a.Take(Message(id + " 1"))); // answered already
         await Until(() => Said == 3);
         Assert.Equal([2], chosen);

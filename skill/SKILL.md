@@ -19,6 +19,9 @@ Then **end your turn**: you are woken with the answer. `atray wait <id>` is only
 
 - `atray ask <agent> "..."` is for an agent, that has its own folder and memory. `send` is for a terminal.
 - Say what to do, where, how to check it, and how short the answer must be: you pay to read it.
+- **The name always says the task of now**: the owner finds it by the name in the list, and each question that reaches their phone begins with it. To use a terminal again for something else, change
+  the name together: `atray send <id> --name "Cart tests" "..."`. If the subject is another, close it and open a new one instead: it begins without the old conversation, which costs tokens in
+  each turn. When what you do in your own terminal becomes another thing: `atray edit me --name "..."`. Do not change the name of a terminal that is not yours.
 - **Close what you opened, in the same turn in which you have what you needed**: a terminal with `atray close <id>` (its conversation is kept, and `atray send` opens it again), your
   browser with `atray browser <you> --close`, the one of Playwright with `browser_close`, and in the Chrome of the owner only the tabs that you opened. Never close a tab or
   window that was already there. Before you end your turn, `atray list --why` shows what is still open.
@@ -54,7 +57,8 @@ any more: `atray schedule --off <id>`.
 
 - A message that you were given says its own id. Answer it with `atray reply <message> "..."`; `atray message <message>` has all of a long one.
 - To ask the owner something from a terminal: `atray question "A (faster) or B (cheaper)?"`, and end your turn. The answer is typed there. They read it on a phone, maybe without having followed the work: say in
-  plain words what you need, what each option does, which one you advise and the risk, in the language they speak. What you do not know, say that you do not know.
+  plain and short words what you need, the options with numbers, what happens with each one, which one you advise and the risk. Write it in the language they use in the conversation, Portuguese or English:
+  explain, do not translate what a program said word by word. Give the original text only if they ask. What you do not know, say that you do not know.
 - Never ask for a password in a message: what is answered stays in your record. When a program in the terminal asks for one (`sudo`, SSH), leave it at the screen: after 30 seconds the owner is asked for it, and it is
   typed there without passing through you. For anything else, send the link of a vault.
 - `atray routes` shows which agent answers each conversation. Connect or change one only when the owner asks.
