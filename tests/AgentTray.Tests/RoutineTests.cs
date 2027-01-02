@@ -18,10 +18,11 @@ public sealed class RoutineTests : IDisposable
     private readonly List<string> _sent = [];
     private bool _busy, _off;
     private (int, string) _check = (0, "");
+    private volatile bool _refused;
     private Agenda New() => new(_store)
     {
         Ask = (a, m) => { _given.Add((a, m)); return null; }, Place = () => "home", NameOf = id => id, Busy = _ => _busy, Check = (_, _) => Task.FromResult(_check),
-        Say = (o, text) => { if (_off) throw new InvalidOperationException("off"); lock (_sent) _sent.Add($"{o.To}: {text}"); return Task.FromResult(true); },
+        Say = (o, text) => { if (_off) { _refused = true; throw new InvalidOperationException("off"); } lock (_sent) _sent.Add($"{o.To}: {text}"); return Task.FromResult(true); },
     };
     private static ScheduledTask Every(string at, string? from = null, string? to = null) => new() { Agent = "shop", At = at, From = from, To = to, Text = "See the site" };
     private static async Task Until(Func<bool> done) { for (var i = 0; i < 400 && !done(); i++) await Task.Delay(50, End); Assert.True(done()); }
@@ -162,7 +163,7 @@ public sealed class RoutineTests : IDisposable
         var a = New();
         a.Over(t.Id, "It is down", false);
         await Until(() => a.Get(t.Id) is not null && Store.Read(_store.PathOf("agenda.json"), FileJson.Default.AgendaState).Out.Count == 1);
-        await Task.Delay(100, End);
+        await Until(() => _refused); // or this one would send it too
         _off = false;
         await New().Tick(Monday);
         await Until(() => _sent.Count == 1);

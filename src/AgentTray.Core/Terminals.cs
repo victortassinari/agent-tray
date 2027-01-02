@@ -21,6 +21,8 @@ public sealed class LiveSession
     public string Status { get; set; } = "idle";
     /// <summary>When it got to this status, as the CLI writes it. 0 when it did not say.</summary>
     public long StatusAt { get; set; }
+    /// <summary>When Claude Code says that it began, which is after the questions that it asks before anything. In milliseconds, or 0.</summary>
+    public long ReadyAt { get; set; }
     /// <summary>It did not say when, and that is when its screen was seen to wait.</summary>
     public bool Guessed { get; set; }
     /// <summary>The CLI itself said its status, so it is safe to type when it is idle.</summary>
@@ -126,6 +128,7 @@ public sealed class Terminals(Store store)
             s.SessionId = Get("sessionId") ?? s.SessionId;
             s.Name = Get("nameSource") == "derived" ? null : Get("name");
             s.Status = Get("status") switch { "busy" => "working", "waiting" => "waiting", _ => "idle" };
+            s.ReadyAt = j.RootElement.TryGetProperty("startedAt", out var began) && began.ValueKind == JsonValueKind.Number && began.TryGetInt64(out var first) ? first : 0;
             s.StatusAt = j.RootElement.TryGetProperty("statusUpdatedAt", out var at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out var ms) ? ms : 0;
             s.Ready = Get("status") is not null;
             s.Background = Get("status") is not (null or "busy" or "waiting" or "idle"); // "shell", and whatever else it comes to say
