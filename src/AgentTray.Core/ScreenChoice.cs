@@ -33,6 +33,8 @@ public enum ChoiceKind { Other, Ask, Plan, Keys }
 public sealed partial record ScreenChoice(string Text, List<ChoiceOption> Options, bool Whole, int Cursor, string? Esc, string Print)
 {
     public ChoiceKind Kind { get; init; }
+    /// <summary>Of a conversation that would go to another account: from which to which, and why the owner has to say.</summary>
+    public string? Way { get; init; }
     [GeneratedRegex(@"^(\s*)❯ (?:(\d+)\. )?(\S.*)$")] private static partial Regex Pointed();
     [GeneratedRegex(@"\besc to (\w[\w ]*)", RegexOptions.IgnoreCase)] private static partial Regex Leave();
     [GeneratedRegex(@"\bDo you want to \S|\btrust (this folder|the files in this folder)\?", RegexOptions.IgnoreCase)] private static partial Regex Permission();

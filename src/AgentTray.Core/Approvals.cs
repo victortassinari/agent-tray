@@ -57,7 +57,7 @@ internal sealed partial class Approvals(Store store)
     internal Func<LiveSession, LiveSession?> Look { get; init; } = _ => null;
     internal Func<LiveSession, string, bool, bool> Press { get; init; } = (_, _, _) => false;
     internal Func<LiveSession, string, int, bool> Choose { get; init; } = (_, _, _) => false;
-    /// <summary>What to add to the question of copying a conversation to another account. Null for any other.</summary>
+    /// <summary>What to explain in the question of copying a conversation to another account. Null for any other.</summary>
     internal Func<LiveSession, ScreenChoice, string?> Copying { get; init; } = (_, _) => null;
     /// <summary>Gives the lasting yes with that number, as <see cref="Press"/>.</summary>
     internal Func<LiveSession, string, int, bool> Always { get; init; } = (_, _, _) => false;
@@ -380,9 +380,9 @@ internal sealed partial class Approvals(Store store)
                         }
                     }
                     if (c is { Whole: false } && Pending.Whole(l.Cli, screen, Waiting(l)) is { } all) (c, about) = (c with { Text = all.Text, Whole = true }, all.Id);
-                    if (c is { Trust: false } && Copying(l, c) is { } way) c = c with { Text = $"{c.Text}\n\n{way}" };
                     if (c is { Trust: true }) c = c with { Text = $"{c.Text}\n\n{l.Folder}" }; // the screen may cut it
                 }
+                if (c is not null && Copying(l, c) is { } way) c = c with { Way = way };
                 var seen = q?.Print ?? c?.Print;
                 if (s.Told is not null && (seen is null || seen == s.Told)) continue;
                 Remove(s.Open);
