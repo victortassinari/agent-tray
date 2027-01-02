@@ -239,6 +239,7 @@ public sealed class LeadingTests : IDisposable
         Assert.Equal(before, opened);
         Assert.Equal("closed", d.Task(id, "", false)!.State);
         Assert.Contains("nothing of it was done", d.Task(id, "", false)!.Answer);
+        await Until(() => { lock (news) return news.Count(n => n == "closed") >= told; }); // told from another thread, in its own time
         Assert.Equal(told, news.Count(n => n == "closed"));
         Assert.False(d.Busy("a1b2c3"));
 
