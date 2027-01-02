@@ -27,7 +27,8 @@ de agentes pessoais, que só gastam tokens quando alguém fala com eles.
   e limites por dia.
 - **Rotinas.** Um agente ou um terminal pode [fazer algo sozinho](docs/routines.md) num horário ou a cada tantos minutos, com um modelo pequeno ou um script que olha antes, e só
   fala quando houver algo a dizer.
-- **Grupos e navegadores.** Separe as sessões em grupos, como Pessoal ou Trabalho. Um agente ou um grupo pode ter um perfil separado do Chrome ou Edge.
+- **Grupos e navegadores.** Separe as sessões em grupos, como Pessoal ou Trabalho. Um agente ou um grupo pode ter um perfil separado do Chrome ou Edge. Você escolhe o que os agentes de um grupo
+  [podem ver e fazer em outro](docs/reference.md#groups-that-do-not-reach-each-other).
 - **Modelos.** Escolha o modelo padrão de cada CLI, na lista que o próprio CLI dá, e outro para um agente específico.
 - **Cabe no celular.** A janela se adapta a uma tela pequena, para quando você acessa o computador de longe.
 - **Tudo pela linha de comando.** O que a janela faz, o `atray` também faz.

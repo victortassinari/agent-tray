@@ -75,6 +75,8 @@ public sealed class Agent
     private readonly bool _seen, _byHand;
     /// <summary>It does nothing until the owner says yes to it.</summary>
     internal bool Waits => _grant.Waits;
+    /// <summary>The owner set groups apart, so the group is one of the things that only they give.</summary>
+    internal bool HoldsGroup { get; set; }
     internal bool Denied => _grant.Denied;
     private Grant _grant;
     public string Doing { get { lock (_lock) return string.Join(" · ", _lanes.Values.Where(l => l.Process is not null).Select(l => l.Doing).Where(d => d.Length > 0).Distinct()); } }
@@ -106,8 +108,10 @@ public sealed class Agent
     internal TimeSpan UnknownFor { get; set; } = Courier.Starting;
 
     /// <param name="byHand">Nobody made it through Agent Tray, and it was not there before: if nothing was granted to it yet, it waits for the owner.</param>
-    public Agent(Store store, string folder, bool byHand = false)
+    /// <param name="holdsGroup">See <see cref="HoldsGroup"/>.</param>
+    public Agent(Store store, string folder, bool byHand = false, bool holdsGroup = false)
     {
+        HoldsGroup = holdsGroup;
         (_store, Folder, Id, _byHand) = (store, folder, Path.GetFileName(folder).ToLowerInvariant(), byHand);
         _stateFile = store.PathOf("agents", Id, "state.json");
         _state = Store.Read(_stateFile, FileJson.Default.AgentState);
@@ -173,7 +177,7 @@ public sealed class Agent
         if (_grant.Waits || _byHand && !_seen && _grant.Config is null) { Wait(asked); return; }
         // The first time that it is seen, as after the update that brought this, what is there is what the owner gave it.
         var lost = _seen && _grant.Config is null;
-        var (config, wider) = Grants.Weigh(asked, _grant.Config ?? (_seen ? Grants.Least(asked) : asked));
+        var (config, wider) = Grants.Weigh(asked, _grant.Config ?? (_seen ? Grants.Least(asked) : asked), HoldsGroup);
         var seal = Grants.Seal(wider);
         var told = _grant.Told == seal;
         if (wider.Count == 0) (Wants, AllWanted) = (null, null);
@@ -189,7 +193,7 @@ public sealed class Agent
         if (lost)
         {
             // The agent goes on working, so what is only in agent.json counts. The owner is the one who knows if it is right.
-            var taken = Grants.Brief(Grants.Weigh(asked, Grants.Nothing(asked)).Wider.Except(wider));
+            var taken = Grants.Brief(Grants.Weigh(asked, Grants.Nothing(asked), HoldsGroup).Wider.Except(wider));
             _lost = Texts.T($"What you had granted to this agent could not be read, and there was no copy of it, so this was taken from agent.json as it is: {taken}. Check it in Edit; saving there says that it is right.",
                 $"O que você tinha concedido a este agente não pôde ser lido, e não havia cópia, então isto foi tirado do agent.json como está: {taken}. Confira em Editar; salvar lá diz que está certo.");
             Note("error", _lost);
@@ -203,7 +207,7 @@ public sealed class Agent
 
     private void Wait(AgentConfig asked)
     {
-        var wider = Grants.Weigh(asked, Grants.Nothing(asked)).Wider;
+        var wider = Grants.Weigh(asked, Grants.Nothing(asked), HoldsGroup).Wider;
         var seal = Grants.Seal(wider);
         var first = !_grant.Waits;
         var why = _grant.Denied ? Texts.T("You said no to this agent, so it does nothing.", "Você disse não a este agente, então ele não faz nada.")
@@ -219,7 +223,7 @@ public sealed class Agent
 
     /// <summary>What the owner reads before saying yes to it: where it is and all that it gets.</summary>
     internal string Introduction => Texts.T("New agent, in a folder that was made by hand", "Agente novo, em uma pasta criada à mão") + Texts.T($"\nfolder: {Grants.Visible(Folder)}\nprogram: {Asked.Cli}, permission: {Asked.Permission}\nit gets:\n", $"\npasta: {Grants.Visible(Folder)}\nprograma: {Asked.Cli}, permissão: {Asked.Permission}\nele recebe:\n")
-        + Grants.All(Grants.Weigh(Asked, Grants.Nothing(Asked)).Wider, Asked);
+        + Grants.All(Grants.Weigh(Asked, Grants.Nothing(Asked), HoldsGroup).Wider, Asked);
 
     /// <summary>The owner answered about it. A yes is to what was shown: what the file asks for beyond that by now waits, as in any agent.</summary>
     internal void Answered(AgentConfig? shown)
@@ -253,7 +257,21 @@ public sealed class Agent
     }
 
     /// <summary>What these settings have beyond what was granted.</summary>
-    internal List<string> Beyond(AgentConfig c) => Grants.Weigh(c, _grant.Config ?? (Waits ? Grants.Nothing(c) : Grants.Least(c))).Wider;
+    internal List<string> Beyond(AgentConfig c) => Grants.Weigh(c, _grant.Config ?? (Waits ? Grants.Nothing(c) : Grants.Least(c)), HoldsGroup).Wider;
+
+    /// <summary>Its group has another name now.</summary>
+    internal void Renamed(string old, string now)
+    {
+        if (_grant.Config is { } had && had.Group == old)
+        {
+            var c = Grants.Clone(had);
+            c.Group = now;
+            Keep(new() { Config = c, Told = _grant.Told, Waits = _grant.Waits, Denied = _grant.Denied });
+        }
+        if (Problem is not null || Asked.Group != old) return;
+        Asked.Group = now;
+        Store.Write(Path.Combine(Folder, "agent.json"), Asked, FileJson.Default.AgentConfig);
+    }
 
     /// <summary>Someone who may do it gives the agent all that is in these settings.</summary>
     internal void Give(AgentConfig c)

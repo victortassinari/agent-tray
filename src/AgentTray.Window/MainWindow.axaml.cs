@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     {
         All.Classes.Set("narrow", s.Width < 900);
         All.Classes.Set("tiny", s.Width < 560);
+        All.Classes.Set("low", s.Height < 420);
     }
 
     /// <summary>Never larger than the screen, which on a phone by remote access is small.</summary>
@@ -106,7 +107,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
         Problem.IsVisible = problem.Length > 0;
         ProblemText.Text = problem;
         ProblemAction.IsVisible = s is null;
-        NewButton.IsEnabled = AddGroup.IsEnabled = s is not null;
+        NewButton.IsEnabled = AddGroup.IsEnabled = WallsButton.IsEnabled = s is not null;
         if (s is null) return;
         _state = s;
         RoutesButton.IsVisible = s.Settings.CourierFolder.Length > 0;
@@ -283,6 +284,7 @@ public sealed partial class MainWindow : Avalonia.Controls.Window
     private async void OpenComputers(object? s, RoutedEventArgs e) => await Dialog(new ComputersDialog(_state));
     private async void OpenPanel(object? s, RoutedEventArgs e) { if (await Send(new() { Command = "web-start" }) is { Web: { } w }) Desktop.Browse(RemotePanel.Link(w.Port, w.Code)); }
     private async void OpenQuotas(object? s, RoutedEventArgs e) => await Dialog(new QuotasDialog(_state));
+    private async void OpenWalls(object? s, RoutedEventArgs e) => await Dialog(new WallsDialog(_state, _group));
     private async void OpenSettings(object? s, RoutedEventArgs e) => await Dialog(new SettingsDialog(_state));
 
     private async void StartResident(object? s, RoutedEventArgs e)

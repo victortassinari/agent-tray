@@ -368,7 +368,7 @@ public sealed partial class Hub : IDisposable
                 if (l.SessionId is { } id && id != s.SessionId) { s.SessionId = id; changed = true; SaveSaved(); }
                 if (l is { Sure: true, Blank: true } && s.SessionId is not null) { s.SessionId = null; changed = true; SaveSaved(); }
                 if (s.Cli == Cli.Shell) continue;
-                if (Learn(s, l) | s.Blank != (s.Blank = l.Blank)) SaveSaved();
+                if (Learn(s, l) | s.Blank != (s.Blank = l.Remote is null ? l.Blank : s.Blank)) SaveSaved(); // of another computer nothing is known
             }
         }
         if (!_restoring && !_closing)
@@ -629,7 +629,7 @@ public sealed partial class Hub : IDisposable
                 // What runs there cannot be seen, so the id of the conversation is given from here.
                 var known = s.Cli == "claude";
                 if (known && s.SessionId is null) { s.SessionId = Guid.NewGuid().ToString(); lock (_lock) if (_saved.Contains(s)) SaveSaved(); }
-                var args = Cli.Get(s.Cli).Open(known ? null : s.SessionId, !known && !fresh && s.SessionId is null, s.Model, Permissions.Clean(s.Permission));
+                var args = Cli.Get(s.Cli).Open(known ? null : s.SessionId, !known && !fresh && !s.Blank && s.SessionId is null, s.Model, Permissions.Clean(s.Permission));
                 if (s.OpenedBy is not null) args.AddRange(Cli.Get(s.Cli).Exactly(Permissions.Clean(s.Permission)).Args);
                 await _terminals.Open(s, args, visible);
             }
@@ -850,7 +850,7 @@ public sealed partial class Hub : IDisposable
                 foreach (var d in Directory.EnumerateDirectories(_settings.AgentsFolder).Where(d => File.Exists(Path.Combine(d, "agent.json"))))
                 {
                     var id = Path.GetFileName(d).ToLowerInvariant();
-                    if ((_agents.TryGetValue(id, out var a) || _parted.TryGetValue(id, out a)) && a.Folder == d) a.Reload(); else (a = new Agent(_store, d, _known?.Contains(id) != true)).EndLeftovers();
+                    if ((_agents.TryGetValue(id, out var a) || _parted.TryGetValue(id, out a)) && a.Folder == d) { a.HoldsGroup = Walled; a.Reload(); } else (a = new Agent(_store, d, _known?.Contains(id) != true, Walled)).EndLeftovers();
                     if (_parted.Remove(id)) a.Back();
                     _absent.Remove(id);
                     found[id] = a;
@@ -986,9 +986,11 @@ public sealed partial class Hub : IDisposable
         try
         {
             var by = CallerOf(r, caller);
-            if (by is not null) Allow(by, r);
+            if (by is not null) Wall(by, r); // first: what it may not see is not there, whatever permission it has
+            if (by is not null && !Free(r.Command)) Allow(by, r);
             var response = await Do(r, by);
-            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "scheduled" or "task" or "peek" or "message" or "web" or "web-check" or "web-code" or "courier")) Changed?.Invoke();
+            if (by is not null) response = Shown(by, r, response);
+            if (r.Command is not ("state" or "agent" or "recent" or "conversations" or "models" or "quotas" or "stats" or "scheduled" or "task" or "peek" or "message" or "web" or "web-check" or "web-code" or "courier" or "reach")) Changed?.Invoke();
             return response;
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -1015,7 +1017,8 @@ public sealed partial class Hub : IDisposable
                 _ = Cli.Get(s.Cli = CliFor(s.Cli, by));
                 s.Permission = Born(_settings, s.Permission, by?.Permission);
                 s.Id = Store.NewId();
-                (s.OpenedBy, s.Asleep, s.Flags, s.Omitted, s.Blank) = (by?.Who, false, null, null, false);
+                lock (_lock) s.Line = by?.All.SelectMany(c => Line(c.Who)).Where(w => w != by.Who).Distinct().ToList() is { Count: > 0 } line ? line : null;
+                (s.OpenedBy, s.Asleep, s.Flags, s.Omitted, s.Blank) = (by?.Who, false, null, null, by is not null && Walled && s.SessionId is null); // with groups apart, the last conversation of a folder may be of others
                 s.Run = null;
                 if (s.Cli == Cli.Shell) Plain(s, by);
                 if (by is not null)
@@ -1095,9 +1098,10 @@ public sealed partial class Hub : IDisposable
                 if (l.Remote is null && l.Cli != "claude") _terminals.WithStatus(l);
                 return new() { Screen = Desktop.Current.Screen(_terminals.Find(l.TrayId ?? ""), l.Pid) is { Length: > 0 } text ? text : throw new InvalidOperationException("Its screen cannot be read here. See it with: atray show " + r.Id) };
             }
-            case "messages": return new() { Steps = _store.Trail.Last(r.Text, r.Flag ? 1000 : 20) };
+            case "messages": return new() { Steps = _store.Trail.Last(r.Text, r.Flag ? 1000 : 20, Watchable(by)) };
             case "message": return new() { Text = _deliveries.Text(r.Id ?? "") };
             case "reply": return new() { Text = await _deliveries.Reply(r.Id!, r.Text ?? "") };
+            case "reach": return new() { Reach = Reached(by, (r.Text ?? "").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)) };
             case "models":
             {
                 var cli = Cli.Get(r.Id!);
@@ -1122,7 +1126,7 @@ public sealed partial class Hub : IDisposable
                 var reading = CountSpent();
                 // The first time there may be years to read.
                 await Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds(10)));
-                return new() { Usage = await Task.Run(() => _store.Usage.Of(Usage.By(r.Text), Usage.Since(r.Id))), Text = reading.IsCompleted ? null : "Still reading what there is from before: there will be more in a moment." };
+                return new() { Usage = await Task.Run(() => _store.Usage.Of(Usage.By(r.Text), Usage.Since(r.Id), Watchable(by))), Text = reading.IsCompleted ? null : "Still reading what there is from before: there will be more in a moment." };
             }
             case "ask":
                 if (string.IsNullOrWhiteSpace(r.Text)) throw new ArgumentException("The request is empty.");
@@ -1168,6 +1172,7 @@ public sealed partial class Hub : IDisposable
                     (_known ??= []).Add(made); // made here: nobody has to ask about it
                     try { LoadAgents(); } finally { if (!before) _known.Remove(made); }
                 }
+                Inherit(by, made);
                 lock (_lock)
                     if (_agents.GetValueOrDefault(made) is { Wants: not null } again) // one with this name was here before, with less
                         if (NotTheirs(by, again, c).Count == 0) again.Give(c); else return new() { Id = made, Text = again.AllWanted };
@@ -1265,6 +1270,11 @@ public sealed partial class Hub : IDisposable
                 n2.Groups = n2.Groups.Where(g => g.Name.Trim().Length > 0).DistinctBy(g => g.Name.Trim().ToLowerInvariant()).ToList();
                 lock (_lock)
                 {
+                    var (was, to) = r.Text is { Length: > 0 } o && r.Id is { Length: > 0 } i && o != i ? (Walls.Group + o, Walls.Group + i) : ("", "");
+                    // What an agent was not shown is still there.
+                    if (by is not null && Walled) (n2.Groups, n2.Routes) = (_settings.Groups, _settings.Routes);
+                    // Who says nothing about the walls leaves them as they are.
+                    n2.Walls = (n2.Walls ?? _settings.Walls) is { } walls ? Walls.Clean(walls.Select(w => new Wall { Of = w.Of == was ? to : w.Of, From = w.From == was ? to : w.From, Allow = w.Allow }), [.. n2.Groups.Select(g => g.Name)]) : null;
                     _chosen |= n2.AgentsFolder != _settings.AgentsFolder; // choosing it is saying yes to what is there
                     _settings = n2;
                     Store.Write(SettingsFile, _settings, FileJson.Default.Settings);
@@ -1273,7 +1283,7 @@ public sealed partial class Hub : IDisposable
                     {
                         foreach (var s in _saved.Where(s => s.Group == old)) s.Group = now;
                         SaveSaved();
-                        foreach (var x in _agents.Values.Where(x => x.Problem is null && x.Asked.Group == old)) { x.Asked.Group = now; Store.Write(Path.Combine(x.Folder, "agent.json"), x.Asked, FileJson.Default.AgentConfig); }
+                        foreach (var x in _agents.Values) x.Renamed(old, now);
                     }
                 }
                 LoadAgents();

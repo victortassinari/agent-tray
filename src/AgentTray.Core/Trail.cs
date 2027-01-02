@@ -62,9 +62,10 @@ public sealed class Trail(Store store)
     internal List<Step> Since(DateTimeOffset from) => [.. All().Where(s => s.At > from)];
 
     /// <summary>The steps of the last messages, together, the oldest message first. <paramref name="about"/> is an id or a part of the conversation.</summary>
-    internal List<Step> Last(string? about, int messages)
+    /// <param name="of">Only the messages where everyone that took part is one of these, if it is said.</param>
+    internal List<Step> Last(string? about, int messages, Func<string, bool>? of = null)
     {
         var all = All();
-        return [.. all.GroupBy(s => s.Id).Where(g => about is not { Length: > 0 } || g.Key == about || g.Any(s => s.From.Contains(about, StringComparison.OrdinalIgnoreCase))).TakeLast(messages).SelectMany(g => g)];
+        return [.. all.GroupBy(s => s.Id).Where(g => about is not { Length: > 0 } || g.Key == about || g.Any(s => s.From.Contains(about, StringComparison.OrdinalIgnoreCase))).Where(g => of is null || g.Any(s => s.Who is not null) && g.All(s => s.Who is null or "another program" || of(s.Who))).TakeLast(messages).SelectMany(g => g)];
     }
 }

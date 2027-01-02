@@ -47,9 +47,10 @@ internal static partial class Grants
     /// <summary>
     /// What is asked for, with every field that would give more power left as it was granted, and those with their values, exactly as they are: who shows them
     /// uses <see cref="Brief"/> or <see cref="All"/>. Less power counts at once. The name is one of them, because it is how the owner knows who asks. The
-    /// description, the group, the model, the effort, the time limit and the text of the service give none, except for a model or an effort that is an option.
+    /// description, the model, the effort, the time limit and the text of the service give none, except for a model or an effort that is an option; nor does the
+    /// group, unless the owner set groups apart (<paramref name="group"/>).
     /// </summary>
-    internal static (AgentConfig Config, List<string> Wider) Weigh(AgentConfig asked, AgentConfig granted)
+    internal static (AgentConfig Config, List<string> Wider) Weigh(AgentConfig asked, AgentConfig granted, bool group = false)
     {
         var (c, had, wider) = (Clone(asked), Clone(granted), new List<string>());
         void Hold(bool more, string what, Action back)
@@ -63,6 +64,7 @@ internal static partial class Grants
         static bool Same(string? a, string? b) => (string.IsNullOrWhiteSpace(a) ? null : a) == (string.IsNullOrWhiteSpace(b) ? null : b);
 
         Hold(asked.Name != had.Name, $"name ({asked.Name})", () => c.Name = had.Name);
+        Hold(group && !asked.Group.Trim().Equals(had.Group.Trim(), StringComparison.OrdinalIgnoreCase), $"group ({(asked.Group.Length == 0 ? "none" : asked.Group)})", () => c.Group = had.Group);
         // The same permission is something else in another CLI, and the model belongs to it.
         Hold(asked.Cli != had.Cli, $"cli ({asked.Cli})", () => (c.Cli, c.Model, c.Effort) = (had.Cli, had.Model, had.Effort));
         Hold(Cli.IsOption(asked.Model) && !Same(asked.Model, had.Model), $"model ({asked.Model})", () => c.Model = had.Model);

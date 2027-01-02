@@ -96,6 +96,13 @@ const string help = """
     Groups
       atray groups
       atray group <name> [--rename N] [--color #1A73E8] [--folder F]... [--browser on|off] [--browser-keep-open on|off] [--remove]
+      atray walls                                  what agents and terminals may do with each other. Without any, whatever their permission lets them
+      atray wall <of whom> [--from others] --allow see,talk,watch,meddle | all | none | default
+                                                   of whom: a group, an agent, a terminal, or no-group. from: others (those of other groups), self (the group
+                                                   with itself), or a group, an agent, a terminal. What is said of an agent or a terminal counts before its group
+                                                   see: it is in the list. talk: send and ask. watch: peek, result, agent, messages and stats. meddle: open, stop,
+                                                   close, edit and schedule for it. It only takes away, and only you change it
+      atray reach <pid>...                         for other programs where agents meet: what who runs this may do with who runs those processes
 
     --json prints the answer as JSON. An empty value ("") clears an option. Exit codes: 0 done, 1 refused, 2 not running, 3 not finished (wait).
     """;
@@ -518,6 +525,39 @@ try
         {
             var s = await State();
             return Print(new() { State = s }, () => { foreach (var g in s.Settings.Groups) Console.WriteLine($"{g.Name,-20} {g.Color}  {string.Join("  ", g.Folders)}"); });
+        }
+        case "walls":
+        {
+            Known(1);
+            var s = await State();
+            string Called(string who) => who == Walls.Others ? "others" : who == Walls.Group ? "no-group" : who.StartsWith(Walls.Group) ? who[Walls.Group.Length..] : s.Items.FirstOrDefault(i => i.Id == who[(who.IndexOf(':') + 1)..]) is { } i ? $"{i.Name} ({who})" : who;
+            return Print(new() { State = s }, () =>
+            {
+                if (s.Settings.Walls is not { Count: > 0 } all) Console.WriteLine("No rules, or none that you may see. Without one, each may do whatever its permission lets it.");
+                else foreach (var w in all) Console.WriteLine($"{Called(w.Of),-30} from {(w.From == w.Of ? "self" : Called(w.From)),-30} {(w.Allow.Count == 0 ? "none" : string.Join(",", w.Allow))}");
+            });
+        }
+        case "wall":
+        {
+            Known(2, "--from", "--allow");
+            var v = await State();
+            var s = v.Settings;
+            string Who(string who) => who == "no-group" ? Walls.Group : who.StartsWith(Walls.Group) || who.StartsWith(Walls.Agent) || who.StartsWith(Walls.Terminal) ? who
+                : s.Groups.FirstOrDefault(g => g.Name.Equals(who, StringComparison.OrdinalIgnoreCase)) is { } g ? Walls.Group + g.Name
+                : v.Items.FirstOrDefault(i => i.Id.Equals(who, StringComparison.OrdinalIgnoreCase)) is { } i ? (i.Kind == "agent" ? Walls.Agent : Walls.Terminal) + i.Id
+                : throw new ArgumentException($"There is no group, agent or terminal called {who}.");
+            var of = Who(Needs(1));
+            var from = Option("--from") is not { } f || f == Walls.Others ? Walls.Others : f == "self" ? of.StartsWith(Walls.Group) ? of : throw new ArgumentException("self is for a group.") : Who(f);
+            var allow = Option("--allow") ?? throw new ArgumentException("Say what is allowed, with --allow. See: atray help");
+            s.Walls ??= [];
+            s.Walls.RemoveAll(w => w.Of == of && w.From == from);
+            if (allow != "default") s.Walls.Add(new() { Of = of, From = from, Allow = allow switch { "all" => [.. Walls.Words], "none" or "" => [], _ => Walls.Write(Walls.Read(allow.Split(','))) } });
+            return Print(await Ask(new() { Command = "settings", Settings = s }));
+        }
+        case "reach":
+        {
+            var r = await Ask(new() { Command = "reach", Text = string.Join(' ', args.Skip(1)) });
+            return Print(r, () => { foreach (var (pid, may) in r.Reach ?? []) Console.WriteLine($"{pid}: {(may.Count == 0 ? "none" : string.Join(",", may))}"); });
         }
         case "group":
         {

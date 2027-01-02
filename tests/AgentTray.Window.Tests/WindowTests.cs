@@ -89,7 +89,7 @@ public sealed class WindowTests
         }
     }, width, height);
 
-    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers", "routines" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
+    public static TheoryData<string, string> Dialogs() { var d = new TheoryData<string, string>(); foreach (var n in new[] { "terminal", "session", "agent", "group", "recent", "settings", "routes", "service", "quotas", "computers", "routines", "walls" }) { d.Add(n, "dark"); d.Add(n, "light"); } return d; }
 
     [Theory, MemberData(nameof(Dialogs))]
     public Task Every_dialog_opens_and_escape_closes_it(string name, string theme) => On(theme, theme == "light" ? "pt" : "en", async (w, s) =>
@@ -99,6 +99,7 @@ public sealed class WindowTests
             "terminal" => new TerminalDialog(s, "Shop"), "session" => new SessionDialog(s, s.Items[^1]), "agent" => new AgentDialog(s, null, "Personal"), "group" => new GroupDialog(s, "Shop"),
             "recent" => new RecentDialog(s, [new() { Cli = "claude", Folder = "/code/shop", SessionId = "1", Title = "Fix the checkout", At = DateTimeOffset.Now }, new() { Cli = "claude", Folder = "/code/blog", SessionId = "2", Title = "Write about tests", At = DateTimeOffset.Now }], null),
             "routines" => new RoutinesDialog(s, new() { Id = "shop", Kind = "agent", Name = "Shop", Cli = "claude" }), "quotas" => new QuotasDialog(s), "computers" => new ComputersDialog(s),
+            "walls" => new WallsDialog(s, "Shop"),
             "routes" => new RoutesDialog(s, Talks()), "service" => new AgentDialog(s, new() { Name = "Front desk", Cli = "claude", Service = new() { Enabled = true } }, "Shop", "front"),
             _ => new SettingsDialog(s),
         };
@@ -255,6 +256,35 @@ public sealed class WindowTests
         Named<TextBox>(d, language == "pt" ? "Faixa de horário, quando repete" : "Hours, when it repeats").Text = "9:00-18:00";
         var made = (await d.Build()).Item1;
         Assert.Equal(("schedule", "daily", "terminal:aaaaa1", "30m", "09:00", "18:00", "See the queue", null), (made.Command, made.Text, made.Schedule!.Agent, made.Schedule.At, made.Schedule.From, made.Schedule.To, made.Schedule.Text, made.Schedule.Model));
+        Assert.False(ended.IsCompleted);
+        d.Done("");
+    }, width, height);
+
+    [Theory, InlineData("dark", "en", 1240, 780), InlineData("light", "pt", 1240, 780), InlineData("dark", "pt", 390, 700)]
+    public Task Walls_are_seen_made_and_taken_away(string theme, string language, double width, double height) => On(theme, language, async (w, s) =>
+    {
+        var pt = language == "pt";
+        s.Settings.Walls = [new() { Of = "group:Shop", From = "others", Allow = ["see", "talk"] }, new() { Of = "group:Shop", From = "agent:home", Allow = ["see", "talk", "watch", "meddle"] }, new() { Of = "group:Personal", From = "group:Personal" }];
+        Settings? saved = null;
+        var d = new WallsDialog(s, "Shop");
+        var ended = w.Dialog(d);
+        d.Send = r => { if (r.Command == "settings") s.Settings = saved = r.Settings!; return Task.FromResult(new Response { State = s }); };
+        await Settle();
+        Shot(w, $"walls-full-{theme}-{width}");
+        var may = d.GetVisualDescendants().OfType<CheckBox>().ToList();
+        Assert.Equal([true, true, false, false], may.Select(c => c.IsChecked == true)); // what counts for the two that are chosen
+        may[3].IsChecked = true;
+        may[0].IsChecked = false; // who does not see it does nothing with it
+        Assert.All(may, c => Assert.False(c.IsChecked));
+        may[2].IsChecked = true;
+        Assert.True(may[0].IsChecked);
+        await d.Send((await d.Build()).Item1);
+        Assert.Equal(["see", "watch"], saved!.Walls!.Single(x => x is { Of: "group:Shop", From: "others" }).Allow);
+        Assert.Equal(3, saved.Walls!.Count);
+        var gone = d.GetVisualDescendants().OfType<Button>().First(b => (Avalonia.Automation.AutomationProperties.GetName(b) ?? "").StartsWith(pt ? "Remover" : "Remove"));
+        gone.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Settle();
+        Assert.Equal(2, s.Settings.Walls!.Count);
         Assert.False(ended.IsCompleted);
         d.Done("");
     }, width, height);
