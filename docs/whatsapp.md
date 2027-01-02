@@ -178,6 +178,10 @@ What asks:
 - **What an MCP server asks before it does something**, as whether an e-mail may go: it arrives with all of what would be done, taken from the record of the conversation
   when the screen cuts it, and with **Accept** and **Decline** as numbers. If there is something to choose, as "just this once", there is one Accept for each. One that is
   not only for this time has a ⚠️ beside it. As everywhere here, only `owner` answers, and never with a forwarded message.
+- **A number alone, without quoting**, right after a question in the conversation of the approvals, is for that question. If it fits more than one that is open, nothing is done and you
+  are asked which. After a message of the agent, it goes to the agent, as any other text.
+- Questions go out with the answers of the agents, in order, and not after them, except in the quiet hours of the courier. When Agent Tray restarts, a question that is still on the
+  screen keeps its name and is not sent again. A permission whose time is not known is.
 - **Any other screen that waits for a key**: it arrives as it is, and each number presses one key (Enter, the arrows, Space). After each one the screen
   comes again. Enter and Space are only there when all of it is shown and it is clear what is marked, and never for a permission, the trust in a folder or a sign in of Claude Code:
   then only the arrows and Esc work from there.

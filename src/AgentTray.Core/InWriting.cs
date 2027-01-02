@@ -9,6 +9,8 @@ public sealed class WrittenQuestion
     public string Terminal { get; set; } = "";
     public string Text { get; set; } = "";
     public DateTimeOffset At { get; set; }
+    /// <summary>An answer came. Another one still goes, when it says the name.</summary>
+    public bool Answered { get; set; }
 }
 
 /// <summary>
@@ -95,6 +97,9 @@ internal sealed partial class InWriting(Store store)
         return late ? "ok, the courier has it and sends it when it can. End your turn: the answer is typed here when it comes." : "ok. End your turn: the answer is typed here when it comes.";
     }
 
+    /// <summary>It was asked, and no answer came yet.</summary>
+    internal bool Waits(string id) { lock (_lock) return All.Any(q => q.Id == id && !q.Answered); }
+
     /// <summary>True when the message answers one of these. It goes to the terminal as any message of a conversation: closed, it opens, and what it says goes back there.</summary>
     internal bool Take(Incoming m)
     {
@@ -107,6 +112,13 @@ internal sealed partial class InWriting(Store store)
         m.Message.From = $"{m.Account}/{m.Conversation}";
         m.Message.Text = $"[Agent Tray: this is the answer of the owner to what you asked with atray question ({asked.Id}): {Deliveries.Quoted(Agent.Short(asked.Text, 400))}.] {m.Message.Text}";
         Deliver(asked.Terminal, m.Message);
+        lock (_lock)
+        {
+            if (asked.Answered) return true;
+            asked.Answered = true;
+            try { Store.Write(_file, All, FileJson.Default.ListWrittenQuestion); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { store.LogOnce("a question that was answered", e); }
+        }
         return true;
     }
 }

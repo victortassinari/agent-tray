@@ -232,6 +232,10 @@ internal readonly record struct Incoming(string Account, string Conversation, st
     public bool FromCourier { get; init; }
     /// <summary>Closed by the courier with the key of a question about a password: what was written is only in here.</summary>
     public string? Sealed { get; init; }
+    /// <summary>It quotes another message, whoever wrote that.</summary>
+    public bool Quotes { get; init; }
+    /// <summary>When the person wrote it, as far as the courier says.</summary>
+    public DateTimeOffset Wrote { get; init; }
     /// <summary>The courier took that message out of the conversation.</summary>
     public bool Erased { get; init; }
     /// <summary>The words are of someone else, and a person of the list sent them.</summary>
@@ -261,6 +265,11 @@ internal readonly record struct Incoming(string Account, string Conversation, st
     /// <summary>It answers, or calls by name, another program.</summary>
     public bool IsFor(string? agent) => For is null || For.Equals(agent, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The courier says it when the message took long. If not, its name begins with when it came.</summary>
+    private static DateTimeOffset WhenWritten(string? said, string id) =>
+        DateTime.TryParseExact(said, "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var at) ? at
+        : id.Split('-')[0] is { Length: 13 } n && long.TryParse(n, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ms) ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.Now;
+
     /// <summary>
     /// The courier computes `authority` from the number the server gives; the text cannot change it. Null means a message that must not wake anyone:
     /// from an unknown sender, or forwarded, until <see cref="Vouched"/>.
@@ -281,6 +290,7 @@ internal readonly record struct Incoming(string Account, string Conversation, st
             Id = id, Text = line, Reply = true, Voice = Get("reply_with") == "voice", At = DateTimeOffset.Now,
             Guest = authority == "guest", Permission = authority is "read" or "guest" ? Permissions.Safe : null, // whoever may only read cannot make the agent act
         }) { Known = Get("role") is "owner" or "participant", FromCourier = e.TryGetProperty("courier_note", out var note) && note.ValueKind == JsonValueKind.True,
+            Quotes = e.TryGetProperty("quoted", out var q) && q.ValueKind == JsonValueKind.Object, Wrote = WhenWritten(Get("written"), id),
             Forwarded = On("forwarded") && !On("uncertain"), Sealed = Get("sealed"), Erased = On("erased") };
     }
 }
