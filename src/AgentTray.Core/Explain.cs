@@ -66,7 +66,7 @@ internal static partial class Explain
 
     /// <summary>With one of these, a program does more than its name says, or works on something else than the project.</summary>
     [GeneratedRegex(@"^(?:-f|--file|-C|--prefix|--makefile|--directory|--manifest-path|--upload-pack|--receive-pack|--exec|-c|--config|--script-shell|--node-options)(?:=|$)|^-[fC].")] private static partial Regex Elsewhere();
-    [GeneratedRegex(@"^(?:--force|-f|--hard|--force-with-lease|--delete|-d|--mirror|\+.*)(?:=|$)", RegexOptions.IgnoreCase)] private static partial Regex Forces();
+    [GeneratedRegex(@"^(?:--force|-f|--hard|--force-with-lease|--delete|-d|--mirror|--discard-changes|\+.*)(?:=|$)", RegexOptions.IgnoreCase)] private static partial Regex Forces();
     [GeneratedRegex(@"^(?:-X.*|--request|--data.*|--json|-d.*|-F.*|--form.*|-T.*|--upload-file|-method|-body|-infile|-form|--post.*|--body.*|-K.*|--config|-u.*|-H.*|--header.*|-headers)$", RegexOptions.IgnoreCase)] private static partial Regex Sends();
     [GeneratedRegex(@"^\d+(?:,(?:\d+|\$))?p$")] private static partial Regex Pages();
     [GeneratedRegex(@"^[\w-]+(?:/[\w.-]+)*$")] private static partial Regex Plain();
@@ -90,7 +90,7 @@ internal static partial class Explain
             if (c == '\n' || c == ';' || c == '|') Part();
             else if (c == '&') Part();
             else if (c is ' ' or '\t') Word();
-            else if (c == '#' && !open) { while (i + 1 < text.Length && text[i + 1] != '\n') i++; }
+            else if (c == '#' && !open) { while (i + 1 < text.Length && text[i + 1] != '\n') if (text[++i] is '\u2028' or '\u2029' || char.IsControl(text[i])) odd = true; }
             else if (c is '"' or '\'')
             {
                 var end = text.IndexOf(c, i + 1);
@@ -127,7 +127,7 @@ internal static partial class Explain
     private static (string Does, Risk Risk, bool Admin)? Command(string? text, bool broken)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        var (does, strange, risk, admin) = (new List<string>(), new List<string>(), Risk.Reads, false);
+        var (does, strange, risk, admin, away) = (new List<string>(), new List<string>(), Risk.Reads, false, false);
         var (parts, inside, writes) = Words(text);
         var named = Secrets.Hide(text) == text;
         foreach (var words in parts)
@@ -135,18 +135,23 @@ internal static partial class Explain
             while (words.Count > 0 && words[0] is "sudo" or "doas" or "time" or "nice") { admin |= words[0] is "sudo" or "doas"; words.RemoveAt(0); }
             if (words.Count == 0) { inside = true; continue; }
             var name = words[0];
-            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-            if (words.Count > 3 && name == "git" && words[1] == "-C" && words[2].All(x => char.IsLetterOrDigit(x) || "/\\:._-~".Contains(x))) words.RemoveRange(1, 2);
+            var exe = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exe) name = name[..^4];
+            if (words.Count > 3 && name == "git" && words[1] == "-C" && words[2].All(x => char.IsLetterOrDigit(x) || "/\\:._-~".Contains(x))) { words.RemoveRange(1, 2); away = true; }
             var (key, rest) = words.Count > 1 && Programs.ContainsKey($"{name} {words[1]}") ? ($"{name} {words[1]}", words[2..]) : (name, words[1..]);
             var options = rest.Where(w => w.StartsWith('-') || w.StartsWith('+')).ToList();
             // A path, or a variable before it, makes it another program.
             if (!Programs.TryGetValue(key, out var one)) { strange.Add(named && Name().IsMatch(name) ? $"`{name}`" : Texts.T("a part of it", "uma parte dele")); continue; }
             var (said, its) = (one.Said, one.Risk);
             if (key == "find" && options.Contains("-delete")) (said, its) = (Texts.T("changes or deletes files", "muda ou apaga arquivos"), Risk.Destroys);
-            else if (its == Risk.Reads && !Looks(key, rest, options)) { strange.Add(Texts.T($"`{key}` with those options", $"`{key}` com essas opções")); continue; }
-            else if (its is Risk.Runs or Risk.Changes or Risk.Goes && one != Downloads && !key.StartsWith("gh ") && rest.Any(o => Elsewhere().IsMatch(o)) && !(key is "git push" or "git commit" or "cp" or "mv")) { strange.Add(Texts.T($"`{key}` with those options", $"`{key}` com essas opções")); continue; }
+            else if (its == Risk.Reads && (exe && name != "git" || !Looks(key, rest, options)) || its == Risk.Runs && !rest.All(w => Usual().IsMatch(w) || key.StartsWith("dotnet ") && w is "-c")) { strange.Add(Texts.T($"`{key}` with those options", $"`{key}` com essas opções")); continue; }
+            else if (its is Risk.Changes or Risk.Goes && one != Downloads && !key.StartsWith("gh ") && rest.Any(o => Elsewhere().IsMatch(o)) && !(key is "git push" or "git commit" or "cp" or "mv")) { strange.Add(Texts.T($"`{key}` with those options", $"`{key}` com essas opções")); continue; }
             if (one == Downloads && rest.Any(o => Sends().IsMatch(o))) said = Texts.T("sends something to the internet", "envia algo para a internet");
             if (name == "git" && its != Risk.Reads && rest.Any(o => Forces().IsMatch(o))) (said, its) = (said + Texts.T(", by force", ", à força"), Risk.Destroys);
+            if (key == "git stash" && rest.Any(w => w is "clear" or "drop")) (said, its) = (Texts.T("throws away changes that were put aside", "joga fora mudanças guardadas à parte"), Risk.Destroys);
+            // In another folder git follows the settings of that one, and they may run programs.
+            away |= key is "cd" or "set-location";
+            if (away && name == "git" && its == Risk.Reads) its = Risk.Runs;
             if (!does.Contains(said)) does.Add(said);
             if (its > risk) risk = its;
         }
@@ -162,20 +167,29 @@ internal static partial class Explain
         return (some, risk, admin);
     }
 
+    /// <summary>What the code of the project itself is run with. A path to another place, a setting or another file would make it run something else.</summary>
+    [GeneratedRegex(@"^(?:-[qvs]|-m:\d+|-v:\w+|-j\d*|--|--(?:nologo|no-build|no-restore|release|filter|verbose|quiet|silent)|(?!-|\+|/|~|[A-Za-z]:[/\\]|\.\.(?:/|$))(?!.*(?://|/\.\./))[^=\\]*)$")] private static partial Regex Usual();
+
     private static bool Looks(string key, List<string> rest, List<string> options)
     {
+        // An address of another computer is called only by being looked at.
+        if (Programs[key] != Prints && rest.Any(w => w.Replace('\\', '/').Contains("//"))) return false;
         if (!Safe.TryGetValue(key, out var safe)) return false;
         if (safe is not null && options.Any(o => !(key == "date" && o[0] == '+') && !Regex.IsMatch(o, $"^(?:{safe})$"))) return false;
-        var words = rest.Except(options).ToList();
+        var words = rest.Where(w => !options.Contains(w)).ToList();
         return key switch
         {
             "sed" => options.Count == 1 && rest.Count > 1 && rest[0] == "-n" && Pages().IsMatch(rest[1]), // its scripts write and run
-            "uniq" => words.Count < 2, // the second is where it writes
+            "uniq" => words.Count < 2 && !words.Any(w => w.IndexOfAny(['*', '?', '[']) >= 0), // the second is where it writes
             "date" => words.Count == 0,
             "git fetch" => words.All(w => Plain().IsMatch(w)),
             _ => true,
         };
     }
+
+    /// <summary>It is the name of a tool and what it was called with, and not a screen: what comes further on is only a part of that.</summary>
+    private static bool Record(IReadOnlyList<string> lines) => lines.Count > 1 && Name().IsMatch(lines[0].Trim()) && Field().IsMatch(lines[1]);
+    [GeneratedRegex(@"^\w+: ")] private static partial Regex Field();
 
     /// <summary>The command in the words of a question, whoever asks. Null when it is not about one.</summary>
     /// <param name="list">It is a list of another program, that marks the command with a $.</param>
@@ -190,14 +204,14 @@ internal static partial class Explain
             while (rest.Count > 0 && (rest[^1].Trim().Length == 0 || (screen ? Asked() : Extra()).IsMatch(rest[^1]))) rest.RemoveAt(rest.Count - 1);
             return string.Join('\n', rest).Trim();
         }
-        if (first is "Bash" or "PowerShell" && lines.Count > 1 && lines[1].StartsWith("command: ")) { lines[1] = lines[1]["command: ".Length..]; return (Rest(1, false), false); }
+        if (first is "Bash" or "PowerShell" or "bash" or "shell" or "powershell" && lines.Count > 1 && lines[1].StartsWith("command: ")) { lines[1] = lines[1]["command: ".Length..]; return (Rest(1, false), false); }
         if (first is "Bash command" or "PowerShell command")
         {
             // Right below the title is what the agent says of it, and then the command.
             var about = lines.FindIndex(1, l => l.Trim().Length == 0);
             return (about > 1 && Rest(about) is { Length: > 0 } after ? after : Rest(1), true);
         }
-        if (!list) return null;
+        if (!list || Record(lines)) return null;
         if (first == "Requesting permission for:" || first.StartsWith("? Shell ")) return (Rest(1), true);
         if (lines.FindIndex(l => l.TrimStart().StartsWith("$ ")) is var dollar and >= 0) { lines[dollar] = lines[dollar].TrimStart()[2..]; return (Rest(dollar), true); }
         return null;
@@ -221,7 +235,7 @@ internal static partial class Explain
     /// <summary>What is asked, the advice and the risk of something that an agent wants to do. Null when it is not known.</summary>
     private static (string Asks, string Advice, string Risk)? Act(string text, bool list = false)
     {
-        text = text.ReplaceLineEndings("\n").Replace(Secrets.Broken.ToString(), "").Trim();
+        text = text.Replace("\r\n", "\n").Replace(Secrets.Broken.ToString(), "").Trim();
         var yes = Texts.T("approve, only for this time.", "aprovar, só esta vez.");
         var asked = Texts.T("approve only if it is what you asked for.", "aprovar só se for o que você pediu.");
         var unsure = Texts.T("if in doubt, deny, and ask the agent to explain it.", "na dúvida, negue e peça ao agente para explicar.");
@@ -231,10 +245,11 @@ internal static partial class Explain
         {
             var asks = Texts.T("to run a command on the computer. ", "rodar um comando no computador. ") + (admin ? Texts.T("As administrator. ", "Como administrador. ") : "") + Texts.T("It ", "Ele ") + does + ".";
             if (admin && risk < Risk.Destroys) return Of(asks, asked, Texts.T("high: as administrator it may change anything in the system.", "alto: como administrador, pode mudar qualquer coisa no sistema."));
+            if (broken && risk <= Risk.Runs) return (asks, asked, Texts.T("it seems low, but I read it from the screen, that breaks and joins lines. Check it above.", "parece baixo, mas eu li da tela, que quebra e junta linhas. Confira acima."));
             return risk switch
             {
                 Risk.Reads => (asks, yes, Texts.T("low: it only looks, but the agent reads what it finds.", "baixo: só olha, mas o agente lê o que encontrar.")),
-                Risk.Runs => Of(asks, Texts.T("approve, if the project is yours or you trust it.", "aprovar, se o projeto é seu ou de confiança."), Texts.T("low to medium: it does what the code of the project says.", "baixo a médio: faz o que o código do projeto mandar.")),
+                Risk.Runs => Of(asks, Texts.T("approve, if the project is yours or you trust it.", "aprovar, se o projeto é seu ou de confiança."), Texts.T("medium: it does what the code of the project says.", "médio: faz o que o código do projeto mandar.")),
                 Risk.Changes => Of(asks, asked, Texts.T("medium: it changes files of the computer.", "médio: muda arquivos do computador.")),
                 Risk.Goes => Of(asks, asked, Texts.T("medium to high: it talks to the outside. What is sent or published may not be undone, and what comes may not be trusted.", "médio a alto: fala com o lado de fora. O que é enviado ou publicado pode não ter volta, e o que chega pode não ser confiável.")),
                 Risk.Destroys => Of(asks, Texts.T("deny, unless you asked exactly for this.", "negar, a menos que você tenha pedido exatamente isso."), Texts.T("high: what is deleted, closed or overwritten may not come back.", "alto: o que for apagado, fechado ou sobrescrito pode não voltar.")),
@@ -243,7 +258,7 @@ internal static partial class Explain
         }
         var named = Secrets.Hide(text) == text;
         if (Reads().IsMatch(text)) return Of(Texts.T("to read or search files.", "ler ou procurar arquivos."), yes, Texts.T("low: nothing changes, but the agent sees what is in them.", "baixo: nada muda, mas o agente vê o que há neles."));
-        var top = string.Join('\n', text.Split('\n').Take(4));
+        var top = string.Join('\n', text.Split('\n') is var all4 && Record(all4) ? all4.Take(1) : all4.Take(4));
         if (!top.StartsWith("mcp__") && Edits().IsMatch(text)) return Changing();
         if (Server().Match(top) is { Success: true } s)
         {

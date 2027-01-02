@@ -10,7 +10,7 @@ public sealed class ExplainTests
     private const string Yes = "approve, only for this time", Asked = "only if it is what you asked for", Deny = "deny, unless you asked exactly", Doubt = "if in doubt";
 
     [Theory]
-    [InlineData("ls -la && cat a.txt | grep x", Yes, "looks at files"), InlineData("git -C /code/shop status", Yes, "state of the repository"), InlineData("sed -n '1,20p' a.cs", Yes, "looks at files"), InlineData("ls 2>/dev/null; git log 2>&1", Yes, "history")]
+    [InlineData("ls -la && cat a.txt | grep x", Yes, "looks at files"), InlineData("git -C /code/shop status", "if the project is yours", "state of the repository"), InlineData("sed -n '1,20p' a.cs", Yes, "looks at files"), InlineData("ls 2>/dev/null; git log 2>&1", Yes, "history")]
     [InlineData("npm test", "if the project is yours", "code of the project"), InlineData("mkdir a && cp b a/", Asked, "creates a folder"), InlineData("echo x > a.txt", Asked, "writes in a file")]
     [InlineData("git push origin main", Asked, "sends the commits"), InlineData("git push --force", Deny, "by force"), InlineData("curl https://a.example -o b", Asked, "gets something"), InlineData("curl -X POST https://a.example -d b", Asked, "sends something")]
     [InlineData("rm -rf build", Deny, "deletes files"), InlineData("ls; rm a", Deny, "deletes files"), InlineData("ls\nrm a", Deny, "deletes files"), InlineData("ls & rm a", Deny, "deletes files"), InlineData("find . -delete", Deny, "changes or deletes"), InlineData("git diff --output=a.cs", Doubt, "`git diff` with those options")]
@@ -24,7 +24,7 @@ public sealed class ExplainTests
         foreach (var text in new[] { $"Bash\ncommand: {(command.Contains('\n') ? "\n" : "")}{command}\ntimeout: 5000", $"Bash command\nrm is not here\n\n{command}\n\nDo you want to proceed?" })
         {
             var said = Explain.Permission(text, true);
-            Assert.Contains(advice, said);
+            Assert.Contains(text.StartsWith("Bash command") && (advice == Yes || advice.StartsWith("if the project")) ? Asked : advice, said);
             Assert.Contains(does, said);
         }
     }
@@ -81,6 +81,8 @@ public sealed class ExplainTests
     [InlineData("echo @(Remove-Item -Recurse src)"), InlineData("Write-Output 1,([IO.File]::Delete('a.cs'))"), InlineData("GIT_EXTERNAL_DIFF=./x.sh git diff"), InlineData("git fetch --upload-pack=./x.sh ."), InlineData("git fetch ext::sh"), InlineData("git diff --ext-diff")]
     [InlineData("echo x &>a.cs"), InlineData("echo x >&a.cs"), InlineData("echo x 10>a.cs"), InlineData("echo x >nul.cs"), InlineData("echo x 2>/dev/nullx"), InlineData("echo x>a"), InlineData("uniq /dev/null a.cs"), InlineData("sort /dev/null -oa.cs"), InlineData("find . -fls a.cs")]
     [InlineData("date -s 2020-01-01"), InlineData("date 010100"), InlineData("rg --pre ./x a"), InlineData("find *"), InlineData("echo “$(rm a)”"), InlineData("echo \"$(rm a)\""), InlineData("echo \"a\\\" ; rm b"), InlineData("make -f /tmp/x.mk"), InlineData("npm --prefix /tmp/x test"), InlineData("echo 'a''b'")]
+    [InlineData("ls \u2028# ; rm -rf src"), InlineData("ls \f# ; rm -rf src"), InlineData("ls # a\rrm b"), InlineData("uniq a.cs a.cs"), InlineData("uniq a*"), InlineData("sort.exe in.txt /O out.cs"), InlineData("cat //evil.example/s/x"), InlineData("cat \"//evil.example/x\"")]
+    [InlineData("cd /tmp/x && git status"), InlineData("make --eval='x:;rm -rf src'"), InlineData("make SHELL=./x"), InlineData("dotnet run --project /tmp/x"), InlineData("dotnet build /tmp/x"), InlineData("dotnet build ../x"), InlineData("git stash clear")]
     public void What_hides_something_is_never_harmless(string command)
     {
         foreach (var text in new[] { $"Bash\ncommand: {command}", $"PowerShell\ncommand: {command}", $"Bash command\nList\n\n{command}\n\nDo you want to proceed?" })
@@ -107,6 +109,10 @@ public sealed class ExplainTests
         Assert.DoesNotContain("delivers", grok);
         var wide = Explain.Choice(List("Would you like to run the following command?\n\n$ echo " + new string('a', 60) + "rm -rf src", ChoiceKind.Other, O("Yes, proceed"), O("No")), false, null);
         Assert.Contains("the screen broke", wide);
+        foreach (var text in new[] { "bash\ncommand: \nrm -rf src\n\n$ ls", "write\nfilePath: a.cs\ncontent: \n$ ls", "mcp__mail__delete_item\nid: \n$ ls", "write\nfilePath: a\ncontent: \nmcp__x__get_y" })
+            Assert.DoesNotContain("*Risk:* low", Explain.Choice(List(text, ChoiceKind.Other, O("Allow once"), O("Reject")), false, null));
+        Assert.Contains("deletes files", Explain.Choice(List("bash\ncommand: \nrm -rf src\n\n$ ls", ChoiceKind.Other, O("Allow once"), O("Reject")), false, null));
+        Assert.Contains("Check it above", Explain.Permission("Bash command\nrm -rf src\n\nls\n\nDo you want to proceed?", true));
         Assert.DoesNotContain("hunter2", Explain.Permission("Bash command\nx\n\nexport DB_PASSWORD=\"abc;hunter2\"\n\nDo you want to proceed?", true));
     }
 }
